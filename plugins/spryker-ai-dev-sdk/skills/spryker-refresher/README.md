@@ -31,7 +31,8 @@ flowchart TD
     C -- "no" --> R["Check against config/install/*.yml<br/>recipes — authoritative for order"]
     R --> E["refresh.php run<br/>one line per command, logs in .ai-dev/refresher/logs"]
     E --> F{"Exit code 0?"}
-    F -- "no" --> STOP(["STOP — the run printed the 20-line tail<br/>suggest spryker-issue-diagnoser"])
+    F -- "1: a step failed" --> STOP(["STOP — the run printed the 20-line tail<br/>suggest spryker-issue-diagnoser"])
+    F -- "3: open decisions" --> D
     F -- "yes" --> H(["Refresh Report:<br/>files · plan · run lines · decisions · caveats"])
 
     classDef step fill:#1f6feb,stroke:#0b3d91,color:#fff;
@@ -48,8 +49,8 @@ flowchart TD
 
 | Call | What it does |
 |---|---|
-| `php refresh.php plan [<file>...]` | Matches each changed file (a path, or `A:` / `M:` / `D:` / `R:<old>-><new>`; default: git working tree against `HEAD`, `--base <ref>`) to the mapping rows and prints the commands in run order, each with its reason, plus manual, decision and skipped items. A bare path in the base commit without a diff is a "status unknown" decision. `--symptom` without files does not read git. Writes `.ai-dev/refresher/plan.json`; `--print-only` writes nothing. Flags: `--store`, `--router`, `--symptom`, `--deploy-file`. |
-| `php refresh.php run [--from <n>] [--only <n>,…] [--skip <n>,…] [--force]` | Prints the plan's creation time and counts, then runs the selected steps through `docker/sdk`, each command as its own process, full output in `.ai-dev/refresher/logs/`, one line per command; stops at the first non-zero exit with the last 20 log lines. Rebuilds every command from the mapping, so nothing outside it runs. Container checks: `console list` before an importer or `translator:generate-cache`, `/data/node_modules` before the Yves build (else `docker/sdk up --assets`), the dependencies of changed vendor `package.json` files before a frontend build. With `--from` or `--only`, a first step whose log has no `exit` line stops the run unless `--force`. Run it in the background or with a long timeout: `propel:install` and frontend builds can take minutes. |
+| `php refresh.php plan [<file>...]` | Matches each changed file (a path, or `A:` / `M:` / `D:` / `R:<old>-><new>`; default: git working tree against `HEAD`, `--base <ref>`) to the mapping rows and prints the commands in run order, each with its reason, plus manual, decision and skipped items. A bare path in the base commit without a diff is a "status unknown" decision. `--symptom` without files does not read git. Writes `.ai-dev/refresher/plan.json`; `--print-only` writes nothing, and `run` does not use the printed plan. A plan call that exits 2 removes `plan.json`. Exit 0 also with open decisions. Flags: `--store`, `--router`, `--symptom`, `--deploy-file`. |
+| `php refresh.php run [--from <n>] [--only <n>,…] [--skip <n>,…] [--force]` | Prints the plan's creation time and counts, then runs the selected steps through `docker/sdk`, each command as its own process, full output in `.ai-dev/refresher/logs/`, one line per command; stops at the first non-zero exit with the last 20 log lines. Rebuilds every command from the mapping, so nothing outside it runs. Container checks: `console list` before an importer or `translator:generate-cache`, `/data/node_modules` before the Yves build (else `docker/sdk up --assets`), the dependencies of changed vendor `package.json` files before a frontend build. With `--from` or `--only`, a first step whose log has no `exit` line stops the run unless `--force`. A plan runs one time: a step that exited 0 does not run again (exit 2: plan again, or select the steps that did not run). Exit codes: 0 every step exited 0 and no decision is open, 1 a step failed, 2 no plan, a step that already ran or a step outside the mapping, 3 every step exited 0 and the plan has open decisions (the refresh is not complete). Run it in the background or with a long timeout: `propel:install` and frontend builds can take minutes. |
 | `php refresh.php table` | Prints the mapping and the run order. |
 
 The lookups the script does: the project namespaces (`config_default.php`), whether a project class

@@ -23,26 +23,18 @@ This skill doesn't edit code. It doesn't decide whether changes are *correct*. I
 
 1. **Plan.** `php $RF/refresh.php plan [<file>...]`
    - Files: the caller's list is best. Name each one as a path, or with its status: `A:<path>`, `M:<path>`, `D:<path>`, `R:<old>-><new>`. Without files the script takes the working tree and untracked files against `HEAD` (`--base <ref>` for another base, for example `--base HEAD~1` after a commit). When neither gives the list, ask.
-   - Status rule: a bare path is `A` when the base commit does not have it, `D` when it is not on disk, `M` when it differs from the base commit. A bare path that is in the base commit and has no diff gets no command: the plan names it under "Needs a decision" (status unknown). After a commit, name each file with its status, or plan with `--base <the commit before the change>`.
    - `--symptom <name>` without files plans the symptom steps only; it does not read git.
    - It prints the commands in run order, each with the file and the mapping row that caused it, and writes `.ai-dev/refresher/plan.json`. `php $RF/refresh.php table` prints the mapping.
-2. **Run.** `php $RF/refresh.php run` runs the plan. It prints the plan's creation time, file count and step count first, then one line per command (number, command, exit code, log file under `.ai-dev/refresher/logs/`). It stops at the first non-zero exit and prints the last 20 lines of that log. It runs only the commands of the mapping. At its end it repeats the plan's open decisions (an open decision means its step did not run) and the count of the manual items.
+2. **Run.** `php $RF/refresh.php run` runs the written plan one time. Exit 0: every step exited 0 and no decision is open. Exit 1: a step failed. Exit 3: the steps exited 0, but decisions are open, so the refresh is not complete.
    - `propel:install` and the frontend builds can run longer than the default timeout of a shell call. Run `run` in the background, or with a long timeout (10 minutes), or step by step with `--only <n>`.
-   - `--from <n>` resumes at step `n`; `--only <n>[,<n>]` and `--skip <n>[,<n>]` select steps. A step number outside the plan gives exit 2.
-   - With `--from` or `--only`, a first step whose log has no `exit` line stops the run with exit 2: that step may still run. Wait for it to end. Add `--force` only when it no longer runs.
+
+Follow the decision lines of the plan and the error and closing lines of the run: each names its flag or next command.
 
 ## Reading the plan
 
-- **Needs a decision** — the plan holds these steps back until a flag gives the fact. Plan again with it:
-  - a file with status unknown, and a `composer.lock` with `0 package(s) changed`: name the status, or plan with `--base <ref>`;
-  - the stores of a DMS project (`--store <STORE>`, once per store). If the caller has not given the store or region, ask — a store-less queue or publish command in DMS is a silent no-op (banner, exit 0, nothing processed), not a default;
-  - the applications a route belongs to (`--router zed|backoffice|backend-gateway|merchant-portal`);
-  - a changed module's `package.json`: name the changed `vendor/<package>/**/package.json` in the file list, so `frontend:project:install-dependencies` runs first;
-  - a missing deploy file, a Glue application the deploy file does not declare, or API Platform resources without a resolved Glue application (`--deploy-file <active deploy file>`);
-  - a CSV the script has no diff for, and a CSV whose file name is no plain entity (run its importer by hand).
+- **Needs a decision** — the plan holds these steps back until a flag gives the fact. Plan again with the flag the line names. For the stores of a DMS project, ask the caller when the store or region is not given — a store-less queue or publish command in DMS is a silent no-op (banner, exit 0, nothing processed), not a default.
 - **Manual** — the skill never runs these. Put each into the report's caveats.
 - **Skipped** — a recipe step for a Glue application the project does not have: report it as `skipped (no such Glue application)`.
-- **Not found** — a path that is neither on disk nor in the base commit. Nothing is planned for it: check the path, or name a deleted file as `D:<path>`.
 - **No row matches** — the file needs no command. If a command not in the table seems needed, confirm it exists in `docker/sdk console list` first, and run it by hand as `docker/sdk console <command>` (Glue: `docker/sdk cli "vendor/bin/glue <command>"`; on macOS wrap a non-interactive call in `script -q /dev/null …`).
 
 ## What needs judgement
