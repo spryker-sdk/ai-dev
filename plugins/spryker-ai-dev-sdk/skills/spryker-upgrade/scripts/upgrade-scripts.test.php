@@ -978,7 +978,7 @@ check('tool output: pseudo-terminal line ends (CR LF) keep the evaluator and sni
 check('tool output: codecept counts from the summary line when there are no result lines', to_codecept_counts("Tests: 10, Assertions: 20, Errors: 1, Failures: 2, Skipped: 3.\n") === ['tests' => 10, 'passed' => 4, 'failed' => 3, 'skipped' => 3]);
 $dockerDown = "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n";
 check('tool output: sniffer or evaluator without a result line and exit not 0 -> no result (docker daemon down)', to_result_problem('sniff', $dockerDown, 1) !== null && to_result_problem('evaluator', $dockerDown, 1) !== null);
-check('tool output: sniffer or evaluator without a result line and exit not 0 -> no result (Killed)', str_contains((string)to_result_problem('sniff', "Killed\n", 137), 'exit 137: Killed') && to_result_problem('evaluator', "Killed\n", 137) !== null);
+check('tool output: sniffer or evaluator without a result line and exit not 0 -> no result (Killed)', str_contains((string)to_result_problem('sniff', "Killed\n", 137), 'exit 137: the tool stopped before its end (Killed)') && to_result_problem('evaluator', "Killed\n", 137) !== null);
 check('tool output: sniffer without a result line and exit 0 -> result', to_result_problem('sniff', "nothing to report\n", 0) === null);
 check('tool output: the exit code of a log is read from its last line', to_log_exit_code("x\nexit 137\n") === 137 && to_log_exit_code("x\n") === null && to_strip_exit("exit 0\n") === '');
 check('baselines content: a sniffer or evaluator log that crashed -> no result', bl_content_problem('sniff-baseline.txt', "Killed\nexit 137\n") !== null && bl_content_problem('evaluator-baseline.txt', $dockerDown . "exit 1\n") !== null);
@@ -1040,22 +1040,15 @@ check('run-tools: docker/sdk missing -> did not run, exit 1', $rtNoSdk === 1 && 
 check('run-tools: tool-runs JSON names the failing tests per suite', (read_json($runnerState . '/tool-runs-baseline.json')['tools']['tests']['failedTests'] ?? null) === ['PyzTest\\Zed\\Foo Business' => ['FooFacadeTest: Rounds tax']]);
 check('run-tools: tool-runs JSON keeps the tools of an earlier call of the same run', array_keys(read_json($runnerState . '/tool-runs-final.json')['tools'] ?? []) === ['codecept-build', 'tests']);
 
-// A second baseline run after the code changed: refused while base-ref differs from HEAD.
-git($runner, 'init', '-q');
-git($runner, 'add', 'composer.json');
-git($runner, 'commit', '-q', '-m', 'one');
-write_file($runnerState . '/base-ref', git($runner, 'rev-parse', 'HEAD') . "\n");
-[$rtSameHead] = run_script('run-tools.php', ['baseline', 'phpstan'], $runner, $runnerState, $stubEnv);
-check('run-tools: a baseline run at the base ref replaces the baseline', $rtSameHead === 0);
-git($runner, 'commit', '-q', '--allow-empty', '-m', 'two');
+// A second baseline run: refused while the baseline log holds a result, with or without a commit or base-ref.
 $baselineBefore = (string)file_get_contents($runnerState . '/phpstan-baseline-run.txt');
-[$rtMoved, $rtMovedOut] = run_script('run-tools.php', ['baseline', 'phpstan'], $runner, $runnerState, $stubEnv);
-check('run-tools: a baseline run after HEAD moved from the base ref -> exit 2, the baseline log stays', $rtMoved === 2 && str_contains($rtMovedOut, 'phpstan-baseline-run.txt') && str_contains($rtMovedOut, '--force') && (string)file_get_contents($runnerState . '/phpstan-baseline-run.txt') === $baselineBefore);
+[$rtAgain, $rtAgainOut] = run_script('run-tools.php', ['baseline', 'phpstan'], $runner, $runnerState, $stubEnv);
+check('run-tools: a baseline run over a baseline log with a result -> exit 2, the log stays', $rtAgain === 2 && str_contains($rtAgainOut, 'These baseline logs hold a result: phpstan-baseline-run.txt') && str_contains($rtAgainOut, '--force') && (string)file_get_contents($runnerState . '/phpstan-baseline-run.txt') === $baselineBefore);
 [$rtForced] = run_script('run-tools.php', ['baseline', 'phpstan', '--force'], $runner, $runnerState, $stubEnv);
 check('run-tools: --force replaces the baseline', $rtForced === 0);
-unlink($runnerState . '/base-ref');
-[$rtNoBaseRef] = run_script('run-tools.php', ['baseline', 'phpstan'], $runner, $runnerState, $stubEnv);
-check('run-tools: no base-ref -> no check', $rtNoBaseRef === 0);
+write_file($runnerState . '/evaluator-baseline.txt', "Error response from daemon: container cli is not running\nexit 1\n");
+[$rtNoResult] = run_script('run-tools.php', ['baseline', 'evaluator'], $runner, $runnerState, $stubEnv);
+check('run-tools: a baseline log without a result is replaced without --force', $rtNoResult !== 2);
 
 // A tool's earlier log and record are removed before it starts.
 $stale = $tmp . '/runner-stale';
@@ -1081,7 +1074,7 @@ write_file($multi . '/docker/sdk', "#!/bin/sh\necho \"\$*\" >> \"\$STUB_DIR/mult
 chmod($multi . '/docker/sdk', 0755);
 $stubOutput('tests-api', "Codeception PHP Testing Framework v5.1.2\n\nApi Tests (2) ------\n✔ OrdersCest: Reads orders (0.01s)\nE OrdersCest: Creates order (0.01s)\n------\nTime: 00:01.000, Memory: 40.00 MB\n\nERRORS!\nTests: 2, Assertions: 2, Errors: 1.\n", 1);
 $stubOutput('tests-broken', "Error response from daemon: container testing is not running\n", 1);
-[$rtMulti, $rtMultiOut] = run_script('run-tools.php', ['baseline', 'tests', '--tests-args=--no-exit', '--codecept-options', '-c codeception.functional.yml', '--codecept-options', '-c codeception.api.yml'], $multi, $multiState, $stubEnv);
+[$rtMulti, $rtMultiOut] = run_script('run-tools.php', ['baseline', 'tests', '--force', '--tests-args=--no-exit', '--codecept-options', '-c codeception.functional.yml', '--codecept-options', '-c codeception.api.yml'], $multi, $multiState, $stubEnv);
 $multiLog = (string)file_get_contents($multiState . '/codecept-baseline.txt');
 $multiCalls = (string)file_get_contents($stub . '/multi-calls.log');
 check('run-tools: one codecept run per configuration, in the order given, with the tests arguments', $rtMulti === 0 && strpos($multiCalls, 'codecept run -c codeception.functional.yml --no-exit') !== false && strpos($multiCalls, 'codecept run -c codeception.api.yml --no-exit') > strpos($multiCalls, 'codeception.functional.yml'));
@@ -1095,7 +1088,7 @@ check('run-tools: the pin holds the options of each configuration', (read_json($
 check('run-tools: a later run uses every pinned configuration', $rtMultiLater === 0 && substr_count((string)file_get_contents($stub . '/multi-calls.log'), 'codecept run -c ') === 2);
 [$rtMultiOther] = run_script('run-tools.php', ['final', 'tests', '--codecept-options', '-c codeception.api.yml'], $multi, $multiState, $stubEnv);
 check('run-tools: configurations that differ from the pin -> exit 2', $rtMultiOther === 2);
-[$rtMultiBroken, $rtMultiBrokenOut] = run_script('run-tools.php', ['baseline', 'tests', '--codecept-options', '-c codeception.functional.yml', '--codecept-options', '-c codeception.broken.yml'], $multi, $multiState, $stubEnv);
+[$rtMultiBroken, $rtMultiBrokenOut] = run_script('run-tools.php', ['baseline', 'tests', '--force', '--codecept-options', '-c codeception.functional.yml', '--codecept-options', '-c codeception.broken.yml'], $multi, $multiState, $stubEnv);
 check('run-tools: a configuration that did not start -> tests did not run, named with the reason', $rtMultiBroken === 1 && str_contains($rtMultiBrokenOut, 'did not run: codecept run -c codeception.broken.yml: Error response from daemon'));
 $oneFileTwoRuns = to_codecept_suites(to_plain_text($codeceptBase . "Codeception PHP Testing Framework v5.1.2\n\nApi Tests (1) ------\n✔ OrdersCest: Reads orders (0.01s)\n------\nTime: 00:01.000, Memory: 40.00 MB\n\nOK (1 test, 1 assertion)\n"));
 check('tool output: a second codecept run in one file starts without an include namespace', array_keys($oneFileTwoRuns) === ['PyzTest\\Zed\\Foo Business', 'PyzTest\\Zed\\Bar Business', 'Api']);
@@ -1137,7 +1130,7 @@ check('compare: a new PHPStan error is printed with its line and identifier from
 check('compare: new sniffer violation only, with its line', str_contains($ctRegOut, '+ /data/src/Pyz/Zed/Bar/BarFacade.php:5: ERROR Missing doc comment') && substr_count($ctRegOut, 'Expected 1 space') === 0);
 check('compare: new evaluator finding only', str_contains($ctRegOut, '+ PHP VERSION CHECKER: Deploy PHP is 8.0 (deploy.yml)') && !str_contains($ctRegOut, 'Composer PHP is 8.1'));
 check('compare: a test that passed before and fails now, with its suite; the test red in the baseline is not listed', str_contains($ctRegOut, '+ PyzTest\\Zed\\Bar Business: BarFacadeTest: Reads bar') && !str_contains($ctRegOut, 'Rounds tax'));
-check('compare: one verdict line per tool and the report path', preg_match_all('/^(phpstan|sniffer|evaluator|tests)\s+REGRESSION/m', $ctRegOut) === 4 && str_contains($ctRegOut, 'Full report: .state/tool-comparison-final.json'));
+check('compare: one verdict line per tool, no report path', preg_match_all('/^(phpstan|sniffer|evaluator|tests)\s+REGRESSION/m', $ctRegOut) === 4 && !str_contains($ctRegOut, 'tool-comparison-final.json'));
 check('compare: the report holds the full lists', count(read_json($cmpState . '/tool-comparison-final.json')['tools']['phpstan']['new'] ?? []) === 1);
 $ctReport = read_json($cmpState . '/tool-comparison-final.json')['tools'] ?? [];
 check('compare: the report keeps line and identifier of a new finding', ($ctReport['phpstan']['newFindings'][0]['line'] ?? null) === 30 && ($ctReport['phpstan']['newFindings'][0]['identifier'] ?? null) === 'argument.type' && ($ctReport['sniffer']['newFindings'][0]['line'] ?? null) === 5);
@@ -1165,6 +1158,27 @@ check('compare: a sniffer that crashed with exit 1 and no result line -> NO RESU
 write_file($cmpState . '/codecept-cut.txt', $codeceptBase);
 [$ctCut, $ctCutOut] = run_script('compare-tool-runs.php', ['cut', 'tests'], $cmp, $cmpState);
 check('compare: a log whose last line is not `exit <code>` -> NO RESULT, exit 1', $ctCut === 1 && str_contains($ctCutOut, 'NO RESULT') && str_contains($ctCutOut, 'not `exit <code>`'));
+// A tool that stopped before its end (exit code outside its set) has no result, whatever its log holds.
+write_file($cmpState . '/evaluator-baseline.txt', $evaluatorBase . "exit 0\n");
+$sniffKilled = "........ 60 / 120 (50%)\nKilled\nexit 137\n";
+write_file($cmpState . '/sniff-k1.txt', $sniffKilled);
+write_file($cmpState . '/evaluator-k1.txt', "====================\nKilled\nexit 137\n");
+write_file($cmpState . '/phpstan-k1.txt', $phpstanAfter . "PHP Fatal error:  Allowed memory size exhausted\nexit 255\n");
+[$ctK1Sniff, $ctK1SniffOut] = run_script('compare-tool-runs.php', ['k1', 'sniffer'], $cmp, $cmpState);
+check('compare: a sniffer killed after a progress line -> NO RESULT, exit 1', $ctK1Sniff === 1 && preg_match('/^sniffer\s+NO RESULT .*exit 137: the tool stopped before its end \(Killed\)/m', $ctK1SniffOut) === 1);
+[$ctK1Eval, $ctK1EvalOut] = run_script('compare-tool-runs.php', ['k1', 'evaluator'], $cmp, $cmpState);
+check('compare: an evaluator killed after a separator line -> NO RESULT, exit 1', $ctK1Eval === 1 && preg_match('/^evaluator\s+NO RESULT .*exit 137: the tool stopped before its end/m', $ctK1EvalOut) === 1);
+[$ctK1Stan, $ctK1StanOut] = run_script('compare-tool-runs.php', ['k1', 'phpstan'], $cmp, $cmpState);
+check('compare: PHPStan with "Found N errors" and exit 255 -> NO RESULT, exit 1', $ctK1Stan === 1 && preg_match('/^phpstan\s+NO RESULT .*exit 255: the tool stopped before its end/m', $ctK1StanOut) === 1);
+$killedBaselineState = $tmp . '/killed-baseline-state';
+write_file($killedBaselineState . '/sniff-baseline.txt', $sniffKilled);
+[$blKilled, $blKilledOut] = run_script('check-baselines.php', [], $cmp, $killedBaselineState);
+check('baselines: a killed sniffer log -> NO RESULT, exit 1', $blKilled === 1 && preg_match('/NO RESULT\s+sniff-baseline\.txt\s+exit 137: the tool stopped before its end/', $blKilledOut) === 1);
+check('tool output: findings with a normal exit code -> result', to_result_problem('sniff', "FILE: src/Pyz/X.php\nFOUND 2 ERRORS AFFECTING 2 LINES\n", 2) === null
+    && to_result_problem('sniff', "Finished 1/1 Pyz (level 1)\nFAIL\n", 3) === null
+    && to_result_problem('evaluator', "Read more: https://docs.spryker.com\n", 1) === null
+    && to_phpstan_count($phpstanAfter . "exit 1\n") === 2);
+check('tool output: a code:sniff:style progress line without its end -> no result', to_result_problem('sniff', "Finished 1/2 Pyz (level 1)\nOK\n", 1) !== null);
 $codeceptDropped = str_replace(["\e[32m✔\e[39m FooFacadeTest: Calculates price", "Business Tests (1) ------\n✔ BarFacadeTest: Reads bar (0.01s)\n"], ['S FooFacadeTest: Calculates price', "Business Tests (0) ------\n"], $codeceptBase);
 $writeRun('dropped', ['tests' => $codeceptDropped]);
 [$ctDropped, $ctDroppedOut] = run_script('compare-tool-runs.php', ['dropped', 'tests'], $cmp, $cmpState);
