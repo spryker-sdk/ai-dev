@@ -1,6 +1,6 @@
 ---
 name: spryker-docs-research
-description: "Searches the official Spryker documentation and returns cited passages on modules, configuration, APIs and install guides. Use before a PRD, plan or code that depends on Spryker behaviour."
+description: "Searches the official Spryker docs and returns cited passages on modules, configuration, APIs, install guides. Use for 'how does X work' or 'is X supported' per the docs, before a PRD, code."
 ---
 
 ## Why this exists

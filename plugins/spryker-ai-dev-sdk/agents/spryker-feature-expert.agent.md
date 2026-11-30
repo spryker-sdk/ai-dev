@@ -1,6 +1,6 @@
 ---
 name: spryker-feature-expert
-description: "Explains Spryker features, modules and capabilities and surfaces canonical primitives before any custom design. Use for how-does-X-work, what-exists, what-is-configured or how-should-I-build questions. Research and advice only; never edits code."
+description: "Explains Spryker features, modules and capabilities and surfaces canonical primitives before custom design. Use for how-does-X-work, what-exists or how-should-I-build questions. Advice only."
 ---
 
 # Spryker Feature Expert

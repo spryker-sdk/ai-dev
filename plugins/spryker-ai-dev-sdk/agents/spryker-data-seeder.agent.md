@@ -1,6 +1,6 @@
 ---
 name: spryker-data-seeder
-description: "Seeds a few Spryker test entities through CSV MCP tools and the existing data:import path. Use when a verification or demo needs test data, e.g. seed X or create test data for Y. Small additive seeds only; never edits code or inserts into the DB."
+description: "Seeds a few Spryker test entities via CSV MCP tools and data:import. Use when a verification or demo needs test data: seed X, create test data for Y. Small additive seeds; no code edits."
 ---
 
 # Spryker Data Seeder

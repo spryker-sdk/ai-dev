@@ -1,6 +1,6 @@
 ---
 name: project-data
-description: "Populates, reshapes, reduces or cleans the data/import/** files of a Spryker project: catalog, CMS, customers, merchants. Use for any demo or import data change or an ad-hoc import CSV edit."
+description: "Populates, reshapes, reduces or cleans the data/import/** files of a Spryker project: catalog, CMS, customers, merchants, currencies. Use to fit demo data to your stores or edit import CSVs."
 ---
 
 # project-data
