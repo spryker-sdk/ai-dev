@@ -213,6 +213,23 @@ write_file($symfony . '/deploy.dev.yml', $anchors);
 write_file($symfony . '/vendor/autoload.php', "<?php\nnamespace Symfony\\Component\\Yaml;\nclass Yaml\n{\n    public static function parse(string \$yaml): array\n    {\n        return ['namespace' => 'anchor_dev', 'docker' => ['ssl' => ['enabled' => true]], 'groups' => ['EU' => ['applications' => ['yves' => ['application' => 'yves', 'endpoints' => ['yves.anchor.local' => ['store' => 'DE']]]]]]];\n    }\n}\n");
 [$symfonyCode, $symfonyOut] = runtime($symfony, ['env']);
 check('deploy file: symfony/yaml from the project vendor parses the full syntax', $symfonyCode === 0 && str_contains($symfonyOut, 'namespace anchor_dev, https') && str_contains($symfonyOut, 'https://yves.anchor.local '));
+// A project autoloader that stops (platform check) or fails (vendor in the middle of an update)
+// does not stop the script: the own parser reads the deploy file.
+$brokenAutoloaders = [
+    'exit' => "<?php\necho \"Composer detected issues in your platform: Your Composer dependencies require a PHP version \\\">= 9.9.0\\\".\\n\";\nexit(104);\n",
+    'missing file' => "<?php\nrequire __DIR__ . '/composer/autoload_real_missing.php';\n",
+];
+foreach ($brokenAutoloaders as $case => $autoload) {
+    write_file($project . '/vendor/autoload.php', $autoload);
+    [$brokenCode, $brokenOut] = runtime($project, ['env', '--app', 'backoffice']);
+    check("deploy file: a project autoloader that fails ($case) -> env reads the file with the own parser", $brokenCode === 0 && preg_match('/^backoffice\s+EU\s+http:\/\/backoffice\.eu\.shop\.local\s/m', $brokenOut) === 1 && !str_contains($brokenOut, 'Composer detected') && !str_contains($brokenOut, 'Fatal'));
+    [$brokenAnchorCode, $brokenAnchorOut] = runtime($project, ['env', '--deploy-file', 'deploy.anchors.yml']);
+    check("deploy file: a project autoloader that fails ($case) and YAML outside the subset -> exit 2, the line named", $brokenAnchorCode === 2 && str_contains($brokenAnchorOut, 'deploy.anchors.yml line 1 uses an anchor (&name)'));
+}
+unlink($project . '/vendor/autoload.php');
+
+[$helpCode, $helpOut] = runtime($project, ['--help']);
+check('--help: exit 0, the output, flags and exit codes of each call', $helpCode === 0 && str_contains($helpOut, 'env       One line per application endpoint') && str_contains($helpOut, '--limit: lines per role') && str_contains($helpOut, '--insecure: accept a self-signed certificate') && str_contains($helpOut, 'Exit codes:') && runtime($project, ['login', '--help'])[0] === 0);
 
 // --- login against a local test server ---
 $freePort = static function (): int {
@@ -242,12 +259,18 @@ if ($path === "/foreign-form/login") {
     echo str_replace("action=\"/login_check\"", "action=\"http://localhost:" . $_SERVER["SERVER_PORT"] . "/login_check\"", $form("auth"));
     return true;
 }
-if ($path === "/redirect/login" || $path === "/broken/login") {
-    echo str_replace("action=\"/login_check\"", "action=\"" . ($path === "/redirect/login" ? "/redirect_check" : "/broken_check") . "\"", $form("auth"));
+$redirects = ["/redirect" => 307, "/redirect308" => 308, "/redirect302" => 302, "/hop" => 302];
+if (preg_match("#^(/[a-z0-9]+)/login$#", $path, $m) && (isset($redirects[$m[1]]) || $m[1] === "/broken")) {
+    echo str_replace("action=\"/login_check\"", "action=\"" . $m[1] . "_check\"", $form("auth"));
     return true;
 }
-if ($path === "/redirect_check") {
-    header("Location: http://127.0.0.1:' . $port2 . '/steal", true, 307);
+if (preg_match("#^(/[a-z0-9]+)_check$#", $path, $m) && isset($redirects[$m[1]])) {
+    file_put_contents(__DIR__ . "/posts.log", "post\n", FILE_APPEND);
+    header("Location: " . ($m[1] === "/hop" ? "/hop_next" : "http://127.0.0.1:' . $port2 . '/steal"), true, $redirects[$m[1]]);
+    return true;
+}
+if ($path === "/hop_next") {
+    header("Location: http://127.0.0.1:' . $port2 . '/steal?from=hop", true, 302);
     return true;
 }
 if ($path === "/broken_check") {
@@ -347,6 +370,12 @@ check('login: HTTP 500 after the login form -> exit 3, the login page answered H
 $outputs[] = $redirectOut;
 $stolen = (string)@file_get_contents($tmp . '/server2/requests.log');
 check('login: a 307 of the login POST to another host -> exit 2, not logged in, nothing sent there', $redirectCode === 2 && str_contains($redirectOut, "the login answer redirects to 127.0.0.1:$port2, a host that deploy.local.yml does not name") && !str_contains($redirectOut, 'logged in (') && $stolen === '' && !str_contains($stolen, $adminPassword));
+foreach (['308 of the login POST' => '/redirect308/login', '302 of the login POST' => '/redirect302/login', '302 to a host of the deploy file, then a redirect to another host' => '/hop/login'] as $case => $loginPath) {
+    [$caseCode, $caseOut] = runtime($project, ['login', 'backoffice', 'admin@shop.local', '--deploy-file', 'deploy.local.yml', '--path', $loginPath]);
+    $outputs[] = $caseOut;
+    $caseStolen = (string)@file_get_contents($tmp . '/server2/requests.log');
+    check("login: a $case -> exit not 0, not logged in, no password to the other host", $caseCode !== 0 && !str_contains($caseOut, 'logged in (') && str_contains($caseOut, "127.0.0.1:$port2") && !str_contains($caseStolen, $adminPassword) && !str_contains($caseStolen, rawurlencode($adminPassword)));
+}
 [$insecureCode, $insecureOut] = runtime($project, ['login', 'backoffice', 'admin@shop.local', '--deploy-file', 'deploy.local.yml', '--insecure']);
 $outputs[] = $insecureOut;
 check('login --insecure: a flag without a value, the login runs', $insecureCode === 0 && str_contains($insecureOut, 'logged in (HTTP 200'));

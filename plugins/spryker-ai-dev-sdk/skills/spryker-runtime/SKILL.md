@@ -21,20 +21,14 @@ Keep findings factual and reproducible: someone should be able to repeat your st
 
 ## Environments
 
-**Hosts are NOT hard-coded truth — resolve them from the active deploy file first** (`deploy.dev.yml` unless the project uses another one).
+**Hosts are NOT hard-coded truth — resolve them from the active deploy file first.**
 
 Also: **if the user names a specific endpoint to use — e.g. a real cloud URL like `https://<env>.cloud.spryker.com` or a staging host — use that instead of the local one.** A user-provided target always wins over the local default.
 
-**Locations.** `$RT` is `<skill-dir>/scripts`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run the script from the project root.
+**Locations.** `$RT` is `<skill-dir>/scripts`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run the script from the project root. `php $RT/runtime.php --help` gives the flags, output and exit codes.
 
-**Resolve the environment at the start of the session** and reuse the values for every request:
-```bash
-php $RT/runtime.php env --app <app>                  # one application, e.g. --app backoffice: use this form first
-php $RT/runtime.php env --region <region or store>   # the applications of the store in use + the service containers
-php $RT/runtime.php env                              # every store: long in a multi-store project
-php $RT/runtime.php env --deploy-file deploy.<name>.yml
-```
-One line per application endpoint: application, store or region, URL with scheme and port, session cookie name, container; then the services (broker, database, search, key-value store, …) with their containers, named by the project's namespace. The notation `<host:yves>` below means "the URL the env call prints for the `yves` application" (for a multi-store project, the line of the target store); `<cookie:yves>` is the cookie name on that line. Substitute the real values before issuing any request.
+**Resolve the environment at the start of the session** with `php $RT/runtime.php env --app <app>` (`--region <store>` for one store and the services), and reuse the values for every request.
+The notation `<host:yves>` below means "the URL the env call prints for the `yves` application" (for a multi-store project, the line of the target store); `<cookie:yves>` is the cookie name on that line. Substitute the real values before issuing any request.
 
 | Surface | Deploy application | Authentication |
 |---------|--------------------|----------------|
@@ -54,13 +48,7 @@ One line per application endpoint: application, store or region, URL with scheme
 
 All demo accounts share the **same default password: `change123`**. Each actor has its own login URL and entry point — using the wrong one fails silently. Combine the login path with the **host from the env call** (or the user-specified target).
 
-**Default accounts.** Use the default account of the actor in the table below first. Use the accounts call for another account, and when a default account fails:
-```bash
-php $RT/runtime.php accounts --role <role>     # one role, e.g. --role customer
-php $RT/runtime.php accounts --user <text>     # the user names that contain <text>
-php $RT/runtime.php accounts                   # every role: long in a demo shop
-```
-The accounts call lists the accounts the repository seeds: Back Office users and agents (`src/<Ns>/Zed/User/UserConfig.php`, else the vendor `UserConfig.php`), merchant users and customers (`data/import/**`, `data/import/common` first). It prints one line per user name, under one header line per file: the line in the file and where the password is. It never prints a password. `--limit N` sets the lines per role (default 20, at most 200).
+**Default accounts.** Use the default account of the actor in the table below first. For another account, and when a default account fails: `php $RT/runtime.php accounts --role <role>` (`--user <text>` for one user).
 
 | Actor | Default account | Login URL (`<host>` + path) | Role in `runtime.php accounts` | Lands on |
 |-------|-----------------|------------------------------|--------------------------------|----------|
@@ -70,7 +58,7 @@ The accounts call lists the accounts the repository seeds: Back Office users and
 | **Merchant user** | `harald@spryker.com` | `<host:merchant-portal>/security-merchant-portal-gui/login` | `merchant-user (<merchant reference>)` | Merchant Portal — **one** merchant only |
 | **Merchant Agent** | from the accounts call | `<host:merchant-portal>/security-merchant-portal-gui/login` | `merchant-agent` (else see the DB lookup below) | Merchant Portal — **across multiple** merchants |
 
-**Log in without a browser:** `php $RT/runtime.php login <yves|agent|backoffice|merchant-portal|glue|glue-storefront|glue-backend> <user>` logs in to the host the deploy file names (`--region`, `--host` to choose one of them) and leaves the session in a cookie jar, or the API token in a file, under `.ai-dev/runtime/sessions/`. `--path` sets another login or token path; `--insecure` accepts a self-signed certificate. It takes the password from `SPRYKER_RUNTIME_PASSWORD`, else from the project's files, and prints one line: the result and the file. It never prints the password, the cookie value or the token. Exit 1 is a refused login (see the next section); exit 2 names what is missing or refused (a password, a host the deploy file does not have, a redirect to such a host, a deploy file the script cannot parse); exit 3 is a host that did not answer, or answered HTTP 4xx/5xx on a page that is not the login page.
+**Log in without a browser:** `php $RT/runtime.php login <app> <user>` first, before a login in the browser. It posts only to hosts of the deploy file and leaves the session or the token in a file under `.ai-dev/runtime/sessions/`. No call prints a password, a cookie value or a token. Exit 1 is a refused login: a credentials question (see the next section).
 
 > **Merchant user vs Merchant Agent** share the same login URL; the difference is **scope**. A Merchant user is bound to exactly one merchant via `spy_merchant_user.fk_merchant` (e.g. `harald@spryker.com` → "Spryker", `michele@sony-experts.com` → "Sony Experts") and sees only that seller's data. A Merchant Agent acts across many merchants. Pick the account by the scope the task needs.
 
@@ -129,7 +117,7 @@ Use this to call an endpoint and see exactly what it returns, without rendering 
 **Storefront / Back Office (cookie session)** — first obtain a session (the login call, or log in via Mode 3 once and copy the cookie), then:
 
 ```bash
-php $RT/runtime.php login yves <user>          # prints the cookie jar path
+php $RT/runtime.php login yves <user>
 curl -s -b <cookie jar> <host:yves>/DE/en/customer/overview
 ```
 The env call prints the session cookie name of each application (`<cookie:yves>`, `<cookie:backoffice>`); never hard-code it. With a cookie copied from the browser: `curl -s -b '<cookie:yves>=<session_id>' <host:yves>/DE/en/customer/overview`.
@@ -137,8 +125,8 @@ The env call prints the session cookie name of each application (`<cookie:yves>`
 **Glue REST API (token)**:
 
 ```bash
-# 1) get an access token: the token goes to a file, never to the output
-php $RT/runtime.php login glue <customer user>   # prints the token file path
+# 1) get an access token in a file
+php $RT/runtime.php login glue <customer user>
 
 # 2) call a resource with the token
 curl -s <host:glue>/<resource> \

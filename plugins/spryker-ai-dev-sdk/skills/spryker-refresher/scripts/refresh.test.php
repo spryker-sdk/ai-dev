@@ -242,6 +242,21 @@ check('glue lookup: entry-point: GlueStorefront in the deploy file given -> reso
 file_put_contents($project . '/deploy.anchors.yml', "x-glue: &glue\n    application: glue-storefront\ngroups:\n    EU:\n        applications:\n            glue_storefront_eu:\n                <<: *glue\n");
 $anchorsPlan = rf_plan(rf_context($project, 'HEAD', 'deploy.anchors.yml', true), [], ['store' => [], 'router' => [], 'symptom' => []]);
 check('deploy file with anchors or merge keys and no symfony/yaml -> a decision, not a silent plan', str_contains(implode("\n", $anchorsPlan['decisions']), 'deploy.anchors.yml line 1 uses an anchor (&name)'));
+// A project autoloader that stops (platform check) or fails (vendor in the middle of an update)
+// does not stop the plan: the own parser reads the deploy file.
+$brokenAutoloaders = [
+    'exit' => "<?php\necho \"Composer detected issues in your platform.\\n\";\nexit(104);\n",
+    'missing file' => "<?php\nrequire __DIR__ . '/composer/autoload_real_missing.php';\n",
+];
+foreach ($brokenAutoloaders as $case => $autoload) {
+    write_file($project . '/vendor/autoload.php', $autoload);
+    [$brokenCode, $brokenOut] = refresh($project, ['plan', '--print-only', 'M:src/Pyz/Glue/CartsRestApi/resources/api/storefront/carts.resource.yml'], $env);
+    $brokenCommands = plan_commands($brokenOut);
+    check("plan: a project autoloader that fails ($case) -> the plan from the deploy file", $brokenCode === 0 && in_array('cli "vendor/bin/glue api:generate"', $brokenCommands, true) && in_array('cli "GLUE_APPLICATION=GLUE_BACKEND vendor/bin/glue api:generate"', $brokenCommands, true) && !str_contains($brokenOut, 'Composer detected') && !str_contains($brokenOut, 'Fatal'));
+    [$brokenAnchorCode, $brokenAnchorOut] = refresh($project, ['plan', '--print-only', '--deploy-file', 'deploy.anchors.yml', 'M:src/Pyz/Glue/CartsRestApi/resources/api/storefront/carts.resource.yml'], $env);
+    check("plan: a project autoloader that fails ($case) and YAML outside the subset -> a decision with the line", $brokenAnchorCode === 0 && str_contains($brokenAnchorOut, 'deploy.anchors.yml line 1 uses an anchor (&name)'));
+}
+unlink($project . '/vendor/autoload.php');
 unlink($project . '/public/GlueStorefront/index.php');
 check('glue lookup: GLUE_STOREFRONT without index.php -> skipped', str_contains(implode("\n", rf_glue_apps($context)['skipped']), 'skipped (no such Glue application: no public/GlueStorefront/index.php)'));
 

@@ -1,8 +1,8 @@
 <?php
 
 /**
- * The facts of a Spryker deploy file (deploy.*.yml), read with the project's symfony/yaml or, without
- * it, with a YAML subset that refuses syntax outside the subset: the applications
+ * The facts of a Spryker deploy file (deploy.*.yml), read with the project's symfony/yaml in a child
+ * process or, without a result from it, with a YAML subset that refuses syntax outside the subset: the applications
  * with their hosts, scheme, port, session cookie name and container, the services, the Glue entry
  * points and the dynamic multi-store mode. Shared by spryker-runtime and spryker-refresher.
  */
@@ -154,8 +154,9 @@ function df_unsupported_yaml(string $yaml): ?string
 
 /**
  * The parsed deploy file; null when it does not exist; a string with the reason when it cannot be
- * read. With Symfony\Component\Yaml\Yaml from the project's vendor/autoload.php, the full YAML
- * syntax; without it, the subset of df_parse_yaml() and an error for YAML outside the subset.
+ * read. The project's symfony/yaml parses it in a child process (df_parse_with_project()), so a
+ * project autoloader that stops or fails does not stop this process; when the child gives no result,
+ * the subset of df_parse_yaml() parses it, and YAML outside the subset is an error with its line.
  *
  * @return array<string, mixed>|string|null
  */
@@ -165,25 +166,102 @@ function df_load(string $root, string $deployFile): array|string|null
     if (!is_file($path)) {
         return null;
     }
+    $parsed = df_parse_with_project($root, $path);
+    if (is_array($parsed)) {
+        return $parsed['error'] !== null
+            ? sprintf('%s cannot be parsed: %s', $deployFile, $parsed['error'])
+            : $parsed['data'];
+    }
     $yaml = (string)file_get_contents($path);
-    if (!class_exists('Symfony\Component\Yaml\Yaml', false) && is_file($root . '/vendor/autoload.php')) {
-        require_once $root . '/vendor/autoload.php';
-    }
-    if (class_exists('Symfony\Component\Yaml\Yaml')) {
-        try {
-            $parsed = \Symfony\Component\Yaml\Yaml::parse($yaml);
-        } catch (Throwable $exception) {
-            return sprintf('%s cannot be parsed: %s', $deployFile, $exception->getMessage());
-        }
-
-        return is_array($parsed) ? $parsed : [];
-    }
     $unsupported = df_unsupported_yaml($yaml);
     if ($unsupported !== null) {
-        return sprintf('%s %s: without symfony/yaml in the project\'s vendor folder, the deploy file reader does not parse this syntax', $deployFile, $unsupported);
+        return sprintf('%s %s: without a working symfony/yaml in the project\'s vendor folder, the deploy file reader does not parse this syntax', $deployFile, $unsupported);
     }
 
     return df_parse_yaml($yaml);
+}
+
+/** The marker of the child's result line: the autoloader may print before it. */
+const DF_CHILD_MARKER = 'DEPLOY-FILE-RESULT ';
+
+/** Seconds the child process may take. */
+const DF_CHILD_TIMEOUT = 20;
+
+/**
+ * Parse $path with Symfony\Component\Yaml\Yaml from the project's vendor/autoload.php in a child
+ * PHP process. Null when the child gives no result: no autoloader, no symfony/yaml, an autoloader
+ * that exits or fails, a timeout.
+ *
+ * @return array{data: array<string, mixed>, error: ?string}|null
+ */
+function df_parse_with_project(string $root, string $path): ?array
+{
+    $autoload = $root . '/vendor/autoload.php';
+    if (!is_file($autoload)) {
+        return null;
+    }
+    $code = <<<'CHILD'
+        require $argv[1];
+        if (!class_exists('Symfony\Component\Yaml\Yaml')) {
+            exit(3);
+        }
+        try {
+            $parsed = \Symfony\Component\Yaml\Yaml::parse((string)file_get_contents($argv[2]));
+            $result = ['data' => is_array($parsed) ? $parsed : [], 'error' => null];
+        } catch (Throwable $exception) {
+            $result = ['data' => [], 'error' => $exception->getMessage()];
+        }
+        $json = json_encode($result, JSON_PARTIAL_OUTPUT_ON_ERROR);
+        if (!is_string($json)) {
+            exit(3);
+        }
+        echo "\n" . $argv[3] . $json . "\n";
+        exit(0);
+        CHILD;
+    $process = @proc_open(
+        [PHP_BINARY, '-d', 'display_errors=stderr', '-r', $code, $autoload, $path, DF_CHILD_MARKER],
+        [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']],
+        $pipes,
+        $root
+    );
+    if (!is_resource($process)) {
+        return null;
+    }
+    stream_set_blocking($pipes[1], false);
+    $output = '';
+    $deadline = microtime(true) + DF_CHILD_TIMEOUT;
+    while (true) {
+        $chunk = stream_get_contents($pipes[1]);
+        $output .= is_string($chunk) ? $chunk : '';
+        $status = proc_get_status($process);
+        if (!$status['running']) {
+            $output .= (string)stream_get_contents($pipes[1]);
+            break;
+        }
+        if (microtime(true) > $deadline) {
+            proc_terminate($process, 9);
+            fclose($pipes[1]);
+            proc_close($process);
+
+            return null;
+        }
+        usleep(10000);
+    }
+    fclose($pipes[1]);
+    proc_close($process);
+    if ($status['exitcode'] !== 0) {
+        return null;
+    }
+    $start = strrpos($output, "\n" . DF_CHILD_MARKER);
+    if ($start === false) {
+        return null;
+    }
+    $result = json_decode(trim(substr($output, $start + 1 + strlen(DF_CHILD_MARKER))), true);
+    if (!is_array($result) || !array_key_exists('data', $result) || !is_array($result['data'])) {
+        return null;
+    }
+
+    return ['data' => $result['data'], 'error' => is_string($result['error'] ?? null) ? $result['error'] : null];
 }
 
 /**

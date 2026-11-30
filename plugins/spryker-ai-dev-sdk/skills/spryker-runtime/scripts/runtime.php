@@ -44,6 +44,41 @@ require_once __DIR__ . '/deploy-file.php';
 require_once __DIR__ . '/../../spryker-upgrade/scripts/backoffice-smoke.php';
 
 const SR_STATE = '.ai-dev/runtime';
+const SR_HELP = <<<'HELP'
+Usage (from the project root):
+  php runtime.php env [--app <application>] [--region <region or store>] [--deploy-file <file>]
+  php runtime.php accounts [--role <role>] [--user <text>] [--limit N]
+  php runtime.php login <app> <user> [--region <region or store>] [--host <host>] [--path <path>]
+                        [--insecure] [--deploy-file <file>]
+
+env       One line per application endpoint of the deploy file (default deploy.dev.yml): application,
+          store or region, URL with scheme and port, session cookie name, container; then the
+          services (broker, database, search, key-value store, ...) with their containers, named by
+          the project's namespace. --app: one application. --region: the applications of one region
+          or store, and the services. No credential of the deploy file is printed.
+accounts  The accounts the repository seeds: Back Office users and agents
+          (src/<Ns>/Zed/User/UserConfig.php, else the vendor UserConfig.php), merchant users and
+          customers (data/import/**, data/import/common first). One line per user name, under one
+          header line per file: the line in the file and where the password is. --role: one role.
+          --user: the user names that contain the text. --limit: lines per role (default 20, at
+          most 200). No password is printed.
+login     <app>: yves, agent, backoffice, merchant-portal (a session in a cookie jar); glue (a token
+          from /access-tokens); glue-storefront, glue-backend (a token from /token). Logs in to a host
+          of the deploy file: --region or --host chooses one; --path: another login or token path;
+          --insecure: accept a self-signed certificate. The password comes from
+          SPRYKER_RUNTIME_PASSWORD, else from the project's files. Posts only to hosts of the deploy
+          file; a redirect after the login form is followed as GET, only to such a host. Writes
+          .ai-dev/runtime/sessions/<app>-<user>.cookies or .token and prints one line: the result and
+          the file. The password, the cookie value and the token are not printed.
+
+Exit codes:
+  env, accounts  0; 2 usage, no deploy file or application, a deploy file the reader cannot parse.
+  login          0 logged in; 1 the application refused the login (a credentials question);
+                 2 usage, no password, a host outside the deploy file (given, or reached by a redirect
+                 or a form action), a deploy file the reader cannot parse; 3 the host did not answer,
+                 showed no login form, or answered HTTP 4xx/5xx on a page that is not the login page.
+
+HELP;
 const SR_PASSWORD_ENV = 'SPRYKER_RUNTIME_PASSWORD';
 const SR_DEFAULT_LIMIT = 20;
 const SR_MAX_LINES = 200;
@@ -745,6 +780,11 @@ function sr_login(string $root, array $deploy, string $deployFile, string $app, 
 function sr_main(array $argv): int
 {
     $mode = $argv[1] ?? '';
+    if (array_intersect(array_slice($argv, 1), ['--help', '-h', 'help']) !== []) {
+        echo SR_HELP;
+
+        return 0;
+    }
     $positional = [];
     $options = ['deploy-file' => 'deploy.dev.yml'];
     $args = array_slice($argv, 2);
@@ -779,7 +819,8 @@ function sr_main(array $argv): int
     if (!in_array($mode, ['env', 'login'], true)) {
         fwrite(STDERR, "Usage: php runtime.php env [--deploy-file <file>] [--app <application>] [--region <region>]\n"
             . "       php runtime.php accounts [--role <role>] [--user <text>] [--limit N]\n"
-            . "       php runtime.php login <" . implode('|', array_keys(SR_LOGINS)) . "> <user> [--deploy-file <file>] [--region <region>] [--host <host>] [--path <login or token path>] [--insecure]\n");
+            . "       php runtime.php login <" . implode('|', array_keys(SR_LOGINS)) . "> <user> [--deploy-file <file>] [--region <region>] [--host <host>] [--path <login or token path>] [--insecure]\n"
+            . "       php runtime.php --help\n");
 
         return 2;
     }
