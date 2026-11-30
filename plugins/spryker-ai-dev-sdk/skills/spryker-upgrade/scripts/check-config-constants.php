@@ -28,7 +28,7 @@ require $root . '/vendor/autoload.php';
 $stateDir = spryker_upgrade_state_dir($root);
 $reportFile = $stateDir . '/config-constants-report.json';
 if ($options['baseline']) {
-    spryker_upgrade_guard_baseline($root, $stateDir, 'config-constants', $options['force']);
+    spryker_upgrade_guard_baseline($stateDir, 'config-constants', $options['force']);
 }
 
 function isVendorClass(string $fqcn): bool
@@ -187,10 +187,15 @@ spryker_upgrade_print_summary(
     'check-config-constants',
     $problems !== [],
     $counts === [] ? ['problems' => 0] : $counts,
-    array_map(static fn (array $p): array => spryker_upgrade_finding($p['type'], $p['subject'] . ' in ' . $p['file'] . ': ' . spryker_upgrade_short($p['detail']), $p), $report['problems']),
+    array_map(static fn (array $p): array => spryker_upgrade_finding($p['type'], $p['subject'] . ' in ' . $p['file'] . (str_contains($p['detail'], 'inline') ? ' (inline reference)' : ''), $p), $report['problems']),
     $reportFile,
     $root,
     $options['limit'],
-    $notes
+    $notes,
+    [
+        'TYPE_MISSING' => 'the vendor class or interface no longer exists or loads: the config file fatals on bootstrap',
+        'CONSTANT_MISSING' => 'the vendor constant no longer exists: the config fatals, or a renamed setting stops applying',
+    ],
+    ['TYPE_MISSING', 'CONSTANT_MISSING']
 );
 exit($problems === [] ? 0 : 1);

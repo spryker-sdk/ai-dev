@@ -248,13 +248,16 @@ if ($mode === 'snapshot') {
         false,
         ['classes that do not load' => count($result['unloadable'])],
         array_map(
-            static fn (string $class, string $error): array => spryker_upgrade_finding('UNLOADABLE', $class . ': ' . spryker_upgrade_short($error)),
+            static fn (string $class, string $error): array => spryker_upgrade_finding('UNLOADABLE', $class . ': ' . loadErrorText($error)),
             array_keys($result['unloadable']),
             array_values($result['unloadable'])
         ),
         $stateFile,
         $root,
-        $options['limit']
+        $options['limit'],
+        [],
+        ['UNLOADABLE' => loadErrorAction()],
+        ['UNLOADABLE']
     );
     exit(0);
 }
@@ -268,14 +271,33 @@ if ($mode === 'snapshot') {
 function deadOverrideLine(array $conflict): string
 {
     $subject = $conflict['method'] === '-' ? $conflict['class'] : $conflict['class'] . '::' . $conflict['method'];
-    if ($conflict['file'] !== '-') {
-        $subject .= ' (' . $conflict['file'] . ')';
-    }
+    $file = $conflict['file'] === '-' ? '' : spryker_upgrade_file_suffix($conflict['class'], $conflict['file']);
     if ($conflict['type'] === 'CLASS_BROKEN') {
-        return $subject . ' load error: ' . spryker_upgrade_short($conflict['detail']);
+        return $subject . $file . ': ' . loadErrorText($conflict['detail']);
     }
 
-    return $subject . ' was declared in ' . $conflict['vendorDeclaringClass'];
+    return $subject . $file . ' declared in ' . spryker_upgrade_parent_ref($conflict['class'], $conflict['vendorDeclaringClass']);
+}
+
+/**
+ * The load error for a finding line: the error message, without the text that the action line of
+ * the category gives.
+ */
+function loadErrorText(string $detail): string
+{
+    if (str_contains($detail, 'FATAL while loading this class')) {
+        return 'fatal on load';
+    }
+
+    return spryker_upgrade_short((string)preg_replace('/^Class no longer loads \(parent class or interface removed\?\): /', '', $detail));
+}
+
+/**
+ * The action line for a class that does not load.
+ */
+function loadErrorAction(): string
+{
+    return 'see the load error (often a removed parent or a constant that core now types): php -r \'require "vendor/autoload.php"; new ReflectionClass("<class>");\'';
 }
 
 // verify
@@ -363,6 +385,8 @@ spryker_upgrade_print_summary(
     $reportFile,
     $root,
     $options['limit'],
-    $notes
+    $notes,
+    ['CLASS_BROKEN' => loadErrorAction()],
+    ['OVERRIDE_ORPHANED', 'CLASS_BROKEN']
 );
 exit($conflicts === [] ? 0 : 1);

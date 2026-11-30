@@ -1210,30 +1210,42 @@ write_file($det . '/config/Shared/config_default.php', "<?php\nuse Spryker\\Shar
 [$ccBase] = run_script('check-config-constants.php', ['--baseline'], $det, $detState);
 [$tmBase] = run_script('check-typed-members.php', ['--baseline'], $det, $detState);
 check('detectors: --baseline keeps the Phase 0 result in its own file, exit codes unchanged', $puBase === 1 && $ccBase === 1 && $tmBase === 1 && is_file($detState . '/plugin-usage-baseline.json') && is_file($detState . '/config-constants-baseline.json') && is_file($detState . '/typed-members-baseline.json'));
-check('detectors: verdict line with the detector, FOUND and a count per category', str_starts_with($puBaseOut, 'check-plugin-usage: FOUND missing 1, deprecated 1, porting 0') && str_contains($puBaseOut, 'Full report: .state/plugin-usage-report.json'));
-check('detectors: one line per finding, no Phase 0 marks in the baseline run', str_contains($puBaseOut, "\n  MISSING Spryker\\Zed\\Gone\\Communication\\Plugin\\GonePlugin (used in: src/Pyz/Zed/Foo/FooDependencyProvider.php)\n") && !str_contains($puBaseOut, '[new]'));
+check('detectors: verdict line with the detector, FOUND and a count per category', str_starts_with($puBaseOut, 'check-plugin-usage: FOUND missing 1, deprecated 1, porting 0') && !str_contains($puBaseOut, 'Full report') && !str_contains($puBaseOut, 'plugin-usage-report.json'));
+check('detectors: one line per finding, no Phase 0 marks in the baseline run', str_contains($puBaseOut, "\n  MISSING Spryker\\Zed\\Gone\\Communication\\Plugin\\GonePlugin used in src/Pyz/Zed/Foo/FooDependencyProvider.php\n") && !str_contains($puBaseOut, '[new]'));
+$puBaselineCopy = (string)file_get_contents($detState . '/plugin-usage-baseline.json');
+[$puAgain, $puAgainOut] = run_script('check-plugin-usage.php', ['--baseline'], $det, $detState);
+check('baseline: without composer.lock.before, --baseline over an existing Phase 0 result -> exit 2, the result stays', !is_file($detState . '/composer.lock.before') && $puAgain === 2 && str_contains($puAgainOut, 'plugin-usage-baseline.json exists') && file_get_contents($detState . '/plugin-usage-baseline.json') === $puBaselineCopy);
+[$ccAgain] = run_script('check-config-constants.php', ['--baseline'], $det, $detState);
+[$tmAgain] = run_script('check-typed-members.php', ['--baseline'], $det, $detState);
+check('baseline: config-constants and typed-members refuse the same way', $ccAgain === 2 && $tmAgain === 2);
+[$puForceAgain] = run_script('check-plugin-usage.php', ['--baseline', '--force'], $det, $detState);
+check('baseline: --force replaces it, exit code of a normal run', $puForceAgain === 1);
 
 write_file($det . '/src/Pyz/Zed/Foo/FooDependencyProvider.php', $providerUses(['Spryker\\Zed\\Gone\\Communication\\Plugin\\GonePlugin', 'Spryker\\Zed\\Gone2\\Communication\\Plugin\\Gone2Plugin', 'Spryker\\Zed\\Old\\Communication\\Plugin\\OldPlugin']));
 write_file($det . '/config/Shared/config_default.php', "<?php\nuse Spryker\\Shared\\Kept\\KeptConstants;\nuse Spryker\\Shared\\Gone\\GoneConstants;\n\$config[GoneConstants::B] = 2;\n\$config[KeptConstants::MISSING] = 3;\n");
 write_file($det . '/src/Pyz/Zed/Foo/FooConfig.php', "<?php\nnamespace Pyz\\Zed\\Foo;\nuse Spryker\\Zed\\Base\\BaseConfig;\nclass FooConfig extends BaseConfig { protected const NAME = 'y'; protected const SIZE = 2; }\n");
 [$pu, $puOut] = run_script('check-plugin-usage.php', [], $det, $detState);
 $puLines = explode("\n", trim($puOut));
-check('plugin-usage: only the new finding is listed, with the count Phase 0 already had', str_contains($puLines[0], '(1 new, 2 already in Phase 0') && str_starts_with($puLines[1] ?? '', '  [new] MISSING Spryker\\Zed\\Gone2') && str_starts_with($puLines[2] ?? '', 'Full report: '));
+check('plugin-usage: only the new finding is listed, with the count Phase 0 already had', str_contains($puLines[0], '(1 new, 2 in Phase 0)') && str_starts_with($puLines[1] ?? '', '  [new] MISSING Spryker\\Zed\\Gone2') && count($puLines) === 2);
 $puReport = read_json($detState . '/plugin-usage-report.json');
 check('plugin-usage: the report keeps every finding, marked inBaseline', count($puReport['missing'] ?? []) === 2 && ($puReport['missing'][0]['inBaseline'] ?? null) === true && ($puReport['missing'][1]['inBaseline'] ?? null) === false && ($puReport['deprecated'][0]['inBaseline'] ?? null) === true);
 [$cc, $ccOut] = run_script('check-config-constants.php', [], $det, $detState);
-check('config-constants: the new problem listed, the Phase 0 one counted only', $cc === 1 && str_contains($ccOut, '(1 new, 1 already in Phase 0') && str_contains($ccOut, '[new] CONSTANT_MISSING') && !str_contains($ccOut, 'TYPE_MISSING Spryker'));
+check('config-constants: the new problem listed, the Phase 0 one counted only', $cc === 1 && str_contains($ccOut, '(1 new, 1 in Phase 0)') && str_contains($ccOut, '[new] CONSTANT_MISSING') && !str_contains($ccOut, 'TYPE_MISSING Spryker'));
 [$tm, $tmOut] = run_script('check-typed-members.php', [], $det, $detState);
-check('typed-members: the new fatal listed, the Phase 0 one counted only', $tm === 1 && str_contains($tmOut, '(1 new, 1 already in Phase 0') && str_contains($tmOut, '[new] CONSTANT Pyz\\Zed\\Foo\\FooConfig::SIZE') && !str_contains($tmOut, 'FooConfig::NAME'));
+check('typed-members: the new fatal listed, the Phase 0 one counted only', $tm === 1 && str_contains($tmOut, '(1 new, 1 in Phase 0)') && str_contains($tmOut, '[new] CONSTANT Pyz\\Zed\\Foo\\FooConfig::SIZE') && !str_contains($tmOut, 'FooConfig::NAME'));
 write_file($det . '/src/Pyz/Zed/Foo/FooConfig.php', "<?php\nnamespace Pyz\\Zed\\Foo;\nuse Spryker\\Zed\\Base\\BaseConfig;\nclass FooConfig extends BaseConfig { protected const NAME = 'y'; }\n");
 [$tmOld, $tmOldOut] = run_script('check-typed-members.php', [], $det, $detState);
-check('typed-members: exit 1 also when every finding is from Phase 0', $tmOld === 1 && str_contains($tmOldOut, '(0 new, 1 already in Phase 0'));
+check('typed-members: exit 1 also when every finding is from Phase 0', $tmOld === 1 && str_contains($tmOldOut, '(0 new, 1 in Phase 0)'));
 
 [, $puLimitOut] = run_script('check-plugin-usage.php', ['--limit', '1'], $det, $tmp . '/detectors-no-baseline');
-check('summary: --limit caps the findings and names the rerun for the rest', substr_count($puLimitOut, "\n  MISSING") + substr_count($puLimitOut, "\n  DEPRECATED") === 1 && str_contains($puLimitOut, '  (2 more: rerun with --category <category> --limit 3)'));
+check('summary: --limit caps the findings and prints the complete command for the rest, with the categories that have more', substr_count($puLimitOut, "\n  MISSING") + substr_count($puLimitOut, "\n  DEPRECATED") === 1 && preg_match('#\n  \(2 more: SPRYKER_UPGRADE_STATE_DIR=\S+ php \$UP/check-plugin-usage\.php --category MISSING,DEPRECATED --limit 3\)\n#', $puLimitOut) === 1);
+preg_match('#\(2 more: (.+)\)\n#', $puLimitOut, $puRerun);
+$puRerunArgs = array_slice(explode(' ', str_replace('php $UP/', '', preg_replace('/^SPRYKER_UPGRADE_STATE_DIR=\S+ /', '', $puRerun[1] ?? ''))), 1);
+[$puRerunCode, $puRerunOut] = run_script('check-plugin-usage.php', $puRerunArgs, $det, $tmp . '/detectors-no-baseline');
+check('summary: the printed command lists the rest, with no "more" line', $puRerunCode === 1 && substr_count($puRerunOut, "\n  MISSING") === 2 && substr_count($puRerunOut, "\n  DEPRECATED") === 1 && !str_contains($puRerunOut, ' more: '));
 [$puZero, $puZeroOut] = run_script('check-plugin-usage.php', ['--limit=0'], $det, $tmp . '/detectors-no-baseline');
-check('summary: --limit 0 prints the counts only', $puZero === 1 && !str_contains($puZeroOut, "\n  MISSING") && !str_contains($puZeroOut, "\n  DEPRECATED") && !str_contains($puZeroOut, 'more: rerun'));
-check('summary: findings without a Phase 0 result -> the verdict, one note that names the missing file, the report path', count(explode("\n", trim($puZeroOut))) === 3 && str_contains($puZeroOut, 'NOTE: no Phase 0 result (plugin-usage-baseline.json)'));
+check('summary: --limit 0 prints the counts only', $puZero === 1 && !str_contains($puZeroOut, "\n  MISSING") && !str_contains($puZeroOut, "\n  DEPRECATED") && !str_contains($puZeroOut, ' more: '));
+check('summary: findings without a Phase 0 result -> the verdict and one note that names the missing file', count(explode("\n", trim($puZeroOut))) === 2 && str_contains($puZeroOut, 'NOTE: no Phase 0 result (plugin-usage-baseline.json)'));
 [$puBadLimit] = run_script('check-plugin-usage.php', ['--limit', 'all'], $det, $detState);
 check('summary: a --limit that is not a number -> exit 2', $puBadLimit === 2);
 ob_start();
@@ -1246,11 +1258,13 @@ check('summary: a long field is cut to about 120 characters', strlen(spryker_upg
 
 [$puCat, $puCatOut] = run_script('check-plugin-usage.php', ['--category', 'deprecated'], $det, $detState);
 check('plugin-usage: a one-line docblock note has no trailing */', str_contains($puCatOut, '(note: Use NewPlugin.)') || (str_contains($puCatOut, 'Use NewPlugin.') && !str_contains($puCatOut, 'NewPlugin. */')));
-check('summary: --category prints only that category, the Phase 0 entries marked, the exit code unchanged', $puCat === 1 && str_contains($puCatOut, "\n  [Phase 0] DEPRECATED Spryker\\Zed\\Old\\Communication\\Plugin\\OldPlugin (used in: src/Pyz/Zed/Foo/FooDependencyProvider.php) note: Use NewPlugin.") && !str_contains($puCatOut, 'MISSING Spryker'));
+check('summary: --category prints only that category, the Phase 0 entries marked, the exit code unchanged', $puCat === 1 && str_contains($puCatOut, "\n  [Phase 0] DEPRECATED Spryker\\Zed\\Old\\Communication\\Plugin\\OldPlugin used in src/Pyz/Zed/Foo/FooDependencyProvider.php note: Use NewPlugin.") && !str_contains($puCatOut, 'MISSING Spryker'));
 [, $puCatMissingOut] = run_script('check-plugin-usage.php', ['--category=missing,porting', '--limit', '1'], $det, $detState);
-check('summary: --category takes a comma list; --limit caps it and names the rerun', substr_count($puCatMissingOut, "\n  [") === 1 && str_contains($puCatMissingOut, '(1 more: rerun with --category missing,porting --limit 2)'));
-[, $puCatNoneOut] = run_script('check-plugin-usage.php', ['--category', 'porting'], $det, $detState);
-check('summary: --category without a finding says so', str_contains($puCatNoneOut, '  (no finding in --category porting)'));
+check('summary: --category takes a comma list; --limit caps it and prints the complete command', substr_count($puCatMissingOut, "\n  [") === 1 && preg_match('#\(1 more: SPRYKER_UPGRADE_STATE_DIR=\S+ php \$UP/check-plugin-usage\.php --category MISSING --limit 2\)#', $puCatMissingOut) === 1);
+[$puCatNone, $puCatNoneOut] = run_script('check-plugin-usage.php', ['--category', 'porting'], $det, $detState);
+check('summary: a category without a finding says so, exit code unchanged', $puCatNone === 1 && str_contains($puCatNoneOut, '  (no finding in --category porting)'));
+[$puCatUnknown, $puCatUnknownErr] = run_script('check-plugin-usage.php', ['--category', 'nope'], $det, $detState);
+check('summary: an unknown --category -> exit 2 with the category names', $puCatUnknown === 2 && str_contains($puCatUnknownErr, '--category nope: not a category of check-plugin-usage. Categories: MISSING, DEPRECATED, PORTING'));
 [$puCatBad] = run_script('check-plugin-usage.php', ['--category'], $det, $detState);
 check('summary: --category without a name -> exit 2', $puCatBad === 2);
 
@@ -1272,9 +1286,9 @@ check('plugin-usage: Phase 0 with a deprecated plugin and a project plugin on a 
 write_file($keyDir . '/vendor/autoload.php', $keyAutoload("namespace Spryker\\Zed\\Old\\Communication\\Plugin { /** @deprecated Use OtherPlugin. */ class OldPlugin {} }"));
 write_file($keyDir . '/composer.lock', "{\"packages\": [{\"name\": \"spryker/api\", \"version\": \"2.0.0\"}]}\n");
 [, $keyOut] = run_script('check-plugin-usage.php', [], $keyDir, $keyState);
-check('plugin-usage: a changed deprecation note and a plugin that no longer loads are new findings', str_contains($keyOut, '(2 new, 0 already in Phase 0') && str_contains($keyOut, '[new] DEPRECATED Spryker\\Zed\\Old\\Communication\\Plugin\\OldPlugin (used in: src/Pyz/Zed/Foo/FooDependencyProvider.php) note: Use OtherPlugin.') && str_contains($keyOut, '[new] PORTING Pyz\\Zed\\Foo\\Communication\\Plugin\\FooPlugin: Class no longer loads'));
+check('plugin-usage: a changed deprecation note and a plugin that no longer loads are new findings', str_contains($keyOut, '(2 new, 0 in Phase 0)') && str_contains($keyOut, '[new] DEPRECATED Spryker\\Zed\\Old\\Communication\\Plugin\\OldPlugin used in src/Pyz/Zed/Foo/FooDependencyProvider.php note: Use OtherPlugin.') && str_contains($keyOut, '[new] PORTING Pyz\\Zed\\Foo\\Communication\\Plugin\\FooPlugin: Class no longer loads'));
 [$keyAgain, $keyAgainOut] = run_script('check-plugin-usage.php', ['--baseline'], $keyDir, $keyState);
-check('baseline: --baseline after the update -> exit 2, the Phase 0 result stays', $keyAgain === 2 && str_contains($keyAgainOut, 'composer.lock differs from composer.lock.before') && str_contains((string)file_get_contents($keyState . '/plugin-usage-baseline.json'), 'Use NewPlugin.'));
+check('baseline: --baseline over an existing Phase 0 result -> exit 2, the result stays', $keyAgain === 2 && str_contains($keyAgainOut, 'plugin-usage-baseline.json exists') && str_contains($keyAgainOut, '--force') && str_contains((string)file_get_contents($keyState . '/plugin-usage-baseline.json'), 'Use NewPlugin.'));
 [$keyRd, $keyRdOut] = run_script('run-detectors.php', ['phase0'], $keyDir, $keyState);
 check('run-detectors: phase0 after the update names the refused detector', $keyRd === 2 && str_contains($keyRdOut, 'check-plugin-usage: DID NOT RUN (exit 2): plugin-usage-baseline.json exists'));
 [$keyForce] = run_script('check-plugin-usage.php', ['--baseline', '--force'], $keyDir, $keyState);
@@ -1321,8 +1335,10 @@ write_file($dead . '/vendor/autoload.php', $deadVendor('public function write() 
 write_file($dead . '/src/Pyz/Zed/Foo/Writer.php', "<?php\nnamespace Pyz\\Zed\\Foo;\nclass Writer extends \\Spryker\\Zed\\Gone\\GoneModel { public function write() {} }\n");
 write_file($dead . '/src/Pyz/Zed/Foo/Broken.php', "<?php\nnamespace Pyz\\Zed\\Foo;\nclass Broken extends \\Spryker\\Zed\\Gone\\GoneModel {}\n");
 [$deadVerify, $deadOut] = run_script('check-dead-overrides.php', ['verify'], $dead, $deadState);
-check('dead-overrides: an orphaned override names the vendor class that declared the method', $deadVerify === 1 && str_contains($deadOut, '  OVERRIDE_ORPHANED Pyz\\Zed\\Foo\\Reader::read (src/Pyz/Zed/Foo/Reader.php) was declared in Spryker\\Zed\\Base\\BaseModel'));
-check('dead-overrides: a broken class prints its load error, without an empty method or file', str_contains($deadOut, 'CLASS_BROKEN Pyz\\Zed\\Foo\\Writer::write (src/Pyz/Zed/Foo/Writer.php) load error:') && str_contains($deadOut, '  CLASS_BROKEN Pyz\\Zed\\Foo\\Broken load error:') && !str_contains($deadOut, '::-'));
+check('dead-overrides: an orphaned override names the vendor class that declared the method', $deadVerify === 1 && str_contains($deadOut, "\n  OVERRIDE_ORPHANED Pyz\\Zed\\Foo\\Reader::read declared in Spryker\\Zed\\Base\\BaseModel\n"));
+check('dead-overrides: the file that follows from the class name is left out, the legend says so', !str_contains($deadOut, 'src/Pyz/Zed/Foo/Reader.php') && str_contains($deadOut, '(no `in <file>`: the class file is src/<namespace path>.php)'));
+check('dead-overrides: a broken class prints its load error, without an empty method or file', str_contains($deadOut, '  CLASS_BROKEN Pyz\\Zed\\Foo\\Writer::write: Class "Spryker\\Zed\\Gone\\GoneModel" not found') && str_contains($deadOut, '  CLASS_BROKEN Pyz\\Zed\\Foo\\Broken: Class') && !str_contains($deadOut, '::-'));
+check('dead-overrides: one action line for the broken classes, with the complete command', substr_count($deadOut, 'For each CLASS_BROKEN: ') === 1 && str_contains($deadOut, 'php -r \'require "vendor/autoload.php"; new ReflectionClass("<class>");\''));
 
 $shadow = $tmp . '/shadow';
 $shadowState = $shadow . '/.state';
@@ -1339,7 +1355,8 @@ write_file($shadowVendor . '/views/same.twig', "a\nb\nc\nd\n");
 write_file($shadowVendor . '/views/own.twig', "a\nvendor\nc\n");
 write_file($shadowVendor . '/views/added.twig', "x\n");
 [$shadowDiff, $shadowOut] = run_script('twig-shadow-map.php', ['diff'], $shadow, $shadowState);
-check('twig-shadow-map: a changed vendor file prints its merge command', $shadowDiff === 1 && str_contains($shadowOut, '  VENDOR_FILE_CHANGED src/Pyz/Yves/FooWidget/Theme/default/views/own.twig merge: git merge-file -p src/Pyz/Yves/FooWidget/Theme/default/views/own.twig .state/vendor-baseline/vendor/spryker-shop/foo-widget/'));
+check('twig-shadow-map: a changed vendor file prints its merge command', $shadowDiff === 1 && str_contains($shadowOut, '  VENDOR_FILE_CHANGED src/Pyz/Yves/FooWidget/Theme/default/views/own.twig vendor: vendor/spryker-shop/foo-widget/src/SprykerShop/Yves/FooWidget/Theme/default/views/own.twig')
+    && substr_count($shadowOut, 'git merge-file') === 1 && str_contains($shadowOut, '  For each VENDOR_FILE_CHANGED: port the vendor change with a three-way merge: git merge-file -p <project file> .state/vendor-baseline/<vendor file> <vendor file>'));
 check('twig-shadow-map: a new vendor file is listed as information', str_contains($shadowOut, 'NEW_VENDOR_FILE vendor/spryker-shop/foo-widget/src/SprykerShop/Yves/FooWidget/Theme/default/views/added.twig'));
 [$mergeDry, $mergeDryOut] = run_script('merge-shadowed-files.php', ['--dry-run'], $shadow, $shadowState);
 check('merge-shadowed-files: a conflicted merge -> FOUND, listed, exit 1; nothing written', $mergeDry === 1 && str_contains($mergeDryOut, ': FOUND CLEAN 0, IDENTICAL') && str_contains($mergeDryOut, '  CONFLICTED src/Pyz/Yves/FooWidget/Theme/default/views/own.twig') && (string)file_get_contents($shadowProject . '/views/same.twig') === "a\nb\nc\n");
@@ -1360,7 +1377,7 @@ write_file($replace . '/vendor/composer/autoload_psr4.php', "<?php\n\$vendorDir 
 write_file($replace . '/vendor/spryker/gui/src/Spryker/Zed/Gui/Table.php', "<?php\nnamespace Spryker\\Zed\\Gui;\nclass Table {}\n");
 write_file($replace . '/src/Spryker/Zed/Gui/Table.php', "<?php\nnamespace Spryker\\Zed\\Gui;\nclass Table { public function old() {} }\n");
 [$replaceCode, $replaceOut] = run_script('check-vendor-class-replacement.php', [], $replace, $replace . '/.state');
-check('vendor-class-replacement: a replaced class prints its diff command, exit 1', $replaceCode === 1 && str_contains($replaceOut, ': FOUND VENDOR_CLASS_REPLACED 1') && str_contains($replaceOut, 'VENDOR_CLASS_REPLACED Spryker\\Zed\\Gui\\Table (src/Spryker/Zed/Gui/Table.php, 4 lines) diff: diff -u vendor/spryker/gui/src/Spryker/Zed/Gui/Table.php src/Spryker/Zed/Gui/Table.php'));
+check('vendor-class-replacement: a replaced class prints its diff command, exit 1', $replaceCode === 1 && str_contains($replaceOut, ': FOUND VENDOR_CLASS_REPLACED 1') && str_contains($replaceOut, '  VENDOR_CLASS_REPLACED Spryker\\Zed\\Gui\\Table (4 lines) vendor: vendor/spryker/gui/src/Spryker/Zed/Gui/Table.php') && str_contains($replaceOut, '  For each VENDOR_CLASS_REPLACED: diff -u <vendor file> <class file>'));
 
 $bumps = $tmp . '/bumps';
 $bumpsState = $bumps . '/.state';
@@ -1369,7 +1386,7 @@ write_file($bumps . '/composer.json', "{}\n");
 write_file($bumpsState . '/composer.lock.before', $lockOf(['spryker/foo-bar' => '1.4.0', 'spryker/baz' => '2.1.0']));
 write_file($bumps . '/composer.lock', $lockOf(['spryker/foo-bar' => '2.0.0', 'spryker/baz' => '2.2.0']));
 [$bumpsCode, $bumpsOut] = run_script('list-major-bumps.php', [], $bumps, $bumpsState);
-check('list-major-bumps: a major bump prints its guide search URL, exit 1', $bumpsCode === 1 && str_contains($bumpsOut, 'list-major-bumps: FOUND major 1') && str_contains($bumpsOut, '  MAJOR spryker/foo-bar 1.4.0 -> 2.0.0 guide: https://docs.spryker.com/search?q=migration%20guide%20FooBar'));
+check('list-major-bumps: a major bump prints its guide search URL, exit 1', $bumpsCode === 1 && str_contains($bumpsOut, 'list-major-bumps: FOUND major 1') && str_contains($bumpsOut, '  MAJOR spryker/foo-bar 1.4.0 -> 2.0.0 (module FooBar)') && str_contains($bumpsOut, '  For each MAJOR: find and follow its migration guide: https://docs.spryker.com/search?q=migration%20guide%20<module>;'));
 write_file($bumps . '/composer.lock', $lockOf(['spryker/foo-bar' => '1.4.0', 'spryker/baz' => '2.2.0']));
 [$minorCode, $minorOut] = run_script('list-major-bumps.php', [], $bumps, $bumpsState);
 check('list-major-bumps: minor/patch only -> OK, exit 0', $minorCode === 0 && str_starts_with($minorOut, 'list-major-bumps: OK major 0, new 0, removed 0, minor/patch 1'));
