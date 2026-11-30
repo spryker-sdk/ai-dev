@@ -20,18 +20,23 @@
  *   (several data imports: in the order of the data/import/**\/*.yml file that lists the most of
  *   them, else in the order of the files), each with the files and rows that caused it; "manual"
  *   items the skill never runs; "needs a decision" items that a flag resolves. Writes
- *   .ai-dev/refresher/plan.json (--print-only: writes nothing).
+ *   .ai-dev/refresher/plan.json (--print-only: writes nothing, and `run` does not use the printed
+ *   plan). A plan call that ends with exit 2 removes plan.json.
  * run: prints the creation time, file count and step count of plan.json, then runs its steps
  *   (--from, --only and --skip select them) through docker/sdk (inside `script` for a
  *   pseudo-terminal), one log file per step under .ai-dev/refresher/logs/, one line per step; stops
  *   at the first non-zero exit and prints the last 20 lines of its log. Each step is rebuilt from the
  *   mapping by its key: a command the mapping does not hold does not run. With --from or --only, a
  *   first step whose log has no `exit` line stops the run (the step may still run), unless --force.
- *   At its end it prints the decisions the plan left open and the count of the manual items.
+ *   At its end it prints the decisions the plan left open and the count of the manual items. A step
+ *   that exited 0 is recorded in plan.json and does not run again: a plan runs one time, and a run
+ *   that selects a step that already ran exits 2 (plan again, or select the steps that did not run).
  * table: prints the mapping for a reader.
  *
- * Exit codes. plan: 0 written, 2 usage error or no file. run: 0 every step exited 0, 1 a step failed,
- * 2 no plan or a step outside the mapping. table: 0.
+ * Exit codes. plan: 0 written (also with open decisions), 2 usage error or no file. run: 0 every
+ * step exited 0 and no decision is open, 1 a step failed, 2 no plan, a step that already ran or a
+ * step outside the mapping, 3 every step exited 0 and the plan has open decisions (the refresh is not
+ * complete). table: 0.
  */
 
 declare(strict_types=1);
@@ -41,6 +46,7 @@ require_once __DIR__ . '/../../spryker-runtime/scripts/deploy-file.php';
 
 const RF_STATE = '.ai-dev/refresher';
 const RF_TAIL_LINES = 20;
+const RF_EXIT_OPEN_DECISIONS = 3;
 const RF_GROUPS = [
     1 => 'cache removes',
     2 => 'codegen',
@@ -175,8 +181,7 @@ function rf_files_from_git(string $root, string $base): array
 {
     [$code, $out, $err] = rf_git($root, ['diff', '--name-status', '-M', $base, '--']);
     if ($code !== 0) {
-        fwrite(STDERR, 'git diff failed: ' . trim($err) . "\n");
-        exit(2);
+        throw new RuntimeException('git diff failed: ' . trim($err));
     }
     $files = [];
     foreach (array_filter(explode("\n", $out)) as $line) {
@@ -981,7 +986,7 @@ function rf_log_unfinished(string $root, string $logFile): bool
  *
  * @param list<int> $selected
  */
-function rf_run(string $root, array $plan, array $selected): int
+function rf_run(string $root, array $plan, array $selected, string $planFile): int
 {
     $logDir = $root . '/' . RF_STATE . '/logs';
     if (!is_dir($logDir)) {
@@ -1051,6 +1056,11 @@ function rf_run(string $root, array $plan, array $selected): int
         $code = rf_execute($call, $root, $logFile);
         $ran++;
         printf("%2d  docker/sdk %s  exit %d  %s\n", $number, implode(' ', $call), $code, RF_STATE . '/logs/' . basename($logFile));
+        if ($code === 0) {
+            $plan['ranSteps'] = array_values(array_unique(array_merge((array)($plan['ranSteps'] ?? []), [$number])));
+            $plan['ranAt'] = date('c');
+            file_put_contents($root . '/' . $planFile, json_encode($plan, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+        }
         if ($code !== 0) {
             printf("--- last %d lines of %s\n%s", RF_TAIL_LINES, RF_STATE . '/logs/' . basename($logFile), rf_tail($logFile));
             $left = array_values(array_filter($selected, static fn (int $n): bool => $n > $number));
@@ -1059,8 +1069,6 @@ function rf_run(string $root, array $plan, array $selected): int
             return 1;
         }
     }
-    printf("All %d step(s) exited 0.\n", $ran);
-
     return 0;
 }
 
@@ -1081,6 +1089,23 @@ function rf_print_open(array $plan): void
     if ($manual > 0) {
         printf("Manual items: %d (the skill does not run these; see the plan output or %s/plan.json).\n", $manual, RF_STATE);
     }
+}
+
+/**
+ * The closing line of a run in which every selected step exited 0, and its exit code: 0, or
+ * RF_EXIT_OPEN_DECISIONS when the plan has open decisions.
+ */
+function rf_close_run(array $plan, int $stepCount): int
+{
+    $open = count((array)($plan['decisions'] ?? []));
+    if ($open > 0) {
+        printf("The steps exited 0, but the refresh is not complete: %d open decision(s).\n", $open);
+
+        return RF_EXIT_OPEN_DECISIONS;
+    }
+    printf("All %d step(s) exited 0.\n", $stepCount);
+
+    return 0;
 }
 
 /**
@@ -1171,6 +1196,12 @@ function rf_main(array $argv): int
             return 2;
         }
         $stepCount = count($plan['steps']);
+        $ranSteps = array_values(array_map('intval', (array)($plan['ranSteps'] ?? [])));
+        if ($stepCount > 0 && count(array_intersect(range(1, $stepCount), $ranSteps)) === $stepCount) {
+            fwrite(STDERR, sprintf("The plan of %s ran to its end (%s): a plan runs one time. Plan again with `refresh.php plan`.\n", (string)($plan['createdAt'] ?? 'unknown'), (string)($plan['ranAt'] ?? 'unknown')));
+
+            return 2;
+        }
         $lists = [];
         foreach ($options as $option => $value) {
             $lists[$option] = $value === null ? null : rf_step_list($value, $stepCount);
@@ -1184,6 +1215,13 @@ function rf_main(array $argv): int
         $selected = array_values(array_filter(range(1, max(1, $stepCount)), static fn (int $n): bool => $n <= $stepCount && $n >= $from
             && ($lists['--only'] === null || in_array($n, $lists['--only'], true))
             && ($lists['--skip'] === null || !in_array($n, $lists['--skip'], true))));
+        $again = array_values(array_intersect($selected, $ranSteps));
+        if ($again !== []) {
+            $left = array_values(array_diff(range(1, $stepCount), $ranSteps));
+            fwrite(STDERR, sprintf("Steps %s of this plan already exited 0 and do not run again. Select the steps that did not run (%s) with --from, --only or --skip, or plan again with `refresh.php plan`.\n", rf_ranges($again), rf_ranges($left)));
+
+            return 2;
+        }
         printf("Plan: created %s, %d file(s), %d step(s); this run: %s.\n", (string)($plan['createdAt'] ?? 'unknown'), count((array)($plan['files'] ?? [])), $stepCount, $selected === [] ? 'no step' : 'steps ' . rf_ranges($selected));
         if (!$force && ($options['--from'] !== null || $options['--only'] !== null) && $selected !== []) {
             $first = $selected[0];
@@ -1195,20 +1233,32 @@ function rf_main(array $argv): int
             }
         }
 
-        $code = rf_run($root, $plan, $selected);
+        $code = rf_run($root, $plan, $selected, $planFile);
         if ($code !== 2) {
             rf_print_open($plan);
         }
 
+        return $code === 0 ? rf_close_run($plan, count($selected)) : $code;
+    }
+    if ($mode === 'plan') {
+        $code = rf_plan_main($root, $args, $planFile);
+        if ($code === 2) {
+            @unlink($root . '/' . $planFile);
+        }
+
         return $code;
     }
-    if ($mode !== 'plan') {
-        fwrite(STDERR, "Usage: php refresh.php plan [<file>...] [--base <ref>] [--store <STORE>]... [--router <app>[,<app>]] [--symptom yves-twig-stale|zed-twig-stale]... [--deploy-file <file>] [--print-only]\n"
+    fwrite(STDERR, "Usage: php refresh.php plan [<file>...] [--base <ref>] [--store <STORE>]... [--router <app>[,<app>]] [--symptom yves-twig-stale|zed-twig-stale]... [--deploy-file <file>] [--print-only]\n"
             . "       php refresh.php run [--from <step>] [--only <step>[,<step>]] [--skip <step>[,<step>]] [--force]\n       php refresh.php table\n");
 
-        return 2;
-    }
+    return 2;
+}
 
+/**
+ * The plan call: 0 written (or printed with --print-only), 2 usage error or no file.
+ */
+function rf_plan_main(string $root, array $args, string $planFile): int
+{
     $paths = [];
     $base = 'HEAD';
     $flags = ['store' => [], 'router' => [], 'symptom' => []];
@@ -1218,21 +1268,26 @@ function rf_main(array $argv): int
         $arg = $args[$i];
         $value = static function () use ($args, &$i, $arg): string {
             if (!isset($args[$i + 1])) {
-                fwrite(STDERR, "$arg needs a value\n");
-                exit(2);
+                throw new InvalidArgumentException("$arg needs a value");
             }
 
             return $args[++$i];
         };
-        match ($arg) {
-            '--base' => $base = $value(),
-            '--deploy-file' => $deployFile = $value(),
-            '--store' => $flags['store'][] = strtoupper($value()),
-            '--router' => $flags['router'] = array_merge($flags['router'], explode(',', $value())),
-            '--symptom' => $flags['symptom'][] = $value(),
-            '--print-only' => $printOnly = true,
-            default => $paths[] = $arg,
-        };
+        try {
+            match ($arg) {
+                '--base' => $base = $value(),
+                '--deploy-file' => $deployFile = $value(),
+                '--store' => $flags['store'][] = strtoupper($value()),
+                '--router' => $flags['router'] = array_merge($flags['router'], explode(',', $value())),
+                '--symptom' => $flags['symptom'][] = $value(),
+                '--print-only' => $printOnly = true,
+                default => $paths[] = $arg,
+            };
+        } catch (InvalidArgumentException $e) {
+            fwrite(STDERR, $e->getMessage() . "\n");
+
+            return 2;
+        }
     }
     foreach ($flags['router'] as $router) {
         if (!isset(RF_ROUTERS[$router])) {
@@ -1266,11 +1321,17 @@ function rf_main(array $argv): int
     $git = rf_has_git($root);
     $notFound = [];
     $unknown = [];
-    $files = match (true) {
-        $paths !== [] => rf_files_from_args($root, $paths, $base, $git, $notFound, $unknown),
-        $git && $flags['symptom'] === [] => rf_files_from_git($root, $base),
-        default => [],
-    };
+    try {
+        $files = match (true) {
+            $paths !== [] => rf_files_from_args($root, $paths, $base, $git, $notFound, $unknown),
+            $git && $flags['symptom'] === [] => rf_files_from_git($root, $base),
+            default => [],
+        };
+    } catch (RuntimeException $e) {
+        fwrite(STDERR, $e->getMessage() . "\n");
+
+        return 2;
+    }
     if ($files === [] && $unknown === [] && $flags['symptom'] === []) {
         fwrite(STDERR, match (true) {
             $notFound !== [] => sprintf("Not found (not on disk and not in %s): %s. Check the paths; a deleted file is named D:<path>.\n", $base, implode(', ', $notFound)),
@@ -1286,7 +1347,7 @@ function rf_main(array $argv): int
     $plan['files'] = $files;
     $plan['createdAt'] = date('c');
     if ($printOnly) {
-        rf_print_plan($plan, count($files) + count($unknown), '(not written: --print-only)');
+        rf_print_plan($plan, count($files) + count($unknown), 'not written (--print-only): `run` does not use this plan');
 
         return 0;
     }

@@ -257,17 +257,24 @@ check('run: each command as its own process, in plan order', (static function ()
 
     return count($calls) === count($plan['steps']) && $calls[0] === 'console navigation:cache:remove';
 })());
+[$againCode, $againOut] = refresh($project, ['run'], $env);
+check('run: a plan runs one time -> a second run exits 2 and asks for a new plan', $againCode === 2 && str_contains($againOut, 'ran to its end') && str_contains($againOut, 'Plan again with `refresh.php plan`') && !str_contains($againOut, 'docker/sdk console'));
+refresh($project, ['plan'], $env);
 [$failCode, $failOut] = refresh($project, ['run'], $env + ['STUB_FAIL' => 'transfer:generate']);
 check('run: stops at the first non-zero exit', $failCode === 1 && str_contains($failOut, 'docker/sdk console transfer:generate  exit 3') && !str_contains($failOut, 'dumpautoload') && str_contains($failOut, 'Stopped at step 2. Steps 3-9 did not run (resume with --from 2).'));
 check('run: prints the last 20 lines of the failing log', str_contains($failOut, "line 30\nexit 3\n") && str_contains($failOut, "line 12\n") && !str_contains($failOut, "line 11\n"));
+[$rerunCode, $rerunOut] = refresh($project, ['run'], $env);
+check('run: a step that already exited 0 does not run again -> exit 2, the steps that did not run named', $rerunCode === 2 && str_contains($rerunOut, 'Steps 1 of this plan already exited 0') && str_contains($rerunOut, '(2-9)'));
 [$resumeCode, $resumeOut] = refresh($project, ['run', '--from', '4'], $env);
 check('run --from resumes at a step, after the plan line', $resumeCode === 0 && !str_contains($resumeOut, 'transfer:generate') && preg_match('/^Plan: created \S+, \d+ file\(s\), 9 step\(s\); this run: steps 4-9\.\n 4  docker\/sdk/', $resumeOut) === 1);
 file_put_contents($stub . '/node.exit', '2');
+refresh($project, ['plan'], $env);
 [, $nodeOut] = refresh($project, ['run'], $env);
 check('run: no /data/node_modules -> docker/sdk up --assets instead of frontend:yves:build', str_contains($nodeOut, 'docker/sdk up --assets  exit 0'));
 unlink($stub . '/node.exit');
 
 $tampered = json_decode((string)file_get_contents($project . '/.ai-dev/refresher/plan.json'), true);
+unset($tampered['ranSteps']);
 $tampered['steps'][] = ['key' => 'reset', 'param' => null, 'reasons' => ['x']];
 file_put_contents($project . '/.ai-dev/refresher/plan.json', json_encode($tampered));
 @unlink($stub . '/calls.log');
@@ -292,11 +299,31 @@ check('plan: a path that is neither on disk nor in the base commit -> "Not found
 check('plan: only paths that never existed -> exit 2, the paths named', $onlyTypoCode === 2 && str_contains($onlyTypoOut, 'Not found') && str_contains($onlyTypoOut, 'src/Pyz/Zed/Cart/Typo.php'));
 check('plan: D:<path> names a deleted file whatever git holds', str_contains(refresh($project, ['plan', 'D:src/Pyz/Zed/Cart/Typo.php', '--print-only'], $env)[1], 'Typo.php (D)'));
 
-refresh($project, ['plan', 'A:src/Pyz/Zed/Cart/Communication/Plugin/Router/CartRouteProviderPlugin.php', 'M:src/Pyz/Zed/Cart/CartDependencyProvider.php'], $env);
-[$openCode, $openOut] = refresh($project, ['run'], $env);
-check('run: ends with the open decisions and the manual items of the plan', $openCode === 0 && str_contains($openOut, "Open decisions (their steps did not run") && str_contains($openOut, 'router cache warm-up') && str_contains($openOut, 'Manual items: 1 (the skill does not run these') && !str_contains($openOut, 'wiring smoke check') && strpos($openOut, 'Open decisions') > strpos($openOut, 'step(s) exited 0'));
+// A failed plan call removes plan.json; a --print-only plan is not the one `run` uses.
 refresh($project, ['plan', 'M:config/Zed/navigation.xml'], $env);
-check('run: no open decision and no manual item -> no such lines', !str_contains(refresh($project, ['run'], $env)[1], 'Open decisions') && !str_contains(refresh($project, ['run'], $env)[1], 'Manual items'));
+[$staleCode1] = refresh($project, ['plan', 'nothing/here.txt'], $env);
+@unlink($stub . '/calls.log');
+[$staleRun, $staleRunOut] = refresh($project, ['run'], $env);
+check('plan: exit 2 removes plan.json -> run has no plan, exit 2, nothing runs', $staleCode1 === 2 && !is_file($project . '/.ai-dev/refresher/plan.json') && $staleRun === 2 && str_contains($staleRunOut, 'No plan at') && !is_file($stub . '/calls.log'));
+refresh($project, ['plan', 'M:config/Zed/navigation.xml'], $env);
+[$printFailCode] = refresh($project, ['plan', 'nothing/here.txt', '--print-only'], $env);
+check('plan --print-only: exit 2 removes plan.json too', $printFailCode === 2 && !is_file($project . '/.ai-dev/refresher/plan.json'));
+[$printCode, $printOut] = refresh($project, ['plan', 'M:config/Zed/navigation.xml', '--print-only'], $env);
+check('plan --print-only: writes nothing and says that run does not use this plan', $printCode === 0 && !is_file($project . '/.ai-dev/refresher/plan.json') && str_contains($printOut, 'Plan: not written (--print-only): `run` does not use this plan'));
+
+// Open decisions: the steps pass, the run does not end with exit 0.
+$openFiles = ['M:src/Pyz/Shared/Cart/Transfer/cart.transfer.xml', 'M:src/Pyz/Zed/Cart/Communication/Controller/IndexController.php', 'config/Zed/oms/Demo01.xml'];
+[$openPlanCode, $openPlanOut] = refresh($project, array_merge(['plan'], $openFiles), $env);
+[$openCode, $openOut] = refresh($project, ['run'], $env);
+$openLast = (string)array_slice(explode("\n", rtrim($openOut)), -1)[0];
+check('plan: open decisions keep exit 0', $openPlanCode === 0 && str_contains($openPlanOut, 'Needs a decision'));
+check('run: steps exit 0 with open decisions -> exit 3, the last line counts the open decisions', $openCode === RF_EXIT_OPEN_DECISIONS && $openLast === 'The steps exited 0, but the refresh is not complete: 1 open decision(s).' && !str_contains($openOut, 'All 2 step(s) exited 0.') && str_contains($openOut, 'Open decisions (their steps did not run'));
+refresh($project, ['plan', 'A:src/Pyz/Zed/Cart/Communication/Plugin/Router/CartRouteProviderPlugin.php', 'M:src/Pyz/Zed/Cart/CartDependencyProvider.php'], $env);
+[$openCode2, $openOut2] = refresh($project, ['run'], $env);
+check('run: ends with the open decisions and the manual items of the plan', $openCode2 === RF_EXIT_OPEN_DECISIONS && str_contains($openOut2, "Open decisions (their steps did not run") && str_contains($openOut2, 'router cache warm-up') && str_contains($openOut2, 'Manual items: 1 (the skill does not run these') && !str_contains($openOut2, 'wiring smoke check'));
+refresh($project, ['plan', 'M:config/Zed/navigation.xml'], $env);
+[$cleanCode, $cleanOut] = refresh($project, ['run'], $env);
+check('run: no open decision and no manual item -> no such lines, exit 0, the last line counts the steps', $cleanCode === 0 && !str_contains($cleanOut, 'Open decisions') && !str_contains($cleanOut, 'Manual items') && str_ends_with(rtrim($cleanOut), 'All 2 step(s) exited 0.'));
 
 // --- review fixes: a clean base, then one case at a time ---
 @unlink($project . '/.ai-dev/refresher/plan.json');
@@ -394,6 +421,8 @@ check('run --skip: the skipped step does not run', $skipCode === 0 && trim((stri
 @unlink($stub . '/calls.log');
 refresh($project, ['run', '--only', '1'], $env);
 check('run --only: only the named step runs', trim((string)file_get_contents($stub . '/calls.log')) === 'console navigation:cache:remove');
+check('run --skip and --only: each step of the plan ran once -> the plan is done', refresh($project, ['run', '--only', '2'], $env)[0] === 2);
+refresh($project, ['plan', 'M:config/Zed/navigation.xml'], $env);
 [$rangeCode, $rangeOut] = refresh($project, ['run', '--from', '9'], $env);
 check('run --from out of range -> exit 2', $rangeCode === 2 && str_contains($rangeOut, '--from takes one step number between 1 and 2'));
 check('run --only out of range -> exit 2', refresh($project, ['run', '--only', '1,5'], $env)[0] === 2);
@@ -401,6 +430,7 @@ file_put_contents($project . '/.ai-dev/refresher/logs/02-navigation-build-cache.
 [$staleCode, $staleOut] = refresh($project, ['run', '--from', '2'], $env);
 check('run --from: the log of the step has no exit line -> exit 2', $staleCode === 2 && str_contains($staleOut, 'has no exit line: the step may still run'));
 check('run --from --force: runs the step', refresh($project, ['run', '--from', '2', '--force'], $env)[0] === 0);
+refresh($project, ['plan', 'M:config/Zed/navigation.xml'], $env);
 check('run --from: a finished log -> runs the step', refresh($project, ['run', '--from', '2'], $env)[0] === 0);
 
 $cleanup = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
