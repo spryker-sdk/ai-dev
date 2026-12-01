@@ -504,6 +504,7 @@ final class CoverageGapsTest extends TestCase
             'limit is not a number' => [['--limit=all'], '--limit takes a number'],
             'unknown class for --why' => [['--why=Example/Zed/Gizmo/Business/Model/Missing'], '--why: Example\Zed\Gizmo\Business\Model\Missing is not a project class'],
             '--why without entry points' => [['--why=Example/Zed/Gizmo/Business/Model/Formatter', '--no-entries'], '--why needs the entry-point lookup'],
+            'unknown section' => [['--section=nope'], "--section: unknown section 'nope', use not-analysed, core-extended, project, entry-points, unused, skipped"],
         ];
     }
 
@@ -520,14 +521,16 @@ final class CoverageGapsTest extends TestCase
         $this->assertSame('', $result['stdout']);
     }
 
-    public function testGivenDefaultFlagsWhenPrintingSummaryThenVerdictComesFirstAndReportPathLast(): void
+    public function testGivenDefaultFlagsWhenPrintingSummaryThenVerdictComesFirstAndNoLinePointsToTheReport(): void
     {
         $result = $this->runReport();
         $lines = explode("\n", trim($result['stdout']));
 
         $this->assertSame(1, $result['exitCode']);
         $this->assertMatchesRegularExpression('/^coverage-gaps: FOUND core-extended without test 1, core-extended partial 0, project without test \d+, project partial \d+, unused methods \d+, not analysed 0$/', $lines[0]);
-        $this->assertSame('Full report: .spryker-upgrade/state/coverage-gaps-report.json', end($lines));
+        $this->assertStringNotContainsString('Full report', $result['stdout']);
+        $this->assertStringNotContainsString('coverage-gaps-report.json', $result['stdout']);
+        $this->assertStringNotContainsString('in the report', $result['stdout']);
         $this->assertFileExists(static::workDir() . '/project/.spryker-upgrade/state/coverage-gaps-report.json');
         $expectedLines = [
             'Core-extended classes with untested methods: 1 (1 without any test)',
@@ -541,18 +544,58 @@ final class CoverageGapsTest extends TestCase
         }
     }
 
-    public function testGivenDefaultFlagsWhenPrintingSummaryThenEachSectionHasAtMostTenFindings(): void
+    public function testGivenDefaultFlagsWhenPrintingSummaryThenEachSectionHasAtMostEightFindings(): void
     {
         $output = $this->runReport()['stdout'];
 
-        $this->assertMatchesRegularExpression('/Project classes with untested methods: (\d+).*\n(  [✗◐] .*\n){10}  \(\d+ more in the report\)\n/u', $output);
+        $this->assertMatchesRegularExpression('/Project classes with untested methods: (\d+).*\n(  [✗◐] .*\n){8}  \(11 more: (SPRYKER_PROJECT_ROOT=\S+ )?php \$UP\/coverage-gaps\/coverage-gaps\.php --root=\S+ --section=project --limit=19\)\n/u', $output);
+    }
+
+    public function testGivenMoreLineWhenRunningItsCommandThenTheSectionIsPrintedInFull(): void
+    {
+        $output = $this->runReport()['stdout'];
+        $this->assertSame(1, preg_match('/\(11 more: (?:SPRYKER_PROJECT_ROOT=\S+ )?php \$UP\/coverage-gaps\/coverage-gaps\.php (.+)\)\n/', $output, $match));
+
+        $section = $this->runScript(explode(' ', $match[1]))['stdout'];
+
+        $this->assertMatchesRegularExpression('/\nProject classes with untested methods: 19 .*\n(  [✗◐] .*\n){19}$/u', $section);
+        $this->assertStringNotContainsString('Core-extended classes', $section);
+        $this->assertStringNotContainsString('Unused code', $section);
+        $this->assertStringNotContainsString(' more: ', $section);
+    }
+
+    public function testGivenSummaryWhenPrintingThenNoLineIsLongerThan300Characters(): void
+    {
+        foreach ([$this->runReport()['stdout'], $this->runScript(['--root=' . static::FIXTURE_UNLOADABLE])['stdout']] as $output) {
+            foreach (explode("\n", $output) as $line) {
+                $this->assertLessThanOrEqual(300, mb_strlen($line), $line);
+            }
+        }
+    }
+
+    public function testGivenClassWithManyMethodsWhenPrintingSummaryThenThreeNamesAndTheCountOfTheOthersArePrinted(): void
+    {
+        $output = $this->runReport()['stdout'];
+
+        $this->assertStringContainsString('GizmosResourceRoutePlugin: configure(), getResourceType(), getController() +1 more (whole class)', $output);
+        $this->assertStringNotContainsString('getResourceAttributesClassName()', $output);
+        $this->assertContains('getResourceAttributesClassName', $this->runJson()['unused']['Example\Glue\GizmosRestApi\Plugin\GizmosResourceRoutePlugin']['methods']);
+    }
+
+    public function testGivenScopeLineAndProgressLineThenTheTwoNotProvenCountsHaveDifferentLabels(): void
+    {
+        $result = $this->runReport();
+
+        $this->assertMatchesRegularExpression('/^Scope: .*, \d+ reached only on unproven paths, /m', $result['stdout']);
+        $this->assertMatchesRegularExpression('/\d+ methods reached by tests only on unproven paths \(all methods the tests reach, before the scope\)/', $result['stderr']);
+        $this->assertStringNotContainsString('reachable but not proven', $result['stdout'] . $result['stderr']);
     }
 
     public function testGivenLimitWhenPrintingSummaryThenOnlyThatManyFindingsArePrinted(): void
     {
         $output = $this->runReport('--limit=1')['stdout'];
 
-        $this->assertMatchesRegularExpression('/Project classes with untested methods: (\d+).*\n  [✗◐] .*\n  \(\d+ more in the report\)\n/u', $output);
+        $this->assertMatchesRegularExpression('/Project classes with untested methods: (\d+).*\n  [✗◐] .*\n  \(18 more: (SPRYKER_PROJECT_ROOT=\S+ )?php \$UP\/coverage-gaps\/coverage-gaps\.php --root=\S+ --section=project --limit=19\)\n/u', $output);
         $this->assertStringNotContainsString('(0 more', $output);
     }
 
@@ -628,6 +671,11 @@ final class CoverageGapsTest extends TestCase
         $this->assertStringStartsWith('coverage-gaps: FOUND ', $result['stdout']);
         $this->assertStringContainsString('not analysed 4', $result['stdout']);
         $this->assertStringContainsString("\nCould not analyse: 3 classes, 1 test file", $result['stdout']);
+        foreach (explode("\n", $result['stdout']) as $line) {
+            if (preg_match('/^  (Broken\\\\\S+) \((src\/\S+)\): /', $line, $match) === 1) {
+                $this->assertNotSame('src/' . str_replace('\\', '/', $match[1]) . '.php', $match[2], $line);
+            }
+        }
         $this->assertStringNotContainsString('Fatal error', $result['stderr']);
     }
 

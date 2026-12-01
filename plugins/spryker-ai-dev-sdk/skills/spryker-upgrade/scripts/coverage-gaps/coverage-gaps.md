@@ -50,6 +50,7 @@ the project classes: host PHP, or `docker/sdk cli php <path>` when the script is
 ```bash
 php $UP/coverage-gaps/coverage-gaps.php                  # summary of the whole project
 php $UP/coverage-gaps/coverage-gaps.php --module=Cart    # one module
+php $UP/coverage-gaps/coverage-gaps.php --section=project --limit=50   # one section
 php $UP/coverage-gaps/coverage-gaps.php --json           # full report on stdout
 ```
 
@@ -73,34 +74,45 @@ All flags are optional and can be combined. An unknown flag, a flag without its 
 | `--show-skipped` | List the skipped methods. By default the summary gives only their count |
 | `--why=FQCN` | Print to stderr the call paths from entry points to the untested methods of a class. Write `/` instead of `\`, because `docker/sdk` removes backslashes: `--why=Pyz/Zed/Cart/Business/Model/Foo`. A class that is not in the scope of the run stops the run with exit code 2 |
 | `--root=DIR` | Analyse another project directory. Its `src/<Org>` directories are autoloaded; `vendor/` stays the one of the project root |
-| `--limit=N` | Findings per section in the summary. Default 10; 0 prints the counts only |
+| `--limit=N` | Findings per section in the summary. Default 8; 0 prints the counts only |
+| `--section=NAME` | Print only one section of the summary: `not-analysed`, `core-extended`, `project`, `entry-points`, `unused` or `skipped` (with `--show-skipped`). Another name stops the run with exit code 2 and lists the names |
 | `--json` | Print the full report as JSON on stdout instead of the summary |
 | `--help` | Print the flags |
 
 ## Output
 
 The script always writes the full report to `<state dir>/coverage-gaps-report.json` (state dir: see `bootstrap.php`,
-default `.spryker-upgrade/state/`). Without `--json`, stdout is a summary:
+default `.spryker-upgrade/state/`); the summary does not print its path. Without `--json`, stdout is a summary:
 
 ```
 coverage-gaps: FOUND core-extended without test 1, core-extended partial 0, project without test 12, project partial 2, unused methods 7, not analysed 0
-Scope: 30 classes, 60 methods, 20 reached by tests (33.3%), 2 reachable but not proven, 10 skipped, 1 covered by thin delegates.
+Scope: 30 classes, 60 methods, 20 reached by tests (33.3%), 2 reached only on unproven paths, 10 skipped, 1 covered by thin delegates.
 
 Core-extended classes with untested methods: 1 (1 without any test)
-  ✗ Pyz\Zed\Cart\Business\Model\Foo extends Spryker\Zed\Cart\Business\Model\Foo: bar(); test via Pyz\Zed\Cart\…\CartFacade::addItems()
+  ✗ Pyz\Zed\Cart\Business\Model\Foo extends Spryker\…: bar(); test via Pyz\Zed\Cart\…\CartFacade::addItems()
 
 Project classes with untested methods: 14 (12 without any test)
   ✗ Pyz\Zed\Foo\Business\Model\Bar: doX(), doY() [unused]; test via Pyz\Zed\Foo\…\FooFacade::doSomething()
   ◐ Pyz\Zed\Foo\Business\Model\Baz (1/3 methods tested): run() [not proven: setDependency()]; test via directly
-  (4 more in the report)
+  ◐ Pyz\Zed\Foo\Business\Model\Qux (2/7 methods tested): a(), b(), c() +2 more; test via directly
+  (11 more: php $UP/coverage-gaps/coverage-gaps.php --section=project --limit=14)
 
 Entry points that run the untested core-extended classes: 1
 Unused code: 7 methods in 4 classes
-Full report: .spryker-upgrade/state/coverage-gaps-report.json
 ```
 
 - The first line is the verdict with the counts. `FOUND` when the exit code is not 0.
-- Each section prints at most `--limit` findings and the number of findings left out.
+- The scope line counts methods in the scope of the run (the classes the summary lists): "reached only on unproven
+  paths" is the number of those methods that a test reaches, but only on a path that does not prove them. The
+  progress line on stderr counts methods of the whole call graph before the scope: "methods reached by tests only on
+  unproven paths (all methods the tests reach, before the scope)". The two counts differ.
+- Each section prints at most `--limit` findings. When it has more, its last line is `(N more: <command>)`: the
+  command prints the whole section (this script with the flags of the run, `--section=<name>` and
+  `--limit=<total>`). Run it until no "more" line is left; do not read the report file.
+- A finding line has at most 300 characters. It names at most 3 methods, classes or registrations, then `+N more`. A
+  core parent that differs from the class only in its namespace root prints as `<Root>\…`, also in the reason of a
+  "Could not analyse" line. When the "test via" text does not fit, the line says "test path: run again with
+  --why=<the class of this line>". `--why` prints the full detail of one class.
 - `✗` = no method of the class is tested; `◐` = some methods are tested.
 - `[unused]` = the method has no caller in production code. When every untested method is unused, the line says
   "delete instead of testing".
@@ -111,8 +123,8 @@ Full report: .spryker-upgrade/state/coverage-gaps-report.json
   and create its object with the named factory method.
 - A section "Could not analyse: N classes" comes before the other sections when classes or files could not be
   analysed: a class that does not load (fatal error, missing parent), a parse error in a source or test file, or a file
-  whose class name does not match its path. Fix these first: the counts leave them out.
-- The path of the report file is the last line.
+  whose class name does not match its path. Fix these first: the counts leave them out. The line names the file only
+  when it is not `src/<namespace path>.php`, and holds the first line of the reason.
 
 ### Exit codes
 

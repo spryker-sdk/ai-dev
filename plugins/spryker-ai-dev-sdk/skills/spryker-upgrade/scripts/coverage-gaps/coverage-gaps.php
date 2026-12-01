@@ -25,10 +25,15 @@
  * Usage (from the project root; $UP is the scripts directory of the spryker-upgrade skill):
  *   php $UP/coverage-gaps/coverage-gaps.php [--layer=Zed] [--module=Cart] [--only-untested] [--no-entries] [--no-unused]
  *       [--hide-unused] [--skip-ui-definitions] [--show-skipped] [--skip-layer=Yves,Glue] [--why=Pyz/Zed/Cart/Business/Foo]
- *       [--root=DIR] [--limit=N] [--json]
+ *       [--root=DIR] [--limit=N] [--section=NAME] [--json]
  *
- * Output: a verdict line with the counts, at most --limit findings per section (default 10), then the path of the
- * full JSON report (<state dir>/coverage-gaps-report.json). --json prints the full report to stdout instead.
+ * Output: a verdict line with the counts, a scope line, then at most --limit findings per section (default 8).
+ * A section with more findings ends with "(N more: <command>)": this script with the flags of this run,
+ * --section=<name> and --limit=<total>. --section prints one section: not-analysed, core-extended, project,
+ * entry-points, unused, skipped. A finding line holds at most 3 method, class or registration names, then
+ * "+N more", and at most 300 characters; a core parent that differs only in its namespace root prints as
+ * "<Root>\…". --why=FQCN prints the full detail of one class. The full JSON report is written to
+ * <state dir>/coverage-gaps-report.json and not printed; --json prints it to stdout instead.
  * Progress goes to stderr.
  *
  * Exit codes: 0 no core-extended class without a test and every class analysed; 1 core-extended classes without any
@@ -58,6 +63,14 @@ const COVERAGE_GAPS_EXIT_NOT_ANALYSED = 3;
 const COVERAGE_GAPS_LOAD_CHECK_ENV = 'COVERAGE_GAPS_LOAD_CHECK';
 const COVERAGE_GAPS_PARSER_AUTOLOAD_ENV = 'COVERAGE_GAPS_PARSER_AUTOLOAD';
 const COVERAGE_GAPS_MARK = '@@coverage-gaps ';
+/** The sections of the summary, as --section takes them. */
+const COVERAGE_GAPS_SECTIONS = ['not-analysed', 'core-extended', 'project', 'entry-points', 'unused', 'skipped'];
+/** Findings per section in the summary without --limit. */
+const COVERAGE_GAPS_DEFAULT_LIMIT = 8;
+/** The longest summary line. */
+const COVERAGE_GAPS_LINE_LENGTH = 300;
+/** Method, class or registration names in one summary line before "+N more". */
+const COVERAGE_GAPS_NAMES_PER_LINE = 3;
 
 ini_set('memory_limit', '-1');
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
@@ -2437,7 +2450,7 @@ const COVERAGE_GAPS_LAYERS = ['Zed', 'Client', 'Yves', 'Glue', 'Service', 'Share
 function coverageGapsParseOptions(array $arguments): array|string
 {
     $flags = ['only-untested', 'no-entries', 'no-unused', 'hide-unused', 'skip-ui-definitions', 'show-skipped', 'json', 'help'];
-    $values = ['layer', 'module', 'skip-layer', 'why', 'root', 'limit'];
+    $values = ['layer', 'module', 'skip-layer', 'why', 'root', 'limit', 'section'];
     $options = [];
     for ($i = 0; $i < count($arguments); $i++) {
         $argument = $arguments[$i];
@@ -2490,7 +2503,7 @@ if (is_string($options)) {
 if (isset($options['help'])) {
     echo "Usage: php coverage-gaps.php [--layer=Zed|Client|Yves|Glue|Service|Shared] [--module=Cart] [--only-untested]\n"
         . "       [--no-entries] [--no-unused] [--hide-unused] [--skip-ui-definitions] [--show-skipped] [--skip-layer=Yves,Glue]\n"
-        . "       [--why=FQCN] [--root=DIR] [--limit=N] [--json]\n"
+        . "       [--why=FQCN] [--root=DIR] [--limit=N] [--section=NAME] [--json]\n"
         . "  --layer=L        report only one layer\n"
         . "  --module=M       report only one module\n"
         . "  --skip-layer=L   ignore layers the project does not use (comma-separated or repeated): not reported, not counted,\n"
@@ -2503,7 +2516,8 @@ if (isset($options['help'])) {
         . "  --show-skipped   list the skipped methods (by default only the counts are printed)\n"
         . "  --why=FQCN       print the call paths from entry points to the untested methods of FQCN to stderr (use / instead of \\ when running via docker/sdk)\n"
         . "  --root=DIR       analyse another project dir (its src/<Org> dirs are autoloaded, vendor/ stays this project's)\n"
-        . "  --limit=N        findings per section in the summary (default 10, 0 prints the counts only)\n"
+        . "  --limit=N        findings per section in the summary (default " . COVERAGE_GAPS_DEFAULT_LIMIT . ", 0 prints the counts only)\n"
+        . "  --section=NAME   print only one section: " . implode(', ', COVERAGE_GAPS_SECTIONS) . "\n"
         . "  --json           print the full report as JSON instead of the summary\n"
         . "Exit codes: 0 OK, 1 core-extended classes without any test, 2 usage or requirements error, 3 classes or files could not be analysed.\n";
     exit(COVERAGE_GAPS_EXIT_OK);
@@ -2511,7 +2525,10 @@ if (isset($options['help'])) {
 if (isset($options['limit']) && !ctype_digit((string)$options['limit'])) {
     coverageGapsUsageError('--limit takes a number (0 prints the counts only)');
 }
-$limit = (int)($options['limit'] ?? 10);
+$limit = (int)($options['limit'] ?? COVERAGE_GAPS_DEFAULT_LIMIT);
+if (isset($options['section']) && !in_array($options['section'], COVERAGE_GAPS_SECTIONS, true)) {
+    coverageGapsUsageError("--section: unknown section '{$options['section']}', use " . implode(', ', COVERAGE_GAPS_SECTIONS));
+}
 if (isset($options['hide-unused'])) {
     unset($options['no-unused']);
 }
@@ -2643,7 +2660,7 @@ foreach ($notProvenKeys as $key => $reasons) {
         $notProven[$declaring][$method] = array_values(array_unique(array_merge($notProven[$declaring][$method] ?? [], array_keys($reasons))));
     }
 }
-$log(sprintf('%d test classes, %d reached methods, %d reachable but not proven', $analyzer->testFileCount(), count($testedKeys), count($notProvenKeys)));
+$log(sprintf('%d test classes, %d methods reached by tests, %d methods reached by tests only on unproven paths (all methods the tests reach, before the scope)', $analyzer->testFileCount(), count($testedKeys), count($notProvenKeys)));
 
 // Thin plugins: a plugin method that only delegates to tested project code counts as covered.
 $inScope = array_flip(array_column($classes, 'class'));
@@ -3065,23 +3082,76 @@ if (isset($options['json'])) {
 }
 
 /**
- * One section of the summary: a title line, at most $limit lines, and the count of the lines left out.
+ * A list of names for one summary line: at most COVERAGE_GAPS_NAMES_PER_LINE names and at most $room characters
+ * (the first name always), then "+N more".
+ *
+ * @param list<string> $names
+ */
+$nameList = static function (array $names, int $room = PHP_INT_MAX): string {
+    $kept = [];
+    foreach ($names as $name) {
+        $candidate = implode(', ', [...$kept, $name]);
+        if ($kept !== [] && (count($kept) >= COVERAGE_GAPS_NAMES_PER_LINE || mb_strlen($candidate) + 10 > $room)) {
+            break;
+        }
+        $kept[] = $name;
+    }
+
+    return implode(', ', $kept) . (count($names) > count($kept) ? sprintf(' +%d more', count($names) - count($kept)) : '');
+};
+/** A class name of the summary: a core parent that differs only in its namespace root prints as "<Root>\…". */
+$parentLabel = static function (string $class, string $parent): string {
+    $own = explode('\\', $class, 2);
+    $other = explode('\\', $parent, 2);
+
+    return count($own) === 2 && count($other) === 2 && $own[1] === $other[1] ? $other[0] . '\…' : $parent;
+};
+/**
+ * The command that prints all lines of one section: this script with the flags of this run, --section and --limit;
+ * SPRYKER_PROJECT_ROOT when it is not the working directory.
+ */
+$rerunCommand = static function (string $section, int $total) use ($argv): string {
+    $parts = [];
+    $cwd = (string)getcwd();
+    $projectRootVariable = getenv('SPRYKER_PROJECT_ROOT');
+    if (is_string($projectRootVariable) && $projectRootVariable !== '' && (realpath($projectRootVariable) ?: $projectRootVariable) !== $cwd) {
+        $parts[] = 'SPRYKER_PROJECT_ROOT=' . escapeshellarg(realpath($projectRootVariable) ?: $projectRootVariable);
+    }
+    $parts[] = 'php $UP/coverage-gaps/coverage-gaps.php';
+    foreach (array_slice($argv, 1) as $index => $argument) {
+        $previous = $argv[$index] ?? '';
+        if (preg_match('/^--(limit|section|json)(=|$)/', $argument) || in_array($previous, ['--limit', '--section'], true)) {
+            continue;
+        }
+        $parts[] = preg_match('#^[\w.,=/:@-]+$#', $argument) === 1 ? $argument : escapeshellarg($argument);
+    }
+    $parts[] = '--section=' . $section;
+    $parts[] = '--limit=' . $total;
+
+    return implode(' ', $parts);
+};
+/**
+ * One section of the summary: a title line, at most $limit lines, and the command for the lines left out. With
+ * --section, only that section is printed.
  *
  * @param list<string> $lines
  */
-$printSection = static function (string $title, array $lines) use ($limit): void {
+$printSection = static function (string $section, string $title, array $lines) use ($limit, $options, $rerunCommand): void {
+    if (isset($options['section']) && $options['section'] !== $section) {
+        return;
+    }
     echo "\n$title\n";
     foreach (array_slice($lines, 0, $limit) as $line) {
         echo "  $line\n";
     }
-    if (count($lines) > $limit) {
-        printf("  (%d more in the report)\n", count($lines) - $limit);
+    if ($limit > 0 && count($lines) > $limit) {
+        printf("  (%d more: %s)\n", count($lines) - $limit, $rerunCommand($section, count($lines)));
     }
 };
-$methodList = static fn (array $gap): string => implode(', ', array_map(static fn (string $m): string => "$m()"
+$methodList = static fn (array $gap, int $room = PHP_INT_MAX): string => $nameList(array_map(static fn (string $m): string => "$m()"
     . (in_array($m, $unused[$gap['class']] ?? [], true) ? ' [unused]' : '')
-    . (isset($notProven[$gap['class']][$m]) ? ' [not proven: ' . implode(', ', $notProven[$gap['class']][$m]) . ']' : ''), $gap['missing']));
-$testVia = static function (array $gap) use ($report, $analyzer, $entriesByClass, $unitTestSuggestions, $options, $unused): string {
+    . (isset($notProven[$gap['class']][$m]) ? ' [not proven: ' . implode(', ', $notProven[$gap['class']][$m]) . ']' : ''), $gap['missing']), $room);
+$testVia = static function (array $gap) use ($report, $analyzer, $entriesByClass, $unitTestSuggestions, $options, $unused, $nameList): string {
     if (!array_diff($gap['missing'], $unused[$gap['class']] ?? [])) {
         return 'unused in production code: delete instead of testing';
     }
@@ -3104,21 +3174,36 @@ $testVia = static function (array $gap) use ($report, $analyzer, $entriesByClass
     foreach ($entries as $entry) {
         $registrations = $report->registrationsOf($gap['class']);
         $labels[] = Kernel::base($analyzer->nodes[$entry][0]) === $gap['class']
-            ? 'directly' . ($registrations !== [] ? ' (registered in ' . implode(', ', $registrations) . ')' : '')
+            ? 'directly' . ($registrations !== [] ? ' (registered in ' . $nameList($registrations) . ')' : '')
             : $report->nodeLabel($entry);
     }
     $labels = array_values(array_unique($labels));
 
     return 'test via ' . $labels[0] . (count($labels) > 1 ? sprintf(' (+%d more)', count($labels) - 1) : '');
 };
-$gapLine = static function (array $gap) use ($methodList, $testVia): string {
+$gapLine = static function (array $gap) use ($methodList, $testVia, $parentLabel): string {
     $total = count($gap['methods']);
-    $via = $testVia($gap);
-
-    return ($gap['untested'] ? '✗ ' : '◐ ') . $gap['class']
+    $head = ($gap['untested'] ? '✗ ' : '◐ ') . $gap['class']
         . ($gap['untested'] ? '' : sprintf(' (%d/%d methods tested)', $total - count($gap['missing']), $total))
-        . ($gap['core'] !== null ? ' extends ' . $gap['core'] : '')
-        . ': ' . $methodList($gap) . ($via !== '' ? "; $via" : '');
+        . ($gap['core'] !== null ? ' extends ' . $parentLabel($gap['class'], $gap['core']) : '')
+        . ': ';
+    $via = $testVia($gap);
+    if ($via !== '' && mb_strlen($head . $methodList($gap, 1) . '; ' . $via) > COVERAGE_GAPS_LINE_LENGTH - 2) {
+        $via = 'test path: run again with --why=<the class of this line>';
+    }
+    $tail = $via !== '' ? "; $via" : '';
+
+    return $head . $methodList($gap, COVERAGE_GAPS_LINE_LENGTH - 2 - mb_strlen($head . $tail)) . $tail;
+};
+/** The reason of a "Could not analyse" line: its first line, cut at a word to fit the line length. */
+$reasonText = static function (string $reason, int $room): string {
+    $reason = trim(strtok($reason, "\n") ?: $reason);
+    if (mb_strlen($reason) <= $room) {
+        return $reason;
+    }
+    $cut = mb_substr($reason, 0, $room - 1);
+
+    return rtrim(mb_substr($cut, 0, (int)(mb_strrpos($cut, ' ') ?: mb_strlen($cut)))) . '…';
 };
 
 echo sprintf(
@@ -3127,7 +3212,7 @@ echo sprintf(
     implode(', ', array_map(static fn (string $name, int $count): string => "$name $count", array_keys($counts), $counts)),
 );
 printf(
-    "Scope: %s, %s, %d reached by tests (%.1f%%), %d reachable but not proven, %d skipped, %d covered by thin delegates%s.\n",
+    "Scope: %s, %s, %d reached by tests (%.1f%%), %d reached only on unproven paths, %d skipped, %d covered by thin delegates%s.\n",
     coverageGapsPlural(count($classes), 'class', 'classes'),
     coverageGapsPlural($allMethods, 'method', 'methods'),
     $allMethods - $missingMethods,
@@ -3142,41 +3227,55 @@ if ($skipLayers !== []) {
 }
 if ($notAnalysed !== []) {
     $printSection(
+        'not-analysed',
         'Could not analyse: ' . coverageGapsPlural($notAnalysedClasses, 'class', 'classes')
         . ($notAnalysedTestFiles > 0 ? ', ' . coverageGapsPlural($notAnalysedTestFiles, 'test file', 'test files') : '')
         . ' (the counts above leave them out)',
-        array_map(static fn (array $n): string => $n['name'] . ($n['kind'] === 'class' ? " ({$n['file']})" : '') . ': ' . $n['reason'], $notAnalysed),
+        array_map(static function (array $n) use ($reasonText, $parentLabel): string {
+            $file = $n['kind'] === 'class' && $n['file'] !== 'src/' . str_replace('\\', '/', $n['name']) . '.php' ? " ({$n['file']})" : '';
+            $head = $n['name'] . $file . ': ';
+            $reason = $n['kind'] !== 'class' ? (string)$n['reason'] : (string)preg_replace_callback(
+                '/"([A-Za-z_][\\w\\\\]*)"/',
+                static fn (array $m): string => '"' . $parentLabel($n['name'], $m[1]) . '"',
+                (string)$n['reason'],
+            );
+
+            return $head . $reasonText($reason, COVERAGE_GAPS_LINE_LENGTH - 2 - mb_strlen($head));
+        }, $notAnalysed),
     );
 }
 $printSection(
+    'core-extended',
     sprintf('Core-extended classes with untested methods: %d (%d without any test)', count($extendedGaps), $extendedUntested),
     array_map($gapLine, $extendedGaps),
 );
 $printSection(
+    'project',
     sprintf('Project classes with untested methods: %d (%d without any test)', count($projectGaps), $projectUntested),
     array_map($gapLine, $projectGaps),
 );
 if (!isset($options['no-entries']) && $result['entryPoints'] !== []) {
     $printSection(
+        'entry-points',
         sprintf('Entry points that run the untested core-extended classes: %d', count($result['entryPoints'])),
-        array_map(static fn (string $entry, array $covered): string => "$entry() runs " . implode(', ', $covered), array_keys($result['entryPoints']), $result['entryPoints']),
+        array_map(static fn (string $entry, array $covered): string => "$entry() runs " . $nameList($covered, COVERAGE_GAPS_LINE_LENGTH - 2 - mb_strlen("$entry() runs ")), array_keys($result['entryPoints']), $result['entryPoints']),
     );
 }
 if (!isset($options['no-unused']) && !isset($options['hide-unused']) && $unused !== []) {
     $printSection(
+        'unused',
         'Unused code: ' . coverageGapsPlural($unusedMethods, 'method', 'methods') . ' in ' . coverageGapsPlural(count($unused), 'class', 'classes'),
-        array_map(static fn (string $class, array $u): string => $class . ': ' . implode(', ', array_map(static fn (string $m): string => "$m()"
-            . (in_array($m, $u['testsOnly'], true) ? ' [tests only]' : ''), $u['methods'])) . ($u['wholeClass'] ? ' (whole class)' : ''), array_keys($result['unused']), $result['unused']),
+        array_map(static fn (string $class, array $u): string => $class . ': ' . $nameList(array_map(static fn (string $m): string => "$m()"
+            . (in_array($m, $u['testsOnly'], true) ? ' [tests only]' : ''), $u['methods']), COVERAGE_GAPS_LINE_LENGTH - 16 - mb_strlen($class)) . ($u['wholeClass'] ? ' (whole class)' : ''), array_keys($result['unused']), $result['unused']),
     );
 }
 if (isset($options['show-skipped']) && $skipped !== []) {
     $lines = [];
     foreach ([SkipRules::REASON_BOOTSTRAP, SkipRules::REASON_ROUTING, SkipRules::REASON_STUB_ONLY, SkipRules::REASON_UI, SkipRules::REASON_DECLARATIVE] as $reason) {
         foreach ($skippedByReason($reason) as $class => $methods) {
-            $lines[] = "$class::" . implode('(), ', $methods) . "() — $reason";
+            $lines[] = "$class::" . $nameList(array_map(static fn (string $m): string => "$m()", $methods)) . " — $reason";
         }
     }
-    $printSection(sprintf('Skipped methods: %d', array_sum(array_map('count', $skipped))), $lines);
+    $printSection('skipped', sprintf('Skipped methods: %d', array_sum(array_map('count', $skipped))), $lines);
 }
-echo "\nFull report: " . spryker_upgrade_rel($reportFile, $projectRoot) . "\n";
 exit($exitCode);
