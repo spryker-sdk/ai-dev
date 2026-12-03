@@ -97,6 +97,12 @@ Before the first `composer` command, run the shared environment preflight in
 file only for the failing part and search it for that part; never read the whole file. Do not read `tool-comparison-*.json`; to see
 more new findings, run `compare-tool-runs.php` again with `--limit N <tool>`. When a run is stopped
 before it ends, `tool-runs-<run>.json` holds the tools that finished: run the other tools again.
+For the detectors and `run-detectors.php`: process each printed finding not marked `[Phase 0]`, and a
+`[Phase 0]` finding where the lane says so. Apply the `For each` line of its category. When a `more`
+line is printed, run its command (`$UP` substituted) until no `more` line is left. Do not read the
+report files. The findings of `check-platform-alignment.php`, `check-vendor-class-replacement.php`
+(Phase 0 step 5) and `check-constraint-style.php` (Phase 1.5) belong to no lane: process them in
+those steps.
 
 **Coverage matrix.** Every known failure mode, what detects it and which phase resolves it is in
 [references/coverage-matrix.md](references/coverage-matrix.md). Read it when something turns up that
@@ -113,23 +119,19 @@ you cannot place, and before the Phase 7 report; a new failure mode gets a row a
 4. Confirm `vendor/autoload.php` resolves a core class — snapshots taken against an incomplete vendor
    tree silently under-record. Then the detector baselines:
    ```bash
-   php $UP/check-platform-alignment.php || true # is this host even valid to resolve on? (do this FIRST)
-   php $UP/check-dead-overrides.php snapshot
-   php $UP/twig-shadow-map.php snapshot
-   php $UP/check-plugin-usage.php || true      # baseline: MISSING here = pre-existing damage
-   php $UP/check-config-constants.php || true  # baseline: problems here = pre-existing damage
-   php $UP/check-typed-members.php || true     # baseline: should be clean before upgrading
-   php $UP/check-constraint-style.php || true  # baseline: patch-locked + merged constraints
-   php $UP/check-test-coverage.php || true     # baseline: is the override surface verifiable at all?
-   php $UP/check-vendor-class-replacement.php || true  # baseline: classes declared in vendor namespaces
-   php $UP/check-constant-overrides.php --snapshot     # core values under project constants
+   php $UP/run-detectors.php phase0             # exit 1 = findings: the Phase 0 baseline, not a stop
    php $YI/yves-integration-scan.php snapshot  # storefront widgets the project already does not render (Phase 6.1)
    cp composer.lock .spryker-upgrade/state/composer.lock.before
    cp $UP/storage-search-counts.php .spryker-upgrade/state/   # publish baseline: drain the queues first
    script -q /dev/null docker/sdk cli php .spryker-upgrade/state/storage-search-counts.php --snapshot before
    ```
+   Phase 0.5 runs `check-test-coverage.php`. Exit 2 names a detector that did not run: run it alone,
+   fix the cause, run it again. A Phase 0 result is not replaced (exit 2): after a fix of a
+   pre-existing break, run `run-detectors.php phase0 --force`.
 5. MISSING plugins, config problems or unloadable classes in these baselines are pre-existing breaks,
    usually leftovers of a removed feature. Surface them, offer to fix first, at minimum record counts.
+   Platform problems (`check-platform-alignment.php`) are fixed before the first composer update;
+   each VENDOR_CLASS_REPLACED entry (`check-vendor-class-replacement.php`) gets a decision here.
 6. **Static baselines** (record, don't fix):
    ```bash
    php $UP/run-tools.php baseline phpstan sniffer evaluator
@@ -303,21 +305,14 @@ advisory blocking, and never drop a package to make the tree resolve (Lane 5).
 ## Phase 3 — Detection (run all, collect before resolving)
 
 ```bash
-php $UP/list-major-bumps.php                   # majors/new/removed classification
-php $UP/check-typed-members.php src/Pyz        # exit 1 = PHP 8.3 typed-member fatals
-php $UP/check-dead-overrides.php verify        # exit 1 = conflicts
-php $UP/twig-shadow-map.php diff               # exit 1 = conflicts
-php $UP/check-plugin-usage.php                 # exit 1 = missing plugins
-php $UP/check-config-constants.php             # exit 1 = broken config refs
-php $UP/check-constant-overrides.php           # exit 1 = core value changed under a project constant
-php $UP/check-performance.php                  # exit 1 = ProductGroupWidget rendering lost (Lane 2)
+php $UP/run-detectors.php phase3               # exit 1 = findings; each verdict line names them
 php $UP/run-tools.php detect phpstan
 php $UP/compare-tool-runs.php detect phpstan   # exit 1 = new PHPStan errors against the baseline
 ```
 
-Run `check-typed-members.php` first: typed-member fatals abort `vendor/bin/console` itself (with
-composer-merge-plugin, add `vendor/<vendor>/<pkg>/Bundles`). Subtract the Phase 0 baselines and present
-a summary: packages moved (majors highlighted), conflicts per lane, NEW packages, deprecated items.
+With composer-merge-plugin, add `--typed-members-dir vendor/<vendor>/<pkg>/Bundles` to
+`run-detectors.php phase3`. Present a
+summary: packages moved (majors highlighted), conflicts per lane, NEW packages, deprecated items.
 PHPStan errors only a database, a search backend or the bootstrap explain are environment gaps (matrix #50).
 
 **Security fixes in project overrides.** For each `fixed` row in `security-fixes.md`, find the
@@ -353,9 +348,13 @@ For each package in the MAJOR list of `.spryker-upgrade/state/lock-diff-report.j
 
 ## Lanes 1–4 — Conflict resolution
 
-Work lane by lane; commit each lane separately. **Closing a lane** means: all Phase 3 detectors
-re-run and green against the baseline, no PHPStan regression, `php $UP/check-added-comments.php`
-exits 0. Read the lane's section of [references/lanes.md](references/lanes.md) when you enter it.
+Work lane by lane; commit each lane separately. **Closing a lane** means: the detectors of that lane
+re-run and green against the baseline (Lane 1 `check-typed-members.php` and
+`check-dead-overrides.php verify`; Lane 2 `twig-shadow-map.php diff` and `check-performance.php`;
+Lane 3 `check-plugin-usage.php`; Lane 4 `check-config-constants.php`; `check-constant-overrides.php`
+for the lanes its entries name), `php $UP/run-detectors.php phase3 --limit 0` for the counts of the
+other detectors, no PHPStan regression, `php $UP/check-added-comments.php` exits 0. Read the lane's
+section of [references/lanes.md](references/lanes.md) when you enter it.
 `constant-overrides-report.json` entries name their lane: 3 DependencyProvider, 4 Config/Constants, 1 other.
 
 - **Lane 1 — Dead overrides and broken classes** (`dead-overrides-report.json`, `typed-members-report.json`,
