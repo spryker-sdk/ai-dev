@@ -43,6 +43,9 @@ jobs:
             - name: Tests
               run: composer test
 
+            - name: Coverage gaps analyser
+              run: vendor/bin/phpunit --no-configuration tests/scripts/coverage-gaps/CoverageGapsTest.php
+
     plugins:
         name: Plugins
         runs-on: ubuntu-latest
