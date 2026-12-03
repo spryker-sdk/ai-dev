@@ -1,6 +1,6 @@
 ---
 name: spryker-qa-coverage
-description: "Runs manual QA of a Spryker feature on the running app: test cases from a PRD, run in browser, CLI and API, pass/fail with evidence. Use for 'test this' or a smoke test after a refactor."
+description: "Runs manual QA of a Spryker feature on the running app: PRD test cases in browser, CLI and API, pass/fail with evidence. Use for 'test this', 'is this implemented correctly', a smoke test."
 ---
 
 # Spryker QA & Testing (from PRD → checklist → execute → report)
