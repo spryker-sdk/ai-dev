@@ -1,6 +1,6 @@
 ---
 name: spryker-screenshot-collector
-description: "Captures screenshots and short GIFs of Spryker storefront, Back Office or Merchant Portal pages in a browser. Use for demo decks, slides or docs, e.g. screenshot X or record a GIF of Y. Pure capture; never verifies, diagnoses or edits."
+description: "Captures screenshots and short GIFs of Spryker storefront, Back Office or Merchant Portal pages for decks or docs: screenshot X, record a GIF of Y. Pure capture; never verifies or diagnoses."
 ---
 
 # Spryker Screenshot Collector

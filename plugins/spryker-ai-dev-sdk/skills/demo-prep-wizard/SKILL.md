@@ -1,6 +1,6 @@
 ---
 name: demo-prep-wizard
-description: "Prepares a customer demo end to end through the owning skills: intake, requirements, design, harvest, build, rehearsal, handover. Use for 'prepare the demo' or to resume a demo-prep run."
+description: "Prepares a customer demo end to end through the owning skills: intake, requirements, design, harvest, build, rehearsal, handover. Use for 'prepare the demo', a demo briefing, a resumed run."
 ---
 
 # demo-prep-wizard
