@@ -52,16 +52,40 @@ function to_strip_exit(string $contents): string
 }
 
 /**
+ * The exit codes with which a tool ran to its end, with or without findings. Any other exit code
+ * (for example 137 for a killed process, 255 for a PHP fatal error) means the run stopped early.
+ * - phpstan: `AnalyseCommand` returns `handleReturn(0|1, ...)` (phpstan/phpstan 2.x, src/Command/AnalyseCommand.php).
+ * - sniff: phpcs `Runner::runPHPCS()` returns 0 (no errors), 1 (errors) or 2 (fixable errors)
+ *   (squizlabs/php_codesniffer 3.x, src/Runner.php); `code:sniff:style` joins the codes of its
+ *   paths with a bitwise OR (spryker/development, CodeStyleSniffer::checkCodeStyle()), so 3 occurs.
+ * - evaluator: `EvaluatorCommand` returns `SUCCESS` (0) or `FAILURE` (1) (spryker-sdk/evaluator,
+ *   src/Console/Command/EvaluatorCommand.php).
+ * - codecept: `Run::execute()` returns 0, or exits 1 on failures without `--no-exit`
+ *   (codeception/codeception 5.x, src/Codeception/Command/Run.php).
+ */
+const TO_END_EXIT_CODES = [
+    'phpstan' => [0, 1],
+    'sniff' => [0, 1, 2, 3],
+    'evaluator' => [0, 1],
+    'codecept' => [0, 1],
+];
+
+/**
  * The reason a tool output holds no real result of its tool, or null when it does.
  * $tool: phpstan, sniff, codecept; any other name is checked as evaluator output.
- * $exitCode: the exit code of the tool, when known. A sniffer or evaluator output without a result
- * marker holds a result only when the exit code is 0 or unknown.
+ * $exitCode: the exit code of the tool, when known. An exit code outside TO_END_EXIT_CODES is no
+ * result, whatever the text holds. A sniffer or evaluator output without the marker the tool prints
+ * at its end holds a result only when the exit code is 0 or unknown.
  */
 function to_result_problem(string $tool, string $contents, ?int $exitCode = null): ?string
 {
     $text = to_plain_text($contents);
     if (trim($text) === '') {
         return 'empty';
+    }
+    $endCodes = TO_END_EXIT_CODES[$tool] ?? TO_END_EXIT_CODES['evaluator'];
+    if ($exitCode !== null && !in_array($exitCode, $endCodes, true)) {
+        return sprintf('exit %d: the tool stopped before its end (%s)', $exitCode, to_last_line($text));
     }
     if ($tool === 'codecept') {
         return preg_match('/\bOK \(\d+ tests?|\bTests: \d+|FAILURES!|ERRORS!/', $text) === 1
@@ -73,31 +97,50 @@ function to_result_problem(string $tool, string $contents, ?int $exitCode = null
             ? null
             : 'no PHPStan result line (`[OK] No errors` or `Found N errors`)';
     }
+    // End markers: phpcs prints its report (FILE:, FOUND, A TOTAL OF) after the last file and the
+    // `Time:` line at its end; code:sniff:style prints `Finished <n>/<n> ...` after its last path. The
+    // evaluator prints a checker's `Success!` or its `Read more:` link after the checker ran.
     $resultPattern = $tool === 'sniff'
-        ? '/FOUND \d+ ERRORS?|^FILE: |Time: |\d+ \/ \d+ \(\d+%\)/m'
-        : '/Success!|Read more: |^={5,}\s*$|^\s*\{"/m';
+        ? '/FOUND \d+ ERRORS?|^FILE: |A TOTAL OF \d+|^Time: |^Finished (\d+)\/\1 /m'
+        : '/Success!|Read more: |^\s*\{"/m';
     if (preg_match($resultPattern, $text) === 1) {
         return null;
     }
-    $rows = preg_split('/\n/', $text) ?: [];
-    foreach ($rows as $row) {
+    foreach (preg_split('/\n/', $text) ?: [] as $row) {
         if (preg_match(TO_TOOL_FAILURE, $row) === 1) {
             return 'tool error instead of a result: ' . trim($row);
         }
     }
     if ($exitCode !== null && $exitCode !== 0) {
-        $last = '';
-        foreach (array_reverse($rows) as $row) {
-            if (trim($row) !== '') {
-                $last = trim($row);
-                break;
-            }
-        }
-
-        return "no result line and exit $exitCode: $last";
+        return sprintf('no result line and exit %d: %s', $exitCode, to_last_line($text));
     }
 
     return null;
+}
+
+/**
+ * False when the text ends with the `exit <code>` line of run-tools.php and the code is not one with
+ * which the tool runs to its end (TO_END_EXIT_CODES); true otherwise.
+ */
+function to_ran_to_end(string $tool, string $text): bool
+{
+    $exitCode = to_log_exit_code($text);
+
+    return $exitCode === null || in_array($exitCode, TO_END_EXIT_CODES[$tool], true);
+}
+
+/**
+ * The last line of the text that is not empty.
+ */
+function to_last_line(string $text): string
+{
+    foreach (array_reverse(preg_split('/\n/', $text) ?: []) as $row) {
+        if (trim($row) !== '') {
+            return trim($row);
+        }
+    }
+
+    return '';
 }
 
 /**
@@ -121,6 +164,9 @@ function to_squash(string $text): string
 
 function to_phpstan_count(string $text): ?int
 {
+    if (!to_ran_to_end('phpstan', $text)) {
+        return null;
+    }
     if (preg_match('/Found (\d+) (?:\S+ )?errors?/', $text, $m)) {
         return (int)$m[1];
     }
@@ -364,6 +410,9 @@ function to_codecept_summary(string $text): array
         $failing = array_values(array_unique(array_map('trim', $m[1])));
     }
     $total = null;
+    if (!to_ran_to_end('codecept', $text)) {
+        return ['total' => null, 'failing' => $failing];
+    }
     if (preg_match_all('/Tests: \d+, Assertions: \d+(?:, Errors: (\d+))?(?:, Failures: (\d+))?/', $text, $m, PREG_SET_ORDER)) {
         $total = array_sum(array_map(static fn (array $hit): int => (int)($hit[1] ?? 0) + (int)($hit[2] ?? 0), $m));
     } elseif (preg_match('/\bOK \(\d+ tests?/', $text)) {

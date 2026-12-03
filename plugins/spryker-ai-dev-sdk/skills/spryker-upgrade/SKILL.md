@@ -93,9 +93,8 @@ scripts run on host PHP. Never modify `vendor/`. Read
 Before the first `composer` command, run the shared environment preflight in
 [../spryker-feature-install/references/environment-preflight.md](../spryker-feature-install/references/environment-preflight.md).
 
-**Tool output.** `run-tools.php` and `compare-tool-runs.php` print a summary and write the full
-output to files in the state directory. Read the summary. Open a log file only for the failing part
-and search it for that part; never read the whole file. Do not read `tool-comparison-*.json`; to see
+**Tool output.** Read the summary that `run-tools.php` and `compare-tool-runs.php` print. Open a log
+file only for the failing part and search it for that part; never read the whole file. Do not read `tool-comparison-*.json`; to see
 more new findings, run `compare-tool-runs.php` again with `--limit N <tool>`. When a run is stopped
 before it ends, `tool-runs-<run>.json` holds the tools that finished: run the other tools again.
 For the detectors and `run-detectors.php`: process each printed finding not marked `[Phase 0]`, and a
@@ -133,27 +132,22 @@ you cannot place, and before the Phase 7 report; a new failure mode gets a row a
    usually leftovers of a removed feature. Surface them, offer to fix first, at minimum record counts.
    Platform problems (`check-platform-alignment.php`) are fixed before the first composer update;
    each VENDOR_CLASS_REPLACED entry (`check-vendor-class-replacement.php`) gets a decision here.
-6. **Static baselines** (record, don't fix) — PHPStan, the sniffer and the evaluator, into
-   `phpstan-baseline-run.txt`, `sniff-baseline.txt` and `evaluator-baseline.txt`:
+6. **Static baselines** (record, don't fix):
    ```bash
    php $UP/run-tools.php baseline phpstan sniffer evaluator
    ```
-   The runner detects the project's sniffer entry point (`vendor/bin/console code:sniff:style`, or
-   its phpcs setup) and records which, for Phase 5. When it names the wrong one, run it again with
-   `--sniffer "<command>"`.
+   When the printed sniffer entry point is wrong, run it again with `--sniffer "<command>" --force`.
 7. **Baseline test run** — projects routinely start with red tests, often because of their own
    customisation, so the post-upgrade result means nothing without it:
    ```bash
    php $UP/run-tools.php baseline codecept-build tests --tests-args=--no-exit
    ```
    Add `--env NAME=VALUE` for each environment variable the developer sets for the tests, and
-   `--codecept-options "<options>"` once for each test configuration the project runs (for example
-   `--codecept-options "-c codeception.api.yml"`); the runner runs them in that order into one log.
-   The baseline run pins the exact invocation, environment variables included, in
-   `tool-invocation.json` (matrix #66); every later run uses it. It records pass/fail/skip per suite
-   and writes the names of the failing tests, by suite, to `failing-tests-baseline.txt`. Take the
-   report's "Tests already red before the upgrade" list from that file; a suite that cannot run is
-   named with the reason, never counted as passing.
+   `--codecept-options "<options>"` once for each test configuration the project runs, in the order
+   to run them. The run pins the invocation (matrix #66); every later run uses it. It writes the
+   failing tests, by suite, to `failing-tests-baseline.txt`. Take the report's "Tests already red
+   before the upgrade" list from that file; a suite that cannot run is named with the reason, never
+   counted as passing.
 8. **Back Office crawl baseline** — every navigation page and every table data endpoint; `--baseline`
    writes `backoffice-smoke-baseline.json`. Exit 1 lists pages already failing (record them); exit 2
    is a failed login or an unreachable or wrong URL, and no baseline was written:
@@ -163,9 +157,8 @@ you cannot place, and before the Phase 7 report; a new failure mode gets a row a
    The credentials come from the environment (exported by the developer, or the repository-seeded
    demo account `spryker-runtime` documents); never write them into a file.
 9. **Gate the baselines:** `php $UP/check-baselines.php` exits 0 before Phase 1 starts. It names each
-   baseline file above that is missing or holds no result of its tool (the runner writes the file
-   also when the tool did not run): re-run that command. `--no-backoffice` (`--no-data`) only when
-   the environment cannot boot (with data); the report then says the crawl (publish check) never ran.
+   baseline file above that is missing or holds no result of its tool: re-run that command.
+   `--no-backoffice` (`--no-data`) only when the environment cannot boot (with data); the report then says the crawl (publish check) never ran.
 10. **Create the task list** (§ Non-negotiables) as the last action of Phase 0.
 
 ## Phase 0.5 — Verifiability gate (developer gate #1)
@@ -260,10 +253,9 @@ the target release**, each as its own commit, following
    reference's constraints, updated alone, in the container, as its own commit.
 4. **Re-take the PHPStan, sniffer and evaluator baselines** right after that commit with
    `php $UP/run-tools.php post-tooling phpstan sniffer evaluator` (add `codecept-build tests
-   --tests-args=--no-exit` when codeception or phpunit moved). It writes `phpstan-`, `sniff-`,
-   `evaluator-` and `codecept-post-tooling.txt` and keeps the Phase 0 files; then re-run
-   `check-baselines.php`. From here on a tool's baseline is its `*-post-tooling.txt` file, so new tool
-   rules are not upgrade damage.
+   --tests-args=--no-exit` when codeception or phpunit moved), then re-run `check-baselines.php`.
+   From here on a tool's baseline is its `*-post-tooling.txt` file, so new tool rules are not
+   upgrade damage.
 
 If the new tools cannot resolve against the pre-upgrade modules, the tooling step and the image tag
 defer until right after Phase 2 (the reference's § When the new tools cannot resolve against the old code).
@@ -442,8 +434,7 @@ Read [references/verification.md](references/verification.md) before the first o
 - **Sniffer:** auto-fix the PHP files the upgrade changed first (`-f`), then compare with the sniffer
   baseline. A new violation blocks, like a PHPStan or evaluator regression.
 - Tests: compare per suite with the test baseline, with the pinned invocation.
-- A tool's baseline is its Phase 1.2 re-take (`*-post-tooling.txt`), else its Phase 0 file;
-  `compare-tool-runs.php` takes them in that order. After a deferred tooling step the baseline is the
+- A tool's baseline is its Phase 1.2 re-take (`*-post-tooling.txt`), else its Phase 0 file. After a deferred tooling step the baseline is the
   Phase 0 findings plus the findings from rules new in the tool version: compare with
   `--baseline phase0` and take those tool findings out of its list.
 

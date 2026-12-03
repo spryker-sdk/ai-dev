@@ -34,9 +34,8 @@
  *   Before a tool starts, its log and its entry in tool-runs-<run>.json are removed, so a run that
  *   is stopped leaves no log of an earlier run.
  *
- * The baseline run refuses (exit 2) to replace a baseline log that holds a result when the state
- * directory has a base-ref and HEAD is not that commit: the code changed since Phase 0. --force
- * replaces it.
+ * The baseline run refuses (exit 2) to replace a baseline log of a named tool that holds a result;
+ * --force replaces it. A log without a result is replaced without --force.
  *
  * The pinned invocation: the baseline run writes tool-invocation.json (sniffer entry point and how it
  * was chosen, environment variables from --env, codecept options per configuration); a repeated
@@ -399,21 +398,13 @@ function rt_pin(string $run, array $options, string $root, string $pinFile): arr
 }
 
 /**
- * The reason a baseline run must not replace the baseline logs of $tools, or null: a log holds a
- * result and HEAD is not the commit in base-ref. No base-ref, or no readable HEAD: no check.
+ * The reason a baseline run must not replace the baseline logs of $tools, or null: a baseline log of
+ * a named tool holds a result. A log without a result (a tool that did not run) can be replaced.
  *
  * @param list<string> $tools
  */
-function rt_baseline_guard(array $tools, string $stateDir, string $root): ?string
+function rt_baseline_guard(array $tools, string $stateDir): ?string
 {
-    $baseRef = trim((string)@file_get_contents($stateDir . '/base-ref'));
-    if ($baseRef === '') {
-        return null;
-    }
-    $head = trim((string)shell_exec('git -C ' . escapeshellarg($root) . ' rev-parse HEAD 2>/dev/null'));
-    if (!preg_match('/^[0-9a-f]{7,64}$/', $head) || str_starts_with($head, $baseRef)) {
-        return null;
-    }
     $kept = [];
     foreach (array_diff($tools, ['codecept-build']) as $tool) {
         $contents = @file_get_contents($stateDir . '/' . rt_log_name($tool, 'baseline'));
@@ -424,9 +415,7 @@ function rt_baseline_guard(array $tools, string $stateDir, string $root): ?strin
     }
 
     return $kept === [] ? null : sprintf(
-        "HEAD (%s) is not the base ref (%s), and these baseline logs hold a result: %s. A baseline run now records the changed code. Compare with compare-tool-runs.php, or pass --force to replace the baseline.",
-        substr($head, 0, 12),
-        substr($baseRef, 0, 12),
+        "These baseline logs hold a result: %s. A baseline is recorded once, before the code changes. Compare a later run with compare-tool-runs.php, or pass --force to replace the baseline.",
         implode(', ', $kept)
     );
 }
@@ -457,7 +446,7 @@ function rt_main(array $argv): int
     $root = spryker_upgrade_project_root();
     $stateDir = spryker_upgrade_state_dir($root);
     $pinDir = isset($parsed['options']['pin-dir']) ? rtrim((string)$parsed['options']['pin-dir'], '/') : $stateDir;
-    $guard = $parsed['run'] === 'baseline' && empty($parsed['options']['force']) ? rt_baseline_guard($parsed['tools'], $stateDir, $root) : null;
+    $guard = $parsed['run'] === 'baseline' && empty($parsed['options']['force']) ? rt_baseline_guard($parsed['tools'], $stateDir) : null;
     if ($guard !== null) {
         fwrite(STDERR, $guard . "\n");
 
