@@ -246,7 +246,9 @@ spryker_upgrade_print_summary(
     $reportFile,
     $root,
     $output['limit'],
-    $closing
+    $closing,
+    [],
+    ['PROBLEM', 'INCOMPATIBLE']
 );
 
 exit($problems === [] ? 0 : 1);

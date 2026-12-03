@@ -2,13 +2,19 @@
 
 /**
  * Standard output of the spryker-upgrade detectors: one verdict line with the count of each
- * category, at most --limit findings of one line each (with the field to act on), then the path of
- * the report file. The report file keeps the full list. `--category <name>` prints only the findings
- * of that category, so `--category X --limit N` gives a part of the list without a read of the report.
+ * category, at most --limit findings of one line each (with the field to act on), one action line per
+ * category for the fix or command that is the same for each of its findings, and the complete command
+ * for the findings that were not printed. The report file keeps the full list; its path is not
+ * printed. `--category <name>` prints only the findings of that category.
+ *
+ * A finding line leaves out what follows from another field of the same line: the file of a class
+ * that is in src/<namespace path>.php, and the namespace of a parent class that differs only in its
+ * root (`Spryker\…`). A legend line says so when a line uses it.
  *
  * Detectors without a snapshot of their own keep their Phase 0 result: `--baseline` writes a copy of
- * the report as `<name>-baseline.json`; a later run marks each finding `inBaseline` in its report,
- * prints only the new findings and counts the ones Phase 0 already had.
+ * the report as `<name>-baseline.json` and refuses to replace an existing copy without `--force`; a
+ * later run marks each finding `inBaseline` in its report, prints only the new findings (`[new]`)
+ * and counts the ones Phase 0 already had.
  */
 
 declare(strict_types=1);
@@ -61,6 +67,7 @@ function spryker_upgrade_output_options(array &$argv, bool $takesBaseline = fals
     }
     $argv = $kept;
     spryker_upgrade_category_filter($options['categories']);
+    spryker_upgrade_rerun_args(array_slice($kept, 1));
 
     return $options;
 }
@@ -83,6 +90,121 @@ function spryker_upgrade_category_filter(?array $set = null): array
 }
 
 /**
+ * The arguments of this detector run without the output options, `--baseline` and `--force`: the
+ * base of the rerun command that the summary prints.
+ *
+ * @param list<string>|null $set the arguments, or null to read them
+ *
+ * @return list<string>
+ */
+function spryker_upgrade_rerun_args(?array $set = null): array
+{
+    static $args = [];
+    if ($set !== null) {
+        $args = array_values($set);
+    }
+
+    return $args;
+}
+
+/**
+ * The file of a class that follows the namespace: src/<namespace path>.php.
+ */
+function spryker_upgrade_class_file(string $class): string
+{
+    return 'src/' . str_replace('\\', '/', ltrim($class, '\\')) . '.php';
+}
+
+/**
+ * Was a short form used in a printed line, so that the legend line is printed?
+ *
+ * @param string|null $set 'file' or 'parent' to mark the form as used, or null to read the marks
+ *
+ * @return array<string, true>
+ */
+function spryker_upgrade_short_forms(?string $set = null): array
+{
+    static $used = [];
+    if ($set !== null) {
+        $used[$set] = true;
+    }
+
+    return $used;
+}
+
+/**
+ * ' in <file>' for a finding line, or '' when the file follows from the class name.
+ */
+function spryker_upgrade_file_suffix(string $class, string $file): string
+{
+    if ($file === '' || $file === spryker_upgrade_class_file($class)) {
+        spryker_upgrade_short_forms('file');
+
+        return '';
+    }
+
+    return ' in ' . $file;
+}
+
+/**
+ * The parent class of $class: `<Root>\…` when it differs only in the namespace root, else in full.
+ */
+function spryker_upgrade_parent_ref(string $class, string $parent): string
+{
+    $classParts = explode('\\', ltrim($class, '\\'), 2);
+    $parentParts = explode('\\', ltrim($parent, '\\'), 2);
+    if (count($classParts) === 2 && count($parentParts) === 2 && $classParts[1] === $parentParts[1] && $classParts[0] !== $parentParts[0]) {
+        spryker_upgrade_short_forms('parent');
+
+        return $parentParts[0] . '\\…';
+    }
+
+    return ltrim($parent, '\\');
+}
+
+/**
+ * The command that prints the findings of $categories: this detector with its arguments, and the
+ * environment variables that select the project and the state directory.
+ *
+ * @param list<string> $categories
+ */
+function spryker_upgrade_rerun_command(string $script, array $categories, int $limit): string
+{
+    $parts = [];
+    $cwd = (string)getcwd();
+    foreach (['SPRYKER_PROJECT_ROOT', 'SPRYKER_UPGRADE_STATE_DIR'] as $variable) {
+        $value = getenv($variable);
+        if (!is_string($value) || $value === '') {
+            continue;
+        }
+        $real = realpath($value) ?: $value;
+        if ($real === $cwd || ($variable === 'SPRYKER_UPGRADE_STATE_DIR' && $real === $cwd . '/.spryker-upgrade/state')) {
+            continue;
+        }
+        if (str_starts_with($real, $cwd . '/')) {
+            $value = substr($real, strlen($cwd) + 1);
+        }
+        $parts[] = $variable . '=' . (preg_match('/^[\w.\/=:,@-]+$/', $value) === 1 ? $value : escapeshellarg($value));
+    }
+    $parts[] = 'php $UP/' . $script;
+    foreach (spryker_upgrade_rerun_args() as $arg) {
+        $parts[] = preg_match('/^[\w.\/=:,@-]+$/', $arg) === 1 ? $arg : escapeshellarg($arg);
+    }
+    $parts[] = '--category ' . implode(',', $categories);
+    $parts[] = '--limit ' . $limit;
+
+    return implode(' ', $parts);
+}
+
+/**
+ * The category name that `--category` takes: without brackets, lower case.
+ */
+function spryker_upgrade_category_key(string $category): string
+{
+    return strtolower(trim($category, '[] '));
+}
+
+/**
  * One field of a finding line: whitespace collapsed, cut to about $max characters.
  */
 function spryker_upgrade_short(string $text, int $max = SPRYKER_UPGRADE_FIELD_LENGTH): string
@@ -93,20 +215,16 @@ function spryker_upgrade_short(string $text, int $max = SPRYKER_UPGRADE_FIELD_LE
 }
 
 /**
- * Stop a `--baseline` run that would replace the Phase 0 result after the update: the result file
- * exists and composer.lock differs from composer.lock.before in the state directory. `--force`
- * records it again.
+ * Stop a `--baseline` run that would replace an existing Phase 0 result (exit 2). `--force` records
+ * it again.
  */
-function spryker_upgrade_guard_baseline(string $root, string $stateDir, string $name, bool $force): void
+function spryker_upgrade_guard_baseline(string $stateDir, string $name, bool $force): void
 {
-    $file = $stateDir . '/' . $name . '-baseline.json';
-    $before = $stateDir . '/composer.lock.before';
-    $lock = $root . '/composer.lock';
-    if ($force || !is_file($file) || !is_file($before) || !is_file($lock) || md5_file($before) === md5_file($lock)) {
+    if ($force || !is_file($stateDir . '/' . $name . '-baseline.json')) {
         return;
     }
     fwrite(STDERR, sprintf(
-        "%s-baseline.json exists and composer.lock differs from composer.lock.before: the Phase 0 result stays. Run without --baseline to compare with it; add --force to record it again.\n",
+        "%s-baseline.json exists: a Phase 0 result is recorded once, before the update. Run without --baseline to compare with it, or add --force to record it again.\n",
         $name
     ));
     exit(2);
@@ -220,16 +338,23 @@ function spryker_upgrade_finding(string $category, string $text, array $entry = 
 
 /**
  * Print the verdict line, at most $limit findings (only the new ones when Phase 0 is compared; at
- * least one of each category while the limit allows), the notes and the report path. With
- * `--category` only the findings of those categories are printed, the Phase 0 ones marked too.
+ * least one of each category while the limit allows), one action line for each printed category
+ * that has one, the command for the findings that were not printed, the legend of the short forms
+ * and the notes. With `--category` only the findings of those categories are printed, the Phase 0
+ * ones marked too; a name that is not a category of this detector exits 2. The report file is not
+ * printed.
  *
  * @param bool $found the detector's exit-1 condition: FOUND, else OK
  * @param array<string, int> $counts category label → count, printed as is
  * @param list<array{category: string, text: string, inBaseline: ?bool}> $findings
  * @param list<string> $notes extra lines the agent must act on
+ * @param array<string, string> $actions category → the fix or command that is the same for each of
+ *        its findings, with <placeholders> for the parts of the finding line
+ * @param list<string>|null $categoryNames every category this detector reports (null: the ones in $findings)
  */
-function spryker_upgrade_print_summary(string $detector, bool $found, array $counts, array $findings, ?string $reportFile, string $root, int $limit, array $notes = []): void
+function spryker_upgrade_print_summary(string $detector, bool $found, array $counts, array $findings, ?string $reportFile, string $root, int $limit, array $notes = [], array $actions = [], ?array $categoryNames = null): void
 {
+    $script = strtok($detector, ' ') . '.php';
     $parts = [];
     foreach ($counts as $label => $count) {
         $parts[] = "$label $count";
@@ -238,25 +363,43 @@ function spryker_upgrade_print_summary(string $detector, bool $found, array $cou
     $old = count(array_filter($compared, static fn (array $f): bool => $f['inBaseline'] === true));
     $line = rtrim(sprintf('%s: %s %s', $detector, $found ? 'FOUND' : 'OK', implode(', ', $parts)));
     $categories = spryker_upgrade_category_filter();
+    $known = [];
+    $knownKeys = [];
+    foreach (array_merge($categoryNames ?? [], array_column($findings, 'category')) as $name) {
+        $known[spryker_upgrade_category_key($name)] = trim($name, '[] ');
+        $knownKeys[spryker_upgrade_category_key($name)] = true;
+        $knownKeys[strtolower(strtok(trim($name, '[] '), ' ') ?: '')] = true;
+    }
+    $unknown = array_values(array_filter($categories, static fn (string $c): bool => !isset($knownKeys[$c])));
+    if ($unknown !== []) {
+        fwrite(STDERR, sprintf(
+            "--category %s: not a category of %s. Categories: %s\n",
+            implode(',', $unknown),
+            strtok($detector, ' '),
+            $known === [] ? '(none)' : implode(', ', array_values($known))
+        ));
+        exit(2);
+    }
+    $all = $findings;
     if ($compared !== []) {
-        $line .= sprintf(' (%d new, %d already in Phase 0: in the report, still to process where the lane says so)', count($findings) - $old, $old);
+        $line .= sprintf(' (%d new, %d in Phase 0)', count($findings) - $old, $old);
         if ($categories === []) {
             $findings = array_values(array_filter($findings, static fn (array $f): bool => $f['inBaseline'] !== true));
         }
     }
     echo $line . "\n";
 
+    $inCategories = static fn (array $f): bool => $categories === []
+        || in_array(spryker_upgrade_category_key($f['category']), $categories, true)
+        || in_array(strtolower(strtok(trim($f['category'], '[] '), ' ') ?: ''), $categories, true);
     if ($categories !== []) {
-        $findings = array_values(array_filter(
-            $findings,
-            static fn (array $f): bool => in_array(strtolower(trim($f['category'], '[] ')), $categories, true)
-                || in_array(strtolower(strtok(trim($f['category'], '[] '), ' ') ?: ''), $categories, true)
-        ));
+        $findings = array_values(array_filter($findings, $inCategories));
         if ($findings === []) {
             printf("  (no finding in --category %s)\n", implode(',', $categories));
         }
     }
-    foreach (spryker_upgrade_pick_findings(array_values($findings), $limit) as $finding) {
+    $picked = spryker_upgrade_pick_findings(array_values($findings), $limit);
+    foreach ($picked as $finding) {
         $mark = match ($finding['inBaseline']) {
             false => '[new] ',
             true => '[Phase 0] ',
@@ -264,18 +407,43 @@ function spryker_upgrade_print_summary(string $detector, bool $found, array $cou
         };
         echo '  ' . $mark . $finding['category'] . ' ' . $finding['text'] . "\n";
     }
+    $printed = [];
+    foreach ($picked as $finding) {
+        $printed[$finding['category']] = true;
+    }
+    foreach (array_keys($printed) as $category) {
+        if (isset($actions[$category])) {
+            printf("  For each %s: %s\n", trim($category, '[] '), $actions[$category]);
+        }
+    }
     if ($limit > 0 && count($findings) > $limit) {
-        printf(
-            "  (%d more: rerun with --category %s --limit %d)\n",
-            count($findings) - $limit,
-            $categories === [] ? '<category>' : implode(',', $categories),
-            count($findings)
-        );
+        $notPrinted = [];
+        $pickedKeys = array_map(static fn (array $f): string => json_encode($f), $picked);
+        foreach ($findings as $finding) {
+            $key = json_encode($finding);
+            $index = array_search($key, $pickedKeys, true);
+            if ($index !== false) {
+                unset($pickedKeys[$index]);
+                continue;
+            }
+            $notPrinted[] = $finding;
+        }
+        $moreCategories = [];
+        foreach ($notPrinted as $finding) {
+            $moreCategories[spryker_upgrade_category_key($finding['category'])] = trim($finding['category'], '[] ');
+        }
+        $total = count(array_filter($all, static fn (array $f): bool => isset($moreCategories[spryker_upgrade_category_key($f['category'])])));
+        printf("  (%d more: %s)\n", count($notPrinted), spryker_upgrade_rerun_command($script, array_values($moreCategories), $total));
+    }
+    $forms = $picked === [] ? [] : spryker_upgrade_short_forms();
+    $legend = array_values(array_filter([
+        isset($forms['file']) ? 'no `in <file>`: the class file is src/<namespace path>.php' : null,
+        isset($forms['parent']) ? '`<Root>\\…`: the same class under that namespace root' : null,
+    ]));
+    if ($legend !== []) {
+        echo '  (' . implode('; ', $legend) . ")\n";
     }
     foreach ($notes as $note) {
         echo $note . "\n";
-    }
-    if ($reportFile !== null) {
-        echo 'Full report: ' . str_replace($root . '/', '', $reportFile) . "\n";
     }
 }

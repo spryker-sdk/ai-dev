@@ -813,7 +813,7 @@ function co_main(array $argv): int
     $findings = [];
     foreach ($changes['changed'] as $change) {
         $findings[] = spryker_upgrade_finding($change['type'], sprintf(
-            '%s::%s (%s, %s): core %s -> %s; project value %s at %s:%d',
+            '%s::%s (%s, %s): core %s -> %s; project value %s%s line %d',
             $change['class'],
             $change['constant'],
             $change['sourceKind'],
@@ -821,7 +821,7 @@ function co_main(array $argv): int
             spryker_upgrade_short((string)$change['coreValueBefore'], 60),
             spryker_upgrade_short((string)($change['coreValueNow'] ?? '(removed)'), 60),
             spryker_upgrade_short((string)$change['projectValue'], 60),
-            $change['file'],
+            spryker_upgrade_file_suffix((string)$change['class'], (string)$change['file']),
             $change['line']
         ));
     }
@@ -835,7 +835,10 @@ function co_main(array $argv): int
         $findings,
         $reportFile,
         $root,
-        $options['limit']
+        $options['limit'],
+        [],
+        [],
+        ['CORE_VALUE_CHANGED', 'NEW_OVERLAP']
     );
 
     return $changes['changed'] === [] ? 0 : 1;

@@ -41,7 +41,7 @@ require $root . '/vendor/autoload.php';
 $stateDir = spryker_upgrade_state_dir($root);
 $reportFile = $stateDir . '/typed-members-report.json';
 if ($options['baseline']) {
-    spryker_upgrade_guard_baseline($root, $stateDir, 'typed-members', $options['force']);
+    spryker_upgrade_guard_baseline($stateDir, 'typed-members', $options['force']);
 }
 
 $dirs = array_slice($argv, 1);
@@ -234,12 +234,24 @@ spryker_upgrade_print_summary(
     $problems !== [],
     ['typed-member fatals' => count($problems)],
     array_map(
-        static fn (array $p): array => spryker_upgrade_finding($p['kind'], sprintf('%s::%s (parent %s declares %s) in %s fix: %s', $p['class'], $p['member'], $p['parent'], $p['requiredType'], $p['file'], spryker_upgrade_short($p['fix'])), $p),
+        static fn (array $p): array => spryker_upgrade_finding($p['kind'], sprintf(
+            '%s::%s (parent %s declares %s)%s',
+            $p['class'],
+            $p['member'],
+            spryker_upgrade_parent_ref($p['class'], $p['parent']),
+            $p['requiredType'],
+            spryker_upgrade_file_suffix($p['class'], $p['file'])
+        ), $p),
         $report['problems']
     ),
     $reportFile,
     $root,
     $options['limit'],
-    array_values(array_filter([spryker_upgrade_baseline_note($stateDir, 'typed-members', $options['baseline'], $problems !== [])]))
+    array_values(array_filter([spryker_upgrade_baseline_note($stateDir, 'typed-members', $options['baseline'], $problems !== [])])),
+    [
+        'CONSTANT' => 'declare it as `const <type> <member>`',
+        'PROPERTY' => 'the parent declares <member> with that type; usually the redeclaration only narrows the docblock type: delete it and narrow at the usage site instead (core may promote it as a constructor property, which cannot be redeclared with a narrower type)',
+    ],
+    ['CONSTANT', 'PROPERTY']
 );
 exit($problems === [] ? 0 : 1);

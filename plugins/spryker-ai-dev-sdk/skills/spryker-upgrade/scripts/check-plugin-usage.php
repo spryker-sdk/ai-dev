@@ -37,7 +37,7 @@ require $root . '/vendor/autoload.php';
 $stateDir = spryker_upgrade_state_dir($root);
 $reportFile = $stateDir . '/plugin-usage-report.json';
 if ($options['baseline']) {
-    spryker_upgrade_guard_baseline($root, $stateDir, 'plugin-usage', $options['force']);
+    spryker_upgrade_guard_baseline($stateDir, 'plugin-usage', $options['force']);
 }
 
 function isVendorClass(string $fqcn): bool
@@ -169,10 +169,10 @@ file_put_contents($reportFile, json_encode($report, JSON_PRETTY_PRINT | JSON_UNE
 
 $findings = [];
 foreach ($report['missing'] as $m) {
-    $findings[] = spryker_upgrade_finding('MISSING', $m['plugin'] . ' (used in: ' . implode(', ', $m['usedIn']) . ')', $m);
+    $findings[] = spryker_upgrade_finding('MISSING', $m['plugin'] . ' used in ' . implode(', ', $m['usedIn']), $m);
 }
 foreach ($report['deprecated'] as $d) {
-    $findings[] = spryker_upgrade_finding('DEPRECATED', $d['plugin'] . ' (used in: ' . implode(', ', $d['usedIn']) . ') note: ' . spryker_upgrade_short($d['note']), $d);
+    $findings[] = spryker_upgrade_finding('DEPRECATED', $d['plugin'] . ' used in ' . implode(', ', $d['usedIn']) . ' note: ' . spryker_upgrade_short($d['note']), $d);
 }
 foreach ($report['projectPluginsNeedingPorting'] as $p) {
     $findings[] = spryker_upgrade_finding('PORTING', $p['projectPlugin'] . ': ' . spryker_upgrade_short($p['reason']), $p);
@@ -185,6 +185,8 @@ spryker_upgrade_print_summary(
     $reportFile,
     $root,
     $options['limit'],
-    array_values(array_filter([spryker_upgrade_baseline_note($stateDir, 'plugin-usage', $options['baseline'], $findings !== [])]))
+    array_values(array_filter([spryker_upgrade_baseline_note($stateDir, 'plugin-usage', $options['baseline'], $findings !== [])])),
+    [],
+    ['MISSING', 'DEPRECATED', 'PORTING']
 );
 exit($missing === [] ? 0 : 1);

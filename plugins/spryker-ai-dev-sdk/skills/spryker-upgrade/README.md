@@ -133,22 +133,24 @@ php $UP/check-performance.php --verify        # gate: Phase 7 starts only when t
 ## Detector output and run-detectors.php
 
 Every detector prints one verdict line (the detector, `OK` or `FOUND`, a count per category), at
-most 10 findings of one line each, then "(K more: rerun with --category ... --limit N)", and the
-path of its report file, which holds the full list. `FOUND` is the condition of the detector's exit
+most 10 findings of one line each, one "For each <CATEGORY>: ..." line per printed category with the
+fix or command that is the same for each of its findings (`<placeholders>` name the parts of the
+finding line), and "(K more: <command>)" with the complete command that prints the rest. The report
+file holds the full list; its path is not printed. `FOUND` is the condition of the detector's exit
 1; informational counts (minor/patch bumps, IDENTICAL merges, new overlaps) do not make it `FOUND`.
-Each finding line keeps the field to act on: the deprecation note, the typed-member fix, the vendor
-class or load error, the merge command, the project value with its file and line, the guide search
-URL, the diff command. A prose field is cut to about 120 characters.
+A finding line leaves out the file of a class in src/<namespace path>.php and the namespace of a
+parent that differs only in its root (`Spryker\…`); a legend line says so. A prose field is cut to
+about 120 characters.
 `--limit N` sets the number of findings; `--limit 0` prints the counts only. `--category <name>`
 (comma list or repeated; the name is the first word of a finding line) prints only that category,
-the Phase 0 entries marked `[Phase 0]`, so `--category X --limit N` replaces a read of the report.
+the Phase 0 entries marked `[Phase 0]`; a name that is not a category of the detector exits 2 and
+lists the names.
 `check-plugin-usage.php`, `check-config-constants.php` and `check-typed-members.php` have no snapshot
 of their own: `--baseline` (Phase 0) also writes `<name>-baseline.json`, and a later run marks each
 finding `inBaseline` in its report, lists only the new findings and counts those Phase 0 already
 had. A finding is in Phase 0 only when the fields that give its meaning are the same (for
 `check-plugin-usage.php` the note or the reason, so a plugin that stops loading is new). When the
-baseline file exists and `composer.lock` differs from `composer.lock.before`, `--baseline` exits 2
-and keeps the file; `--force` records it again. A baseline file that is not valid JSON gives a note.
+baseline file exists, `--baseline` exits 2 and keeps the file; `--force` records it again. A baseline file that is not valid JSON gives a note.
 Exit codes do not change: exit 1 means findings exist, also when Phase 0 had them all.
 
 ```bash

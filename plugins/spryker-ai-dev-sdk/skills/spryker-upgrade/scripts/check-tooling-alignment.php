@@ -256,7 +256,6 @@ function ta_main(array $argv): int
     fwrite(STDOUT, "\n" . ($failing === []
         ? "OK: tooling matches the reference (PROJECT-ONLY and MISSING-IN-PROJECT rows are informational).\n"
         : sprintf("%d difference(s): align them with the reference release.\n", count($failing))));
-    fwrite(STDOUT, 'Full report: ' . spryker_upgrade_rel($reportFile, $root) . "\n");
 
     return $failing === [] ? 0 : 1;
 }

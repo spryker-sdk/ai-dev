@@ -1039,7 +1039,9 @@ function pf_detect(string $root, string $stateDir, ?string $beforeLock, int $lim
         $limit,
         $productGroupWidget['finding']
             ? ['FOUND: product groups do not render on product cards and lists after the upgrade. Restore the ProductGroupWidget call in the `groups` block of the project\'s product-card, product-item and product-list-item molecule templates.']
-            : []
+            : [],
+        [],
+        ['PRODUCT_GROUP_WIDGET_REMOVED']
     );
 
     return $productGroupWidget['finding'] ? 1 : 0;

@@ -291,23 +291,27 @@ foreach ($conflicts as $c) {
     $counts[$c['type']]++;
 }
 $findings = array_map(
-    static fn (array $c): array => spryker_upgrade_finding(
-        $c['type'],
-        $c['mergeCommand'] !== null ? $c['project'] . ' merge: ' . $c['mergeCommand'] : $c['project'] . ' (vendor ' . $c['vendor'] . ' removed: see the module changelog)'
-    ),
+    static fn (array $c): array => spryker_upgrade_finding($c['type'], $c['project'] . ' vendor: ' . $c['vendor']),
     $conflicts
 );
 foreach ($info as $i) {
-    $findings[] = spryker_upgrade_finding('NEW_VENDOR_FILE', $i['vendor'] . ' (informational)');
+    $findings[] = spryker_upgrade_finding('NEW_VENDOR_FILE', $i['vendor']);
 }
+$actions = [
+    'VENDOR_FILE_CHANGED' => sprintf('port the vendor change with a three-way merge: git merge-file -p <project file> %s/<vendor file> <vendor file>', spryker_upgrade_rel($baselineDir, $root)),
+    'VENDOR_FILE_REMOVED' => 'the vendor file is gone: see the module changelog',
+    'NEW_VENDOR_FILE' => 'informational: check whether the overridden templates must reference or include it',
+];
 spryker_upgrade_print_summary(
-    sprintf('twig-shadow-map diff (%d shadowed vendor files, %d new vendor files: informational)', count($snapshot['entries']), count($info)),
+    sprintf('twig-shadow-map diff (%d shadowed vendor files, %d new vendor files)', count($snapshot['entries']), count($info)),
     $conflicts !== [],
     $counts,
     $findings,
     $reportFile,
     $root,
     $options['limit'],
-    []
+    [],
+    $actions,
+    ['VENDOR_FILE_CHANGED', 'VENDOR_FILE_REMOVED', 'NEW_VENDOR_FILE']
 );
 exit($conflicts === [] ? 0 : 1);

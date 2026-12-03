@@ -247,12 +247,12 @@ spryker_upgrade_print_summary(
     $counts === [] ? ['classes outside the project namespaces' => 0] : $counts,
     array_map(
         static fn (array $p): array => spryker_upgrade_finding($p['kind'], sprintf(
-            '%s (%s, %d lines%s)%s',
+            '%s (%d lines%s)%s%s',
             $p['class'],
-            $p['file'],
             $p['lines'],
             $p['eagerlyIncluded'] ? ', force-loaded via autoload.files' : '',
-            isset($p['diffCommand']) ? ' diff: ' . $p['diffCommand'] : ''
+            spryker_upgrade_file_suffix($p['class'], $p['file']),
+            isset($p['vendorFile']) ? ' vendor: ' . $p['vendorFile'] : ''
         )),
         $problems
     ),
@@ -260,11 +260,13 @@ spryker_upgrade_print_summary(
     $root,
     $options['limit'],
     $replaced === [] ? [] : [sprintf(
-        'VENDOR_CLASS_REPLACED: %d class(es) need a decision BEFORE the upgrade: diff the copy against the current vendor file (the diff command on its line);'
+        'VENDOR_CLASS_REPLACED: %d class(es) need a decision BEFORE the upgrade: diff the copy against the current vendor file;'
         . ' re-express the delta as a subclass or a plugin where an extension point exists; else re-copy from the target release, re-apply the delta,'
         . ' and record it as upgrade debt with an extension-point request to the vendor.',
         count($replaced)
-    )]
+    )],
+    ['VENDOR_CLASS_REPLACED' => 'diff -u <vendor file> <class file>'],
+    ['VENDOR_CLASS_REPLACED', 'VENDOR_NAMESPACE_ADDITION', 'GLOBAL_NAMESPACE_COPY']
 );
 
 exit($replaced === [] ? 0 : 1);

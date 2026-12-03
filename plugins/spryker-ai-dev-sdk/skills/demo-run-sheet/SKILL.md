@@ -1,6 +1,6 @@
 ---
 name: demo-run-sheet
-description: "Writes the demo handover report from the running system: links, accounts, products, one demo point per requirement, risks. Use for a run sheet, cheat sheet or handover report of a demo."
+description: "Writes the demo handover report from the running system: links, accounts, products, one demo point per requirement, risks. Use for a run sheet, cheat sheet, or to prepare the customer call."
 ---
 
 # demo-run-sheet
