@@ -22,7 +22,7 @@
  * now, and a suite of the baseline that has no result now, count as new too. A new PHPStan error or
  * sniffer violation is printed as `<file>:<line>: <message> [<identifier>]` from the run.
  * Standard output: one verdict line per tool, then at most --limit (default 10) new findings per
- * tool. The full lists go to tool-comparison-<run>.json in the state directory.
+ * tool. The full lists go to tool-comparison-<run>.json in the state directory (not printed).
  *
  * A log of the run whose last line is not `exit <code>` (a run that was stopped) is NO RESULT.
  *
@@ -339,7 +339,6 @@ function ct_main(array $argv): int
             ));
         }
     }
-    fwrite(STDOUT, 'Full report: ' . spryker_upgrade_rel($reportFile, $root) . "\n");
 
     return $failing === 0 ? 0 : 1;
 }

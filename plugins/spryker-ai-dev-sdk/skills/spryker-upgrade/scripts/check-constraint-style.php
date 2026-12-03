@@ -195,7 +195,9 @@ spryker_upgrade_print_summary(
     $reportFile,
     $root,
     $options['limit'],
-    $notes
+    $notes,
+    [],
+    ['PATCH_LOCKED', 'THIRD_PARTY_PINNED', 'MERGED']
 );
 
 if ($patchLocked === []) {

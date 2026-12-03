@@ -95,9 +95,8 @@ list, and keep the phase table in `$STATE/state.md`: it survives a compaction.
 `.ai-dev/feature-install/<feature-slug>/` in the project. Substitute each one inline as a literal
 path; never set a shell variable and never `cd`. Run every script from the project root.
 
-**Tool output.** `run-tools.php` prints one line per tool and writes the full output to files in
-`$STATE`; `compare-baselines.php` prints one line per check. Read these lines. Open a log file
-only for the failing part and search it for that part; never read the whole file.
+**Tool output.** Read the lines that `run-tools.php` and `compare-baselines.php` print. Open a log
+file only for the failing part and search it for that part; never read the whole file.
 
 **Delegation.** Invoke skills by slash command (`/spryker-refresher`, or
 `/spryker-ai-dev-sdk:spryker-refresher` on a plugin install). Agent names carry the plugin prefix
@@ -157,11 +156,10 @@ or a package name.** Record in `state.md` that the search ran through a fallback
    SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline php $UP/run-tools.php baseline phpstan sniffer tests --tests-args=--no-exit
    SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline SPRYKER_BACKOFFICE_USER=<user> SPRYKER_BACKOFFICE_PASSWORD=<password> php $UP/backoffice-smoke.php --url <zed base url> --baseline
    ```
-   `run-tools.php` writes `phpstan-baseline-run.txt`, `sniff-baseline.txt` and
-   `codecept-baseline.txt`, and pins the invocation in `tool-invocation.json` for Phase 6. It detects
-   the sniffer entry point; pass `--sniffer "<command>"` when it names the wrong one,
-   `--env NAME=VALUE` for each environment variable the developer sets for the tests, and
-   `--codecept-options "<options>"` once for each test configuration the project runs.
+   Pass `--env NAME=VALUE` to `run-tools.php` for each environment variable the developer sets for
+   the tests, and `--codecept-options "<options>"` once for each test configuration the project
+   runs. The run pins the invocation for Phase 6. When the printed sniffer entry point is wrong, run
+   it again with `--sniffer "<command>" --force`.
    For the storage and search counts, copy `$UP/storage-search-counts.php` into `$STATE/baseline/`
    and run it in the container with `--snapshot before`.
 4. Check the baselines: `php $FI/compare-baselines.php $STATE` — every line under "Baselines" is
@@ -333,16 +331,14 @@ widgets; every vendor template the project overrides has lost the vendor's calls
    failures.
 3. Run the baseline tools again, into `$STATE/after/` with the invocation Phase 0 pinned:
    `SPRYKER_UPGRADE_STATE_DIR=$STATE/after php $UP/run-tools.php after phpstan sniffer tests
-   --tests-args=--no-exit --pin-dir $STATE/baseline` (it writes `phpstan-after.txt`,
-   `sniff-after.txt`, `codecept-after.txt`); the Back Office crawl without
-   `--baseline` (`SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline` as in Phase 0: it marks each failure
-   that is in the baseline);
-   the storage and search counts with `--snapshot after`, then `--compare before after`. Run each
-   frontend build the project has into `after/yves-build.txt`, `after/zed-build.txt`,
+   --tests-args=--no-exit --pin-dir $STATE/baseline`; the Back Office crawl without `--baseline`
+   (`SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline` as in Phase 0: it marks each failure that is in the
+   baseline); the storage and search counts with `--snapshot after`, then `--compare before after`.
+   Run each frontend build the project has into `after/yves-build.txt`, `after/zed-build.txt`,
    `after/mp-build.txt`, each ending with its exit code
    (`… 2>&1 | tee <file>; echo "exit ${PIPESTATUS[0]}" >> <file>`). Then
    `php $FI/compare-baselines.php $STATE`: every line is `ok`. A new failure is this run's damage.
-   For the list of new PHPStan errors, sniffer violations and failing tests, run
+   For the new findings and failing tests, run
    `SPRYKER_UPGRADE_STATE_DIR=$STATE/after php $UP/compare-tool-runs.php after --baseline-dir $STATE/baseline`.
 4. `getSprykerCapability(slug)` shows `installed` (or `partially_installed` for API packages skipped
    on purpose).

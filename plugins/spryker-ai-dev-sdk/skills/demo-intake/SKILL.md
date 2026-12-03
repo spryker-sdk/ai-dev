@@ -1,6 +1,6 @@
 ---
 name: demo-intake
-description: "Classifies a customer brief (docx, pdf, text, demo script, URL, verbal): platform, routing table, field mapping, brand colour, open questions. Not for a full demo prep: use demo-prep-wizard."
+description: "Classifies a single brief (docx, pdf, text, script, URL, verbal) and describes its demo: platform, routing table, field mapping, brand colour, open questions. Whole demos: demo-prep-wizard."
 ---
 
 # demo-intake (briefing → wizard handoff)

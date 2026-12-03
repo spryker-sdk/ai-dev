@@ -1,6 +1,6 @@
 ---
 name: define-stores
-description: "Creates or redefines the stores and region of a Spryker DMS project before boot and fixes store or locale literals that block boot. Use for the wizard store step or a new store set."
+description: "Creates or redefines the store set and region of a Spryker DMS project before boot; fixes store or locale literals that block boot. Not for store data or currencies: use project-data."
 ---
 
 # define-stores (skeleton + config, files-mode)

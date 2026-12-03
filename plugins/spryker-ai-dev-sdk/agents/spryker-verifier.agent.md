@@ -1,6 +1,6 @@
 ---
 name: spryker-verifier
-description: "Verifies acceptance criteria in a running Spryker environment through the browser UI, API calls, read-only SQL and console output, and returns PASS/FAIL/BLOCKED per criterion with raw evidence. Use to verify or test a feature. Never edits code."
+description: "Verifies acceptance criteria in a running Spryker app via browser, API, read-only SQL, console; PASS/FAIL/BLOCKED per criterion with evidence. Use for 'test the feature' or 'verify X works'."
 ---
 
 # Spryker Verifier

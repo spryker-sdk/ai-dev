@@ -1,0 +1,217 @@
+phrase	expected	source
+I can't tell why this code is doing X	ai-runtime-debugging	plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/SKILL.md
+add some debug output	ai-runtime-debugging	plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/SKILL.md
+step through this	ai-runtime-debugging	plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/SKILL.md
+set a breakpoint	ai-runtime-debugging	plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/SKILL.md
+what does this variable contain at runtime	ai-runtime-debugging	plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/SKILL.md
+create a Back Office page	backoffice-frontend	plugins/spryker-ai-dev-sdk/skills/backoffice-frontend/SKILL.md
+add an admin screen for X	backoffice-frontend	plugins/spryker-ai-dev-sdk/skills/backoffice-frontend/SKILL.md
+override a Zed template	backoffice-frontend	plugins/spryker-ai-dev-sdk/skills/backoffice-frontend/SKILL.md
+add BO navigation	backoffice-frontend	plugins/spryker-ai-dev-sdk/skills/backoffice-frontend/SKILL.md
+add a menu entry to the Back Office	backoffice-frontend	plugins/spryker-ai-dev-sdk/skills/backoffice-frontend/SKILL.md
+BO JS/SCSS	backoffice-frontend	plugins/spryker-ai-dev-sdk/skills/backoffice-frontend/SKILL.md
+Bootstrap classes in Zed	backoffice-frontend	plugins/spryker-ai-dev-sdk/skills/backoffice-frontend/SKILL.md
+my Zed override is not picked up	backoffice-frontend	plugins/spryker-ai-dev-sdk/skills/backoffice-frontend/SKILL.md
+the new menu item does not show	backoffice-frontend	plugins/spryker-ai-dev-sdk/skills/backoffice-frontend/SKILL.md
+change the palette	brand-project	plugins/spryker-ai-dev-sdk/skills/brand-project/SKILL.md
+apply a new brand colour	brand-project	plugins/spryker-ai-dev-sdk/skills/brand-project/SKILL.md
+set the storefront logo	brand-project	plugins/spryker-ai-dev-sdk/skills/brand-project/SKILL.md
+rebrand the shop	brand-project	plugins/spryker-ai-dev-sdk/skills/brand-project/SKILL.md
+use our brand colours	brand-project	plugins/spryker-ai-dev-sdk/skills/brand-project/SKILL.md
+make it look like <url>	match-reference-design	plugins/spryker-ai-dev-sdk/skills/brand-project/SKILL.md
+review my changes	code-review	plugins/spryker-ai-dev-sdk/skills/code-review/SKILL.md
+code review this branch	code-review	plugins/spryker-ai-dev-sdk/skills/code-review/SKILL.md
+check these files before I commit	code-review	plugins/spryker-ai-dev-sdk/skills/code-review/SKILL.md
+migrate off spryker/cypress-tests	cypress-migration	plugins/spryker-ai-dev-sdk/skills/cypress-migration/SKILL.md
+remove the demo-shop cypress/robot suites	cypress-migration	plugins/spryker-ai-dev-sdk/skills/cypress-migration/SKILL.md
+set up project-owned cypress testing	cypress-migration	plugins/spryker-ai-dev-sdk/skills/cypress-migration/SKILL.md
+integrate cypress-boilerplate	cypress-migration	plugins/spryker-ai-dev-sdk/skills/cypress-migration/SKILL.md
+add a cypress test	cypress-tests	plugins/spryker-ai-dev-sdk/skills/cypress-tests/SKILL.md
+write an e2e test	cypress-tests	plugins/spryker-ai-dev-sdk/skills/cypress-tests/SKILL.md
+run the cypress tests	cypress-tests	plugins/spryker-ai-dev-sdk/skills/cypress-tests/SKILL.md
+run e2e tests	cypress-tests	plugins/spryker-ai-dev-sdk/skills/cypress-tests/SKILL.md
+check my cypress test	cypress-tests	plugins/spryker-ai-dev-sdk/skills/cypress-tests/SKILL.md
+review this cypress spec	cypress-tests	plugins/spryker-ai-dev-sdk/skills/cypress-tests/SKILL.md
+does this test pass the quality gate	cypress-tests	plugins/spryker-ai-dev-sdk/skills/cypress-tests/SKILL.md
+cypress smoke test	cypress-tests	plugins/spryker-ai-dev-sdk/skills/cypress-tests/SKILL.md
+turn this brief into wizard input	demo-intake	plugins/spryker-ai-dev-sdk/skills/demo-intake/SKILL.md
+what data do we need from this brief	demo-intake	plugins/spryker-ai-dev-sdk/skills/demo-intake/SKILL.md
+classify this briefing	demo-intake	plugins/spryker-ai-dev-sdk/skills/demo-intake/SKILL.md
+give me a description of this demo	demo-intake	plugins/spryker-ai-dev-sdk/skills/demo-intake/SKILL.md
+prepare the demo	demo-prep-wizard	plugins/spryker-ai-dev-sdk/skills/demo-intake/SKILL.md
+here is the briefing for the demo	demo-prep-wizard	plugins/spryker-ai-dev-sdk/skills/demo-intake/SKILL.md
+we have a demo coming up	demo-prep-wizard	plugins/spryker-ai-dev-sdk/skills/demo-prep-wizard/SKILL.md
+help me prepare a demo for <customer>	demo-prep-wizard	plugins/spryker-ai-dev-sdk/skills/demo-prep-wizard/SKILL.md
+what do we need for this demo	demo-prep-wizard	plugins/spryker-ai-dev-sdk/skills/demo-prep-wizard/SKILL.md
+handover report	demo-run-sheet	plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/SKILL.md
+demo cheat sheet	demo-run-sheet	plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/SKILL.md
+run sheet	demo-run-sheet	plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/SKILL.md
+what do I show	demo-run-sheet	plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/SKILL.md
+give me the links and logins for the demo	demo-run-sheet	plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/SKILL.md
+prepare for the customer call	demo-run-sheet	plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/SKILL.md
+build / add / implement X	find-existing-capability	plugins/spryker-ai-dev-sdk/skills/find-existing-capability/SKILL.md
+we need a system for X	find-existing-capability	plugins/spryker-ai-dev-sdk/skills/find-existing-capability/SKILL.md
+create a new module for X	find-existing-capability	plugins/spryker-ai-dev-sdk/skills/find-existing-capability/SKILL.md
+is there something in Spryker for X	find-existing-capability	plugins/spryker-ai-dev-sdk/skills/find-existing-capability/SKILL.md
+does Spryker already have X	find-existing-capability	plugins/spryker-ai-dev-sdk/skills/find-existing-capability/SKILL.md
+extend X	find-existing-capability	plugins/spryker-ai-dev-sdk/skills/find-existing-capability/SKILL.md
+gather the images	harvest-source-materials	plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/SKILL.md
+harvest the product data	harvest-source-materials	plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/SKILL.md
+scrape their site for the demo	harvest-source-materials	plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/SKILL.md
+we need the materials for the demo	harvest-source-materials	plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/SKILL.md
+get the assets from <url>	harvest-source-materials	plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/SKILL.md
+prepare the source data	harvest-source-materials	plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/SKILL.md
+match the reference	match-reference-design	plugins/spryker-ai-dev-sdk/skills/match-reference-design/SKILL.md
+fix the navigation to be like theirs	match-reference-design	plugins/spryker-ai-dev-sdk/skills/match-reference-design/SKILL.md
+this block looks ugly	match-reference-design	plugins/spryker-ai-dev-sdk/skills/match-reference-design/SKILL.md
+swap this block with the second one	match-reference-design	plugins/spryker-ai-dev-sdk/skills/match-reference-design/SKILL.md
+add X as payment provider	payment-template	plugins/spryker-ai-dev-sdk/skills/payment-template/SKILL.md
+implement X payment integration	payment-template	plugins/spryker-ai-dev-sdk/skills/payment-template/SKILL.md
+build a payment module for X	payment-template	plugins/spryker-ai-dev-sdk/skills/payment-template/SKILL.md
+set up a new payment gateway	payment-template	plugins/spryker-ai-dev-sdk/skills/payment-template/SKILL.md
+new PSP integration	payment-template	plugins/spryker-ai-dev-sdk/skills/payment-template/SKILL.md
+create a payment provider module	payment-template	plugins/spryker-ai-dev-sdk/skills/payment-template/SKILL.md
+I want to build a feature	product-requirement-document	plugins/spryker-ai-dev-sdk/skills/product-requirement-document/SKILL.md
+clean up CI for the project	project-ci-generator	plugins/spryker-ai-dev-sdk/skills/project-ci-generator/SKILL.md
+make a project CI	project-ci-generator	plugins/spryker-ai-dev-sdk/skills/project-ci-generator/SKILL.md
+recreate one CI file	project-ci-generator	plugins/spryker-ai-dev-sdk/skills/project-ci-generator/SKILL.md
+remove product-only CI jobs	project-ci-generator	plugins/spryker-ai-dev-sdk/skills/project-ci-generator/SKILL.md
+clear the CI folder and rebuild	project-ci-generator	plugins/spryker-ai-dev-sdk/skills/project-ci-generator/SKILL.md
+adapt the demo shop to my stores and currencies	project-data	plugins/spryker-ai-dev-sdk/skills/project-data/SKILL.md
+add demo data / generate a catalog of tools/books/dresses from these images	project-data	plugins/spryker-ai-dev-sdk/skills/project-data/SKILL.md
+create CMS blocks from these pictures	project-data	plugins/spryker-ai-dev-sdk/skills/project-data/SKILL.md
+replace the demo catalog with our real product export (JSON/CSV)	project-data	plugins/spryker-ai-dev-sdk/skills/project-data/SKILL.md
+start clean with no demo catalog	project-data	plugins/spryker-ai-dev-sdk/skills/project-data/SKILL.md
+we only sell heat-recovery, drop the rest of the catalog	project-data	plugins/spryker-ai-dev-sdk/skills/project-data/SKILL.md
+remove the demo customers / merchants / reviews	project-data	plugins/spryker-ai-dev-sdk/skills/project-data/SKILL.md
+turn this demoshop into our project	project-starter-wizard	plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/SKILL.md
+start the project setup	project-starter-wizard	plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/SKILL.md
+run the project starter	project-starter-wizard	plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/SKILL.md
+give me the setup questionnaire	project-starter-wizard	plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/SKILL.md
+here are my filled setup answers — run it autonomously	project-starter-wizard	plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/SKILL.md
+fix this bug	spryker-bugfix	plugins/spryker-ai-dev-sdk/skills/spryker-bugfix/SKILL.md
+fix ticket XY-1122	spryker-bugfix	plugins/spryker-ai-dev-sdk/skills/spryker-bugfix/SKILL.md
+broken, reproduce and fix it	spryker-bugfix	plugins/spryker-ai-dev-sdk/skills/spryker-bugfix/SKILL.md
+build this	spryker-customization	plugins/spryker-ai-dev-sdk/skills/spryker-customization/SKILL.md
+implement this	spryker-customization	plugins/spryker-ai-dev-sdk/skills/spryker-customization/SKILL.md
+here is a PRD - build it	spryker-customization	plugins/spryker-ai-dev-sdk/skills/spryker-customization/SKILL.md
+add this behaviour for the demo	spryker-customization	plugins/spryker-ai-dev-sdk/skills/spryker-customization/SKILL.md
+build this PoC	spryker-customization	plugins/spryker-ai-dev-sdk/skills/spryker-customization/SKILL.md
+production-quality build	spryker-customization	plugins/spryker-ai-dev-sdk/skills/spryker-customization/SKILL.md
+how does the OMS state machine work	spryker-docs-research	plugins/spryker-ai-dev-sdk/skills/spryker-docs-research/SKILL.md
+what are the installation steps for MerchantPortal	spryker-docs-research	plugins/spryker-ai-dev-sdk/skills/spryker-docs-research/SKILL.md
+is this behavior supported in Spryker	spryker-docs-research	plugins/spryker-ai-dev-sdk/skills/spryker-docs-research/SKILL.md
+install the X feature	spryker-feature-install	plugins/spryker-ai-dev-sdk/skills/spryker-feature-install/SKILL.md
+add spryker-feature/x	spryker-feature-install	plugins/spryker-ai-dev-sdk/skills/spryker-feature-install/SKILL.md
+integrate feature X	spryker-feature-install	plugins/spryker-ai-dev-sdk/skills/spryker-feature-install/SKILL.md
+install the X Glue API	spryker-feature-install	plugins/spryker-ai-dev-sdk/skills/spryker-feature-install/SKILL.md
+test this	spryker-qa-coverage	plugins/spryker-ai-dev-sdk/skills/spryker-qa-coverage/SKILL.md
+does this still work	spryker-qa-coverage	plugins/spryker-ai-dev-sdk/skills/spryker-qa-coverage/SKILL.md
+did my refactor break anything	spryker-qa-coverage	plugins/spryker-ai-dev-sdk/skills/spryker-qa-coverage/SKILL.md
+make sure it works in the back office	spryker-qa-coverage	plugins/spryker-ai-dev-sdk/skills/spryker-qa-coverage/SKILL.md
+is this implemented correctly?	spryker-qa-coverage	plugins/spryker-ai-dev-sdk/skills/spryker-qa-coverage/SKILL.md
+run post-change commands	spryker-refresher	plugins/spryker-ai-dev-sdk/skills/spryker-refresher/SKILL.md
+refresh after edits	spryker-refresher	plugins/spryker-ai-dev-sdk/skills/spryker-refresher/SKILL.md
+regenerate transfers	spryker-refresher	plugins/spryker-ai-dev-sdk/skills/spryker-refresher/SKILL.md
+rebuild the frontend	spryker-refresher	plugins/spryker-ai-dev-sdk/skills/spryker-refresher/SKILL.md
+clear caches after this change	spryker-refresher	plugins/spryker-ai-dev-sdk/skills/spryker-refresher/SKILL.md
+warm up the caches	spryker-refresher	plugins/spryker-ai-dev-sdk/skills/spryker-refresher/SKILL.md
+what do I need to run after changing X	spryker-refresher	plugins/spryker-ai-dev-sdk/skills/spryker-refresher/SKILL.md
+make these changes take effect	spryker-refresher	plugins/spryker-ai-dev-sdk/skills/spryker-refresher/SKILL.md
+post-change orchestration	spryker-refresher	plugins/spryker-ai-dev-sdk/skills/spryker-refresher/SKILL.md
+run the app	spryker-runtime	plugins/spryker-ai-dev-sdk/skills/spryker-runtime/SKILL.md
+manually test this	spryker-runtime	plugins/spryker-ai-dev-sdk/skills/spryker-runtime/SKILL.md
+do a QA pass	spryker-runtime	plugins/spryker-ai-dev-sdk/skills/spryker-runtime/SKILL.md
+log in to backoffice	spryker-runtime	plugins/spryker-ai-dev-sdk/skills/spryker-runtime/SKILL.md
+call this endpoint	spryker-runtime	plugins/spryker-ai-dev-sdk/skills/spryker-runtime/SKILL.md
+execute this console command	spryker-runtime	plugins/spryker-ai-dev-sdk/skills/spryker-runtime/SKILL.md
+upgrade the project	spryker-upgrade	plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/SKILL.md
+update to latest release	spryker-upgrade	plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/SKILL.md
+update spryker modules/features	spryker-upgrade	plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/SKILL.md
+run the upgrade	spryker-upgrade	plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/SKILL.md
+validate	static-validation	plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md
+lint	static-validation	plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md
+check code	static-validation	plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md
+run static analysis	static-validation	plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md
+fix phpcs/phpstan	static-validation	plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md
+run QA on changes	static-validation	plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md
+static check the diff	static-validation	plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md
+lint the changed modules	static-validation	plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md
+check js/css/scss I changed	static-validation	plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md
+lint my Yves/Merchant Portal change	static-validation	plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md
+check code vs master/main	static-validation	plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md
+static-check the branch	static-validation	plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md
+localize uk_UA	translate-content	plugins/spryker-ai-dev-sdk/skills/translate-content/SKILL.md
+translate the shop content into Polish	translate-content	plugins/spryker-ai-dev-sdk/skills/translate-content/SKILL.md
+the storefront is still English in my locale	translate-content	plugins/spryker-ai-dev-sdk/skills/translate-content/SKILL.md
+create a new molecule	yves-atomic-frontend	plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/SKILL.md
+override the product item	yves-atomic-frontend	plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/SKILL.md
+extend the cart item component	yves-atomic-frontend	plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/SKILL.md
+create a widget	yves-atomic-frontend	plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/SKILL.md
+style this component	yves-atomic-frontend	plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/SKILL.md
+why isn't my style applied	yves-atomic-frontend	plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/SKILL.md
+the component isn't initializing	yves-atomic-frontend	plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/SKILL.md
+my change did not show up	yves-atomic-frontend	plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/SKILL.md
+place the X widget	yves-twig-integration	plugins/spryker-ai-dev-sdk/skills/yves-twig-integration/SKILL.md
+why is widget X not shown	yves-twig-integration	plugins/spryker-ai-dev-sdk/skills/yves-twig-integration/SKILL.md
+integrate the feature into our storefront	yves-twig-integration	plugins/spryker-ai-dev-sdk/skills/yves-twig-integration/SKILL.md
+which widgets does our shop not render	yves-twig-integration	plugins/spryker-ai-dev-sdk/skills/yves-twig-integration/SKILL.md
+seed X	spryker-data-seeder	plugins/spryker-ai-dev-sdk/agents/spryker-data-seeder.agent.md
+create test data for Y	spryker-data-seeder	plugins/spryker-ai-dev-sdk/agents/spryker-data-seeder.agent.md
+I need a product with X	spryker-data-seeder	plugins/spryker-ai-dev-sdk/agents/spryker-data-seeder.agent.md
+set up a quote request	spryker-data-seeder	plugins/spryker-ai-dev-sdk/agents/spryker-data-seeder.agent.md
+make a B2B customer for testing	spryker-data-seeder	plugins/spryker-ai-dev-sdk/agents/spryker-data-seeder.agent.md
+prepare data so the AC can run	spryker-data-seeder	plugins/spryker-ai-dev-sdk/agents/spryker-data-seeder.agent.md
+create a few products / customers / orders for this scenario	spryker-data-seeder	plugins/spryker-ai-dev-sdk/agents/spryker-data-seeder.agent.md
+tell me about X	spryker-feature-expert	plugins/spryker-ai-dev-sdk/agents/spryker-feature-expert.agent.md
+explain X	spryker-feature-expert	plugins/spryker-ai-dev-sdk/agents/spryker-feature-expert.agent.md
+how does X work in Spryker	spryker-feature-expert	plugins/spryker-ai-dev-sdk/agents/spryker-feature-expert.agent.md
+what is X	spryker-feature-expert	plugins/spryker-ai-dev-sdk/agents/spryker-feature-expert.agent.md
+what does X do	spryker-feature-expert	plugins/spryker-ai-dev-sdk/agents/spryker-feature-expert.agent.md
+what X types exist	spryker-feature-expert	plugins/spryker-ai-dev-sdk/agents/spryker-feature-expert.agent.md
+how is X implemented	spryker-feature-expert	plugins/spryker-ai-dev-sdk/agents/spryker-feature-expert.agent.md
+how do I X	spryker-feature-expert	plugins/spryker-ai-dev-sdk/agents/spryker-feature-expert.agent.md
+design Y	spryker-feature-expert	plugins/spryker-ai-dev-sdk/agents/spryker-feature-expert.agent.md
+how should I build Z in Spryker	spryker-feature-expert	plugins/spryker-ai-dev-sdk/agents/spryker-feature-expert.agent.md
+what's currently configured for X	spryker-feature-expert	plugins/spryker-ai-dev-sdk/agents/spryker-feature-expert.agent.md
+why is X failing	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+what's wrong with X	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+debug this	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+diagnose this	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+investigate this error	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+I'm seeing X error	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+find out why	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+the import succeeded but data isn't visible	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+the form returns 500	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+queue is stuck	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+ES out of sync	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+JS console shows undefined	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+OMS transition didn't fire	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+storefront still shows old prices	spryker-issue-diagnoser	plugins/spryker-ai-dev-sdk/agents/spryker-issue-diagnoser.agent.md
+screenshot X	spryker-screenshot-collector	plugins/spryker-ai-dev-sdk/agents/spryker-screenshot-collector.agent.md
+capture X	spryker-screenshot-collector	plugins/spryker-ai-dev-sdk/agents/spryker-screenshot-collector.agent.md
+take screenshots of X	spryker-screenshot-collector	plugins/spryker-ai-dev-sdk/agents/spryker-screenshot-collector.agent.md
+record a GIF of Y	spryker-screenshot-collector	plugins/spryker-ai-dev-sdk/agents/spryker-screenshot-collector.agent.md
+make demo images of Z	spryker-screenshot-collector	plugins/spryker-ai-dev-sdk/agents/spryker-screenshot-collector.agent.md
+I need pictures of the BO/storefront/checkout for the demo	spryker-screenshot-collector	plugins/spryker-ai-dev-sdk/agents/spryker-screenshot-collector.agent.md
+grab the page where Z happens	spryker-screenshot-collector	plugins/spryker-ai-dev-sdk/agents/spryker-screenshot-collector.agent.md
+verify that X works	spryker-verifier	plugins/spryker-ai-dev-sdk/agents/spryker-verifier.agent.md
+check whether X	spryker-verifier	plugins/spryker-ai-dev-sdk/agents/spryker-verifier.agent.md
+test the feature	spryker-verifier	plugins/spryker-ai-dev-sdk/agents/spryker-verifier.agent.md
+run the ACs	spryker-verifier	plugins/spryker-ai-dev-sdk/agents/spryker-verifier.agent.md
+does X pass	spryker-verifier	plugins/spryker-ai-dev-sdk/agents/spryker-verifier.agent.md
+make sure X works	spryker-verifier	plugins/spryker-ai-dev-sdk/agents/spryker-verifier.agent.md
+confirm that the storefront/BO/API shows X	spryker-verifier	plugins/spryker-ai-dev-sdk/agents/spryker-verifier.agent.md
+assert that the DB has Y after Z	spryker-verifier	plugins/spryker-ai-dev-sdk/agents/spryker-verifier.agent.md
+debugging existing integrations	not payment-template	plugins/spryker-ai-dev-sdk/skills/payment-template/SKILL.md
+adding refunds to existing modules	not payment-template	plugins/spryker-ai-dev-sdk/skills/payment-template/SKILL.md
+back office payment configuration	not payment-template	plugins/spryker-ai-dev-sdk/skills/payment-template/SKILL.md
+writing payment tests	not payment-template	plugins/spryker-ai-dev-sdk/skills/payment-template/SKILL.md
+API Platform migrations	not payment-template	plugins/spryker-ai-dev-sdk/skills/payment-template/SKILL.md
+one test	not spryker-bugfix	plugins/spryker-ai-dev-sdk/skills/spryker-bugfix/SKILL.md
+just run CI	not spryker-bugfix	plugins/spryker-ai-dev-sdk/skills/spryker-bugfix/SKILL.md
+new features	not spryker-bugfix	plugins/spryker-ai-dev-sdk/skills/spryker-bugfix/SKILL.md
+refactors without a symptom	not spryker-bugfix	plugins/spryker-ai-dev-sdk/skills/spryker-bugfix/SKILL.md
+just find where it goes wrong, don't fix	not spryker-bugfix	plugins/spryker-ai-dev-sdk/skills/spryker-bugfix/SKILL.md
+linting a diff	not yves-atomic-frontend	plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/SKILL.md
+rebrands	not yves-atomic-frontend	plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/SKILL.md
