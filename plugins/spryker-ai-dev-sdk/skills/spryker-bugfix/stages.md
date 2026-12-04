@@ -82,29 +82,30 @@ proceed. In **Autonomous** mode, do not ask further questions — make reasoned 
 in your running decision log. In **Collaborative** mode, pause for confirmation at the marked decision points.
 
 **Set up the run directory and step logger (do this immediately after the answers).** Create the
-per-bugfix folder and a single run log file inside it, and write every step's start/end and key
-outcome there as you go — this is the file whose path you show at the very end (Step 12). **Run this
-from the project root** so the run directory is anchored there, then reuse the resolved absolute path
-— it must stay stable no matter the current working directory.
+per-bugfix folder with its run log, and write every step's start/end and key outcome there as you go
+— this is the file whose path you show at the very end (Step 12). Run from the project root
+(`<RUN-LOG>`: SKILL.md, "Locations"); `<bugfix-id>` is the JIRA key if known, else
+`no-ticket-<brief-name>` (finalize it after Step 2 if unknown now):
 
 ```bash
-# <bugfix-id>: JIRA key if known, else "no-ticket-<brief-name>". Finalize after Step 2 if unknown now.
-PROJECT_DIR="$(pwd)"        # run from the project root
-BUGFIX_DIR="$PROJECT_DIR/.ai-dev/spryker-bugfix/<bugfix-id>"
-mkdir -p "$BUGFIX_DIR"
-# Make the run directory ignore itself, so this run's own scratch files cannot make
-# the working tree dirty and trip the Step 2 clean-tree gate. Touches no tracked file.
-[ -f "$PROJECT_DIR/.ai-dev/.gitignore" ] || printf '*\n' > "$PROJECT_DIR/.ai-dev/.gitignore"
-BUGFIX_LOG="$BUGFIX_DIR/run.log"
-printf '[%s] STEP 0 — mode=%s base=%s env=%s | START\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$MODE" "$BASE" "$ENV_FRESHNESS" >> "$BUGFIX_LOG"
+php <RUN-LOG> init spryker-bugfix/<bugfix-id>
+php <RUN-LOG> step spryker-bugfix/<bugfix-id> 0 "mode=<mode> base=<base> env=<env-freshness>" start
 ```
+
+`init` creates `$BUGFIX_DIR` = `.ai-dev/spryker-bugfix/<bugfix-id>/` with `run.log` and `decisions.md`
+(its two sections), and writes `.ai-dev/.gitignore` (`*`) when absent: the run directory ignores
+itself, so this run's own scratch files cannot make the working tree dirty and trip the Step 2
+clean-tree gate. It touches no tracked file.
 
 - All run files live under `$BUGFIX_DIR`: `run.log` (step log), `decisions.md` (decision log),
   `repro-notes.md`, the per-gate `<stage>-attempt<N>.log`, and `watch-state.md`. Do **not** write run
-  files anywhere else.
-- Log **one line per step boundary**: `[<timestamp>] STEP <n> — <name> | START` and `| END <one-line outcome>`.
-- Also log every loopback (`attempt=<n>`), every CRITICAL DECISION (mirror the one-liner into the log),
-  and any gate verdict (review/QA/Cypress/verification pass-fail).
+  files anywhere else. Write `run.log` and `decisions.md` only with `<RUN-LOG>`.
+- Log **one line per step boundary** (`<run>` = `spryker-bugfix/<bugfix-id>`):
+  `php <RUN-LOG> step <run> <n> "<name>" start` and `… end "<one-line outcome>"`.
+- Also log every loopback with `php <RUN-LOG> attempt <run> <from-step> "<reason>"` (it counts
+  `attempt`), every CRITICAL DECISION with `php <RUN-LOG> decision <run> "<one-liner>"` (it goes to
+  `decisions.md` and into the log; `--open` for an OPEN QUESTION / RISK), and any gate verdict
+  (review/QA/Cypress/verification pass-fail) as the `end` text of its step.
 - Keep the human-readable decision log (`decisions.md`) separate from this terse step log; the step log
   is the timeline, the decision log is the rationale.
 
@@ -151,7 +152,7 @@ fi
 # Then, if PR_CHANNEL is still "git-only", check for a forge MCP matching the remote host
 # (look for the host's create-PR/MR tool). If one resolves, set PR_CHANNEL="mcp"
 # and remember the tool names. This step is done by the agent, not in bash.
-printf '[%s] STEP 0 — PR_CHANNEL=%s remote=%s | probe\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$PR_CHANNEL" "${REMOTE_URL:-none}" >> "$BUGFIX_LOG"
+php <RUN-LOG> step spryker-bugfix/<bugfix-id> 0 "PR_CHANNEL=$PR_CHANNEL remote=${REMOTE_URL:-none}" probe
 ```
 
 - **`gh`** — GitHub remote + usable `gh`. Step 11 pushes, opens a Draft PR, and runs the `gh pr checks`
@@ -202,8 +203,8 @@ Then drive it as you go:
 - **Stage green** → set that task `completed`, then move to the next.
 - **On a loopback** (Step 8 review fail / Step 9 QA reject / Step 10 verify fail / Step 11 red CI) →
   reopen the affected gate task (`in_progress` again) and add a short attempt task
-  (e.g. `"S4 re-investigate — attempt <N>"`) so each pass through the loop is auditable. Mirror the
-  same `attempt=<n>` note into `run.log`.
+  (e.g. `"S4 re-investigate — attempt <N>"`) so each pass through the loop is auditable. Record the
+  same loopback with `php <RUN-LOG> attempt <run> <from-step> "<reason>"`; it prints the new `attempt`.
 - **At any terminal state** (success, stop-before-push, or `attempt > 3`) → mark the reached task
   completed and leave the rest as-is; Step 12's report reflects the final task states.
 
@@ -299,8 +300,9 @@ The ticket key is whatever tracker key exists (JIRA key, GitHub issue number, et
 ticket, use `bugfix/no-ticket/brief-name`** and note it — the ticket is optional.
 
 **Finalize the run directory** now that the branch exists: if `<bugfix-id>` wasn't known at Step 0
-(no JIRA key), rename `$BUGFIX_DIR` to `$PROJECT_DIR/.ai-dev/spryker-bugfix/no-ticket-<brief-name>/`,
-update `BUGFIX_DIR`/`BUGFIX_LOG`, and append the Step 2 boundary line. From here on, every run file stays
+(no JIRA key), run `php <RUN-LOG> rename spryker-bugfix/<bugfix-id> no-ticket-<brief-name>` —
+`$BUGFIX_DIR` is now `.ai-dev/spryker-bugfix/no-ticket-<brief-name>/` — and append the Step 2 boundary
+line. From here on, every run file stays
 under this stable folder.
 
 ### Dirty-branch override (the sanctioned path after an override)
@@ -359,8 +361,9 @@ references it by path and carries only the summary forward.
 > final-verification failure, OR a Step 11 remote-CI failure all draw from the same budget. Passing a
 > gate does **not** reset the counter.
 > **Hard stop when `attempt > 3`**: do not loop again — go to the stop-and-report terminal for
-> whichever gate you were in (see Steps 8 and 11). State the current `attempt` value in your running
-> report at each loopback so it's auditable.
+> whichever gate you were in (see Steps 8 and 11). `php <RUN-LOG> attempt <run> <from-step>
+> "<reason>"` records each loopback, prints the counter and exits 1 when `attempt > 3`. State the
+> current `attempt` value in your running report at each loopback so it's auditable.
 
 Identify *why* it happens, with **code references and an explanation**, not a guess.
 
@@ -674,8 +677,8 @@ with no ticket, omit the trailing key.
 ## Step 12 — Final report (ALWAYS LAST, both modes, every terminal state)
 
 This step runs at the very end **no matter how the run terminated** — full success, a Collaborative
-stop-before-push, or a hard stop (`attempt > 3`). Append a `STEP 12 | END` line to the step log, then
-present a concise report to the user containing, in this order:
+stop-before-push, or a hard stop (`attempt > 3`). Append the Step 12 line with
+`php <RUN-LOG> step <run> 12 "final report" end "<outcome>"`, then present a concise report to the user containing, in this order:
 
 1. **Outcome** — one line, reflecting the `PR_CHANNEL` that was available: shipped (PR URL) / pushed —
    PR handoff line provided (`git-only`) / committed locally — not pushed, no remote (`none`) / awaiting
@@ -698,7 +701,7 @@ present a concise report to the user containing, in this order:
    separate from this fix's gates and never presented as caused by the change.
 6. **Extra expectations** — if the user set any Step 0 delta from the standard scope, confirm how each
    was handled (done / partially / not done + why). Omit this line only if there were none.
-7. **Log file path** — print the absolute path to the step log (`$BUGFIX_LOG`) and the decision log so
+7. **Log file path** — print the absolute path to the step log (`$BUGFIX_DIR/run.log`) and the decision log so
    the user can open them. This MUST be the last line of the report.
 
 Keep it skimmable — it is the artifact the user reads instead of having been interrupted during the run.

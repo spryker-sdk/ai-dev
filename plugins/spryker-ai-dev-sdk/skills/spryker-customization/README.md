@@ -99,7 +99,7 @@ flowchart TD
     VIS -- "changes wanted" --> S4
     VIS -- "signed off" --> S7A
 
-    S7B["Step 7b — final pre-commit pass<br/>1. strip all [AI-DEBUG] instrumentation<br/>2. Skill static-validation (only here)<br/>3. spryker-code-reviewer"]
+    S7B["Step 7b — final pre-commit pass<br/>1. ai-debug-cleanup.php, strip each hit until clean<br/>2. Skill static-validation (only here)<br/>3. spryker-code-reviewer"]
     S7B -- "blocking issues, retries &lt; 2" --> S7B
     S7B -- "finding needs scope beyond the diff" --> ESC2(["Stop — offer expand / document /<br/>revert. Workarounds are forbidden"])
     S7B --> S7C{"Screenshots phase on?"}
@@ -235,7 +235,9 @@ command. The two are never swapped.
 ## Run artifacts
 
 Every run writes its trail to one folder, created at the end of Step 0 and kept for the whole build —
-including across self-correct iterations, which is what lets iteration N read what N−1 already tried:
+including across self-correct iterations, which is what lets iteration N read what N−1 already tried.
+`scripts/run-log.php` creates the folder and writes every line of `run.log` and `decisions.md`
+(`spryker-bugfix` uses the same script for its run folder):
 
 ```
 .ai-dev/spryker-customization/<feature-slug>/

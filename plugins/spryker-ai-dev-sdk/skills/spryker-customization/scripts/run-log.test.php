@@ -1,0 +1,243 @@
+<?php
+
+declare(strict_types=1);
+
+/** Zero-dependency tests for run-log.php: a temporary project, fixture run folders, no Docker. Run: php scripts/run-log.test.php */
+
+require __DIR__ . '/run-log.php';
+
+$failures = 0;
+$count = 0;
+function check(string $name, bool $ok): void
+{
+    global $failures, $count;
+    $count++;
+    echo ($ok ? "  ok   " : "  FAIL ") . $name . "\n";
+    if (!$ok) {
+        $failures++;
+    }
+}
+
+const FIXTURES = __DIR__ . '/fixtures/run-log';
+const LINE = '/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] /';
+
+/**
+ * @param list<string> $args
+ *
+ * @return array{0: int, 1: string} exit code, combined output
+ */
+function rl(string $project, array $args): array
+{
+    $env = ['PATH' => (string) getenv('PATH'), 'HOME' => $project, 'TZ' => 'UTC'];
+    $process = proc_open(array_merge([PHP_BINARY, __DIR__ . '/run-log.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
+    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return [proc_close($process), (string) $output];
+}
+
+function project(string $name): string
+{
+    global $tmp;
+    $dir = $tmp . '/' . $name;
+    mkdir($dir, 0777, true);
+    file_put_contents($dir . '/composer.json', "{}\n");
+
+    return $dir;
+}
+
+/**
+ * @return list<string>
+ */
+function logLines(string $project, string $run): array
+{
+    return array_values(array_filter(explode("\n", (string) file_get_contents($project . '/.ai-dev/' . $run . '/run.log')), static fn (string $l): bool => $l !== ''));
+}
+
+function lastLine(string $project, string $run): string
+{
+    $lines = logLines($project, $run);
+
+    return (string) preg_replace(LINE, '', $lines[count($lines) - 1] ?? '');
+}
+
+function decisions(string $project, string $run): string
+{
+    return (string) file_get_contents($project . '/.ai-dev/' . $run . '/decisions.md');
+}
+
+$tmp = sys_get_temp_dir() . '/run-log-test-' . getmypid();
+@mkdir($tmp, 0777, true);
+$c = 'spryker-customization/price-badge';
+$b = 'spryker-bugfix/CC-1234';
+
+// --- init ---
+$p = project('customization');
+[$code, $out] = rl($p, ['init', $c]);
+check('customization init without --title: exit 2, nothing created', $code === 2 && str_contains($out, '--title') && !is_dir($p . '/.ai-dev'));
+[$code, $out] = rl($p, ['init', $c, '--title', 'Shoppers see a price badge on the product page']);
+check('customization init: exit 0, folder, run.log, decisions.md', $code === 0 && str_contains($out, '(new)') && is_file($p . "/.ai-dev/{$c}/run.log") && is_file($p . "/.ai-dev/{$c}/decisions.md"));
+check('customization decisions.md starts with the title and status header', str_starts_with(decisions($p, $c), "title: Shoppers see a price badge on the product page\nstatus: in-progress\n"));
+check('customization decisions.md has the OPEN QUESTIONS / RISKS section', str_contains(decisions($p, $c), "\n## OPEN QUESTIONS / RISKS\n"));
+check('customization init writes no .ai-dev/.gitignore', !is_file($p . '/.ai-dev/.gitignore'));
+file_put_contents($p . "/.ai-dev/{$c}/run.log", "[2026-01-01 00:00:00] STEP 0 — setup decisions | END quality bar = PoC\n");
+[$code, $out] = rl($p, ['init', $c]);
+check('init again: exit 0, keeps the files, reports the state', $code === 0 && str_contains($out, '(exists)') && str_contains($out, 'nothing — every file exists') && str_contains($out, '1 line(s), status: in-progress') && count(logLines($p, $c)) === 1);
+[$code, $out] = rl($p, ['init', 'spryker-customization/../x', '--title', 't']);
+check('a run id with .. or a slash: exit 2', $code === 2);
+[$code, $out] = rl($p, ['init', 'other-skill/x']);
+check('another skill: exit 2', $code === 2 && str_contains($out, 'spryker-customization/<feature-slug>'));
+[$code, $out] = rl($p, ['init', '.ai-dev/' . $c . '/']);
+check('the run as .ai-dev/<run>/ path is accepted', $code === 0 && str_contains($out, '(exists)'));
+
+// --- step ---
+[$code, $out] = rl($p, ['step', $c, '4', 'edit', 'start']);
+check('step start: `STEP 4 — edit | START`', $code === 0 && lastLine($p, $c) === 'STEP 4 — edit | START' && preg_match(LINE, logLines($p, $c)[1]) === 1);
+[$code, $out] = rl($p, ['step', $c, '4', 'edit', 'end', '6 files touched (3 new, 3 modified)']);
+check('step end: `| END <outcome>`', $code === 0 && lastLine($p, $c) === 'STEP 4 — edit | END 6 files touched (3 new, 3 modified)' && str_contains($out, 'logged: STEP 4 — edit | END 6 files'));
+[$code, $out] = rl($p, ['step', $c, '4', 'edit', 'end']);
+check('step end without the outcome: exit 2, nothing written', $code === 2 && count(logLines($p, $c)) === 3);
+[$code, $out] = rl($p, ['step', $c, '4', 'T3', 'start']);
+check('a task boundary: `STEP 4 — T3 | START`', $code === 0 && lastLine($p, $c) === 'STEP 4 — T3 | START');
+[$code] = rl($p, ['step', $c, '0c', 'PRD source', 'end', 'no PRD']);
+check('step number with a letter (0c)', $code === 0 && lastLine($p, $c) === 'STEP 0c — PRD source | END no PRD');
+[$code] = rl($p, ['step', $c, 'four', 'edit', 'start']);
+check('a step number that is not a number: exit 2', $code === 2);
+[$code] = rl($p, ['step', $c, '4', 'a | b', 'start']);
+check('a step name with `|`: exit 2', $code === 2);
+[$code] = rl($p, ['step', $c, '3', 'research', 'end', "agent=pricing\nseam confirmed between the price and subtotal plugins\n- OPEN: a live-behaviour change"]);
+$lines = logLines($p, $c);
+check('a multi-line text: the first line on the event line, then `  - <line>` lines', $code === 0 && str_ends_with($lines[count($lines) - 3], 'STEP 3 — research | END agent=pricing')
+    && preg_match('/^\[[^\]]+\]   - seam confirmed/', $lines[count($lines) - 2]) === 1 && preg_match('/^\[[^\]]+\]   - OPEN: a live-behaviour change$/', $lines[count($lines) - 1]) === 1);
+[$code] = rl($p, ['step', $c, '0', 'phases', 'ON:', 'intake+plan, branch+edit']);
+check('another event word is written as given', $code === 0 && lastLine($p, $c) === 'STEP 0 — phases | ON: intake+plan, branch+edit');
+
+// --- iter ---
+[$code, $out] = rl($p, ['iter', $c, '3', 'still red → iter=2']);
+check('iter: `STEP 7 — self-correct iter=1 AC=3 | END …`', $code === 0 && lastLine($p, $c) === 'STEP 7 — self-correct iter=1 AC=3 | END still red → iter=2' && str_contains($out, 'iteration 1 on AC 3'));
+[$code] = rl($p, ['iter', $c, '3', 'still red → iter=3']);
+[$code2] = rl($p, ['iter', $c, '5', 'green']);
+check('iter counts per AC', $code === 0 && $code2 === 0 && str_contains(implode("\n", logLines($p, $c)), 'iter=2 AC=3 | END still red → iter=3') && lastLine($p, $c) === 'STEP 7 — self-correct iter=1 AC=5 | END green');
+for ($i = 3; $i <= 9; $i++) {
+    rl($p, ['iter', $c, '3', "still red → iter=" . ($i + 1)]);
+}
+[$code, $out] = rl($p, ['iter', $c, '3', 'still red']);
+check('iter 10 on one AC: written, exit 1, the failsafe', $code === 1 && str_contains(lastLine($p, $c), 'iter=10 AC=3') && str_contains($out, 'failsafe: iteration 10 on AC 3'));
+
+// --- decision, status, note ---
+[$code, $out] = rl($p, ['decision', $c, "Extended the existing price expander rather than adding a plugin\nalternatives: a new plugin — rejected, the chain already runs it"]);
+$d = decisions($p, $c);
+check('decision: a bullet above OPEN QUESTIONS / RISKS, continuation indented', $code === 0 && str_contains($d, "- Extended the existing price expander rather than adding a plugin\n  alternatives: a new plugin — rejected, the chain already runs it\n\n## OPEN QUESTIONS / RISKS")
+    && lastLine($p, $c) === 'DECISION Extended the existing price expander rather than adding a plugin');
+rl($p, ['decision', $c, 'Second decision']);
+check('a second decision follows the first, no blank line between', str_contains(decisions($p, $c), "already runs it\n- Second decision\n\n## OPEN"));
+[$code] = rl($p, ['decision', $c, 'Overruled the architect warning: the predicted failure is a 500 on checkout', '--open']);
+rl($p, ['decision', $c, 'PoC shortcut: hardcoded threshold', '--open']);
+$d = decisions($p, $c);
+check('decision --open: bullets at the end of OPEN QUESTIONS / RISKS, an OPEN line', $code === 0 && str_ends_with($d, "## OPEN QUESTIONS / RISKS\n\n- Overruled the architect warning: the predicted failure is a 500 on checkout\n- PoC shortcut: hardcoded threshold\n")
+    && lastLine($p, $c) === 'OPEN PoC shortcut: hardcoded threshold');
+[$code, $out] = rl($p, ['status', $c, 'built']);
+check('status built: the header line, a STATUS line', $code === 0 && str_contains(decisions($p, $c), "\nstatus: built\n") && lastLine($p, $c) === 'STATUS built' && str_contains($out, '(was in-progress)'));
+[$code] = rl($p, ['status', $c, 'partly: AC 3 still red']);
+check('status `partly: <what>`', $code === 0 && str_contains(decisions($p, $c), "\nstatus: partly: AC 3 still red\n"));
+[$code] = rl($p, ['status', $c, 'done']);
+[$code2] = rl($p, ['status', $c, 'partly:']);
+check('a status outside the list, or partly without the text: exit 2', $code === 2 && $code2 === 2 && str_contains(decisions($p, $c), 'status: partly: AC 3 still red'));
+[$code, $out] = rl($p, ['note', $c, 'stopped by the user at the plan gate']);
+check('note: `NOTE <text>`', $code === 0 && lastLine($p, $c) === 'NOTE stopped by the user at the plan gate');
+
+// --- secrets ---
+[$code, $out] = rl($p, ['note', $c, 'remote https://deploy:s3cr3tpass@git.example.com/shop.git token=abc123def password: "x" Bearer abcdefghijklmnop ghp_abcdefghijklmnopqrstuvwxyz0123']);
+$log = implode("\n", logLines($p, $c));
+check('secrets are written and printed as ***', $code === 0 && !str_contains($log, 's3cr3tpass') && !str_contains($log, 'abc123def') && !str_contains($log, 'abcdefghijklmnop') && !str_contains($log, 'ghp_abc')
+    && !str_contains($out, 's3cr3tpass') && str_contains($log, 'https://***@git.example.com') && str_contains($out, 'secret value(s) written as ***'));
+
+// --- show ---
+[$code, $out] = rl($p, ['show', $c, '--lines', '2']);
+check('show: status, open step T3, iterations, 2 last lines', $code === 0 && str_contains($out, 'status: partly: AC 3 still red') && str_contains($out, 'started, no END: STEP 4 — T3')
+    && str_contains($out, 'AC 3 iter=10, AC 5 iter=1') && str_contains($out, 'last 2 line(s):') && substr_count($out, "\n  [") === 2);
+
+// --- a hand-written run folder (the format in use) ---
+$q = project('handwritten');
+mkdir($q . "/.ai-dev/{$c}", 0777, true);
+copy(FIXTURES . '/customization-run.log', $q . "/.ai-dev/{$c}/run.log");
+copy(FIXTURES . '/customization-decisions.md', $q . "/.ai-dev/{$c}/decisions.md");
+[$code, $out] = rl($q, ['show', $c]);
+check('show on a hand-written log: STEP 7b open, AC 3 at iter=2', $code === 0 && str_contains($out, 'started, no END: STEP 7b — static validation') && str_contains($out, 'self-correct: AC 3 iter=2') && str_contains($out, '15 line(s), 2026-08-24 16:21:53 … 2026-08-24 17:35:00'));
+[$code, $out] = rl($q, ['iter', $c, '3', 'green']);
+check('iter continues the hand-written count: iter=3', $code === 0 && lastLine($q, $c) === 'STEP 7 — self-correct iter=3 AC=3 | END green');
+[$code] = rl($q, ['decision', $c, 'Third decision']);
+check('decision in a file with section headings and no header: above OPEN QUESTIONS / RISKS', $code === 0 && str_contains(decisions($q, $c), "- **No PRD.** Build proceeds from the pasted requirements and ACs.\n- Third decision\n\n## OPEN QUESTIONS / RISKS"));
+[$code, $out] = rl($q, ['status', $c, 'checked']);
+check('status in a file without the header: the line is added at the top', $code === 0 && str_starts_with(decisions($q, $c), "status: checked\n# Decisions") && str_contains($out, 'header line added'));
+[$code, $out] = rl($q, ['init', $c, '--title', 'unused']);
+check('init on a hand-written folder keeps both files', $code === 0 && str_contains($out, 'nothing — every file exists') && count(logLines($q, $c)) === 18);
+
+// --- bugfix ---
+$r = project('bugfix');
+[$code, $out] = rl($r, ['init', $b]);
+check('bugfix init: no --title needed, .ai-dev/.gitignore `*`', $code === 0 && is_file($r . "/.ai-dev/{$b}/run.log") && file_get_contents($r . '/.ai-dev/.gitignore') === "*\n" && str_contains($out, '.ai-dev/.gitignore'));
+check('bugfix decisions.md: the two sections', decisions($r, $b) === "# Decisions — CC-1234\n\n## CRITICAL DECISIONS\n\n## OPEN QUESTIONS / RISKS / FURTHER BUGS\n");
+file_put_contents($r . '/.ai-dev/.gitignore', "*\n!keep\n");
+rl($r, ['init', $b]);
+check('init keeps an existing .ai-dev/.gitignore', file_get_contents($r . '/.ai-dev/.gitignore') === "*\n!keep\n");
+[$code] = rl($r, ['step', $b, '0', 'mode=Autonomous base=master env=fresh', 'start']);
+check('bugfix Step 0 line: `STEP 0 — mode=… base=… env=… | START`', $code === 0 && lastLine($r, $b) === 'STEP 0 — mode=Autonomous base=master env=fresh | START');
+[$code] = rl($r, ['step', $b, '0', 'PR_CHANNEL=gh remote=https://x-access-token:abcdef123456@github.com/acme/shop.git', 'probe']);
+check('the probe line, URL credentials as ***', $code === 0 && lastLine($r, $b) === 'STEP 0 — PR_CHANNEL=gh remote=https://***@github.com/acme/shop.git | probe');
+[$code, $out] = rl($r, ['decision', $b, 'reset env to master per user request']);
+rl($r, ['decision', $b, 'Picked path A over path B: B is downstream of A']);
+rl($r, ['decision', $b, 'no PR channel — Step 11 stops at a local commit', '--open']);
+check('bugfix decisions: CRITICAL DECISIONS, then OPEN …; DECISION mirrored into run.log', $code === 0 && decisions($r, $b) === "# Decisions — CC-1234\n\n## CRITICAL DECISIONS\n\n- reset env to master per user request\n- Picked path A over path B: B is downstream of A\n\n## OPEN QUESTIONS / RISKS / FURTHER BUGS\n\n- no PR channel — Step 11 stops at a local commit\n"
+    && str_contains(implode("\n", logLines($r, $b)), '] DECISION reset env to master per user request'));
+[$code, $out] = rl($r, ['status', $b, 'built']);
+check('status on a bugfix run: exit 2', $code === 2 && str_contains($out, 'only a spryker-customization'));
+[$code, $out] = rl($r, ['attempt', $b, '8', 'reviewer blocker: rounding applied twice']);
+check('first loopback: attempt=2', $code === 0 && lastLine($r, $b) === 'LOOPBACK attempt=2 | from STEP 8 — reviewer blocker: rounding applied twice' && str_contains($out, 'attempt: 2 of 3'));
+[$code] = rl($r, ['attempt', $b, '10', 'final verification FAIL']);
+check('second loopback: attempt=3, exit 0', $code === 0 && str_starts_with(lastLine($r, $b), 'LOOPBACK attempt=3 | from STEP 10'));
+[$code, $out] = rl($r, ['attempt', $b, '11', 'remote CI red']);
+check('attempt 4 > 3: written, exit 1, stop and report', $code === 1 && str_starts_with(lastLine($r, $b), 'LOOPBACK attempt=4') && str_contains($out, 'stop and report'));
+[$code, $out] = rl($r, ['rename', $b, 'no-ticket-cart-total']);
+$renamed = 'spryker-bugfix/no-ticket-cart-total';
+check('rename: the folder moves, the heading follows, a NOTE line', $code === 0 && !is_dir($r . "/.ai-dev/{$b}") && str_starts_with(decisions($r, $renamed), '# Decisions — no-ticket-cart-total')
+    && lastLine($r, $renamed) === 'NOTE run folder renamed from CC-1234 to no-ticket-cart-total');
+[$code] = rl($r, ['rename', $renamed, 'bad/id']);
+check('rename to a bad id: exit 2', $code === 2);
+[$code, $out] = rl($r, ['show', $renamed]);
+check('show on a bugfix run: the attempt and the exhausted budget', $code === 0 && str_contains($out, 'attempt: 4 of 3 — the budget is exhausted'));
+$s = project('bugfix-handwritten');
+mkdir($s . "/.ai-dev/{$b}", 0777, true);
+copy(FIXTURES . '/bugfix-run.log', $s . "/.ai-dev/{$b}/run.log");
+[$code, $out] = rl($s, ['attempt', $b, '9', 'QA rejected']);
+check('attempt continues a hand-written log: attempt=3', $code === 0 && str_starts_with(lastLine($s, $b), 'LOOPBACK attempt=3 | from STEP 9 — QA rejected'));
+[$code, $out] = rl($s, ['decision', $b, 'x']);
+check('decision without decisions.md: exit 2', $code === 2 && str_contains($out, 'run init first'));
+
+// --- errors ---
+[$code, $out] = rl($p, ['step', 'spryker-customization/none', '4', 'edit', 'start']);
+check('a run that does not exist: exit 2, the init command', $code === 2 && str_contains($out, 'php run-log.php init spryker-customization/none'));
+[$code, $out] = rl($tmp, ['init', $b]);
+check('not the project root (no composer.json): exit 2', $code === 2 && str_contains($out, 'project root'));
+[$code] = rl($p, ['step', $c]);
+check('usage error: exit 2', $code === 2);
+[$code] = rl($p, ['note', $c, 'x', '--bogus']);
+check('an unknown option: exit 2', $code === 2);
+[$code, $out] = rl($p, ['--help']);
+check('--help: exit 0, the modes and the exit codes', $code === 0 && str_contains($out, 'attempt') && str_contains($out, 'Exit codes'));
+[$code, $out] = rl($p, ['note', $c, '--', '--not-an-option']);
+check('`--` ends the options', $code === 0 && lastLine($p, $c) === 'NOTE --not-an-option');
+
+// --- writes only under .ai-dev/ ---
+$outside = array_filter(scandir($p) ?: [], static fn (string $e): bool => !in_array($e, ['.', '..', 'composer.json', '.ai-dev'], true));
+check('nothing is written outside .ai-dev/', $outside === []);
+
+$it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+foreach ($it as $entry) {
+    $entry->isDir() && !$entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
+}
+@rmdir($tmp);
+
+echo "\n{$count} checks, {$failures} failed\n";
+exit($failures === 0 ? 0 : 1);

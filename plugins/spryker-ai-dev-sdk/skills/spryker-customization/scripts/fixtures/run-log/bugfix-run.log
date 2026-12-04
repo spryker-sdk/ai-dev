@@ -1,0 +1,6 @@
+[2026-09-02 10:00:01] STEP 0 — mode=Autonomous base=master env=fresh | START
+[2026-09-02 10:00:05] STEP 0 — PR_CHANNEL=gh remote=git@github.com:acme/shop.git | probe
+[2026-09-02 10:02:00] STEP 0 — intake | END mode=Autonomous, PR auto, Cypress auto
+[2026-09-02 10:30:00] STEP 4 — root cause | END CartTotalCalculator.php:88 drops the discount on a merged line
+[2026-09-02 11:10:00] STEP 8 — code review | END fail: 1 blocker
+[2026-09-02 11:10:01] LOOPBACK attempt=2 | from STEP 8 — reviewer blocker: rounding applied twice
