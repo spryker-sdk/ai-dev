@@ -35,40 +35,41 @@ should delete** (the `REMOVE FOR PROJECT` banner) — that inventory is the auth
 
 ```mermaid
 flowchart TD
-    A([Invoked: migrate onto project-owned Cypress]) --> S1{"Step 1 — Confirm scope<br/>grep composer.json for<br/>cypress-tests / robotframework"}
+    A([Invoked: migrate onto project-owned Cypress]) --> S1{"Step 1 — migrate.php scope<br/>cypress-tests / robotframework<br/>in composer.json?"}
 
     S1 -- "neither present" --> S6
     S1 -- "found" --> WIZ{"Under the<br/>project-starter wizard?"}
 
-    WIZ -- "yes — pre-boot, no vendor/" --> S2A["Step 2 — edit composer.json ONLY<br/>lock + vendor/ sync at first boot"]
-    WIZ -- "no — standalone, installed" --> S2B["Step 2 — remove require-dev,<br/>repositories, installer-types/paths<br/>then composer update --lock<br/>+ composer install"]
+    WIZ -- "yes — pre-boot, no vendor/" --> S2A["Step 2 — migrate.php composer --write<br/>composer.json ONLY<br/>lock + vendor/ sync at first boot"]
+    WIZ -- "no — standalone, installed" --> S2B["Step 2 — migrate.php composer --write<br/>require-dev, repositories, installer-types/paths<br/>then composer update --lock<br/>+ composer install (printed)"]
 
     S2A --> S2C
-    S2B --> S2C["Check leftover untracked installer dir<br/>git status --porcelain &lt;path&gt;<br/>?? = stale artifact, safe to delete"]
+    S2B --> S2C["Leftover installer dir (scope)<br/>untracked = stale artifact, safe to delete<br/>tracked = investigate"]
 
     S2C --> S3{"Step 3 — CI + deploy/install removal<br/>owned by project-ci-generator<br/>did it run?"}
-    S3 -- "wizard: ci-generator ran" --> S3A["VERIFY, don't redo<br/>grep .github/workflows, config/install,<br/>.github/deploy — only the KEPT<br/>cypress-boilerplate job may survive"]
+    S3 -- "wizard: ci-generator ran" --> S3A["VERIFY, don't redo<br/>scope: old-suite residue in .github/workflows,<br/>config/install, .github/deploy must be none"]
     S3 -- "standalone" --> S3B["Do the removal per ci-generator guidance<br/>mind the two traps: near-identical<br/>kept-vs-dropped filenames, and a<br/>*_ROBOT.yml shared with demodata import"]
 
     S3A --> S5
-    S3B --> S5["Step 5 — clean up .gitignore<br/>grep before removing any entry<br/>Step 4 folded into Step 3"]
+    S3B --> S5["Step 5 — clean up .gitignore<br/>scope lists the candidate lines<br/>Step 4 folded into Step 3"]
 
-    S5 --> S6["Step 6 — detect the project's<br/>locator convention<br/>grep data-qa / data-testid / data-cy"]
+    S5 --> S6["Step 6 — scope counts the<br/>locator attributes in use<br/>data-qa / data-testid / data-cy"]
     S6 --> S6D{"A convention<br/>already in real use?"}
     S6D -- "yes" --> S7
     S6D -- "none yet — data-qa default" --> ASK["CONFIRM with the user explicitly<br/>project-wide + expensive to reverse"]
     ASK --> S7
 
-    S7["Step 7 — vendor tests/cypress-boilerplate/<br/>from spryker-shop/b2b-demo-marketplace"]
-    S7 --> LS{"ls &lt;scratch&gt;/tests/cypress-boilerplate/<br/>package.json present?"}
-    LS -- "no" --> BR["git ls-remote --heads<br/>re-clone the branch that carries it<br/>add-cypress-boilerplate"]
+    S7["Step 7 — migrate.php vendor --clone / --from<br/>tests/cypress-boilerplate/ of<br/>spryker-shop/b2b-demo-marketplace"]
+    S7 --> LS{"the clone has<br/>tests/cypress-boilerplate/package.json?"}
+    LS -- "no" --> BR["git ls-remote --heads (printed)<br/>vendor --clone --branch &lt;branch&gt;<br/>add-cypress-boilerplate"]
     BR --> LS
-    LS -- "yes" --> RSYNC["rsync into tests/cypress-boilerplate/<br/>git check-ignore must print nothing"]
+    LS -- "yes" --> RSYNC["copy without .git, node_modules<br/>destination empty, not git-ignored,<br/>not the old installer path"]
 
     RSYNC --> ADAPT["Adapt by DISCOVERY:<br/>package.json name · endpoint URLs incl.<br/>mandatory GLUE_BACKEND_URL · PROJECT_LOCATION<br/>in EVERY .envs file · DEFAULT_PASSWORD ·<br/>PRODUCT_PRICE_ABOVE_THRESHOLD ·<br/>CurrencyDataHelper + its enable line ·<br/>selectors if Step 6 differs"]
     ADAPT --> NOSTORE["Do NOT set store/locale/currency/country —<br/>resolveStoreContext POSTs getAllowedStore<br/>to glue-backend /dynamic-fixtures once per run"]
 
-    NOSTORE --> S8["Step 8 — add smoke tests:<br/>homepage → search/PDP → add-to-cart,<br/>and a full checkout"]
+    NOSTORE --> CHK["migrate.php check<br/>.envs keys and hosts · no store facts ·<br/>formatDisplayPrice · CurrencyDataHelper pair"]
+    CHK --> S8["Step 8 — add smoke tests:<br/>homepage → search/PDP → add-to-cart,<br/>and a full checkout"]
     S8 --> RUN{"npm ci · lint:check ·<br/>prettier:check · cy:run<br/>all pass?"}
     RUN -- "no" --> S8
     RUN -- "no local instance" --> SAY["Say so explicitly —<br/>never claim this step passed"]
@@ -77,7 +78,7 @@ flowchart TD
 
     S9 --> YAML{"python3 yaml.safe_load<br/>parses?"}
     YAML -- "no" --> S9
-    YAML -- "yes" --> S10["Step 10 — generate the companion<br/>cypress-tests/SKILL.md in the project<br/>skills folder — DISCOVERED values, not placeholders"]
+    YAML -- "yes" --> S10["Step 10 — migrate.php render-skill<br/>cypress-tests/SKILL.md in the project<br/>skills folder — DISCOVERED values, not placeholders"]
     S10 --> S11["Step 11 — update project README"]
     S11 --> AC{"Final checklist —<br/>10 acceptance criteria"}
     AC -- "a criterion fails" --> S1
@@ -86,10 +87,21 @@ flowchart TD
     classDef step fill:#1f6feb,stroke:#0b3d91,color:#fff;
     classDef decision fill:#f0ad4e,stroke:#8a6d3b,color:#000;
     classDef terminal fill:#2ea043,stroke:#176f2c,color:#fff;
-    class S2A,S2B,S2C,S3A,S3B,S5,S6,S7,BR,RSYNC,ADAPT,NOSTORE,S8,SAY,S9,S10,S11,ASK step;
+    class S2A,S2B,S2C,S3A,S3B,S5,S6,S7,BR,RSYNC,ADAPT,NOSTORE,CHK,S8,SAY,S9,S10,S11,ASK step;
     class S1,WIZ,S3,S6D,LS,RUN,YAML,AC decision;
     class A,DONE terminal;
 ```
+
+## Script
+
+`scripts/migrate.php` does the fixed discovery, edits and checks: `scope` (Steps 1, 3, 5, 6, read-only),
+`composer` (Step 2, `--write` to apply), `vendor` (Step 7, the copy; `--clone` is the only network use),
+`check` (Step 7, the adapted copy) and `render-skill` (Step 10, from `templates/cypress-tests-skill.md.tpl`).
+It is PHP like the other plugin scripts: it edits `composer.json` as JSON, and the tests run on host PHP
+without Node. It writes only inside the project, never runs Composer or npm (it prints those commands),
+prints at most 12 lines and writes the detail to `.ai-dev/cypress-migration/<mode>.md`.
+`scripts/migrate.test.php` covers it with fixtures, every git call replaced
+(`SPRYKER_CYPRESS_MIGRATION_PROBES`).
 
 ## Ownership split with `project-ci-generator`
 

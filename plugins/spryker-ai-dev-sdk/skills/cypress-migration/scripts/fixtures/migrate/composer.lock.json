@@ -1,0 +1,10 @@
+{
+    "_readme": ["Fixture lock file (the test copies it to composer.lock): only the fields migrate.php reads."],
+    "packages": [
+        {"name": "spryker/kernel", "version": "3.81.0", "type": "library"}
+    ],
+    "packages-dev": [
+        {"name": "spryker/cypress-tests", "version": "dev-master", "type": "spryker-test"},
+        {"name": "spryker/robotframework-suite-tests", "version": "dev-master", "type": "spryker-test"}
+    ]
+}
