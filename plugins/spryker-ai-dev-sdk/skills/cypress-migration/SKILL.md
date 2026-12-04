@@ -7,7 +7,7 @@ description: "Replaces Spryker's demo-shop Cypress and Robot suites with a proje
 
 Boundary: this is a one-time migration. For writing or running tests after the migration use `cypress-tests`.
 
-Failure-signature triage for the E2E steps lives in the Known-traps catalog: `../project-starter-wizard/references/pitfalls.md`.
+Failure-signature triage for the E2E steps: `../project-starter-wizard/scripts/pitfalls.php` (from this skill's base directory), run with the error text from the project root, prints the matching Known-traps entries; `--section "E2E / Cypress"` prints the area.
 
 Every step below discovers facts about the **target project** before acting. Do not assume
 file names, job names, hostnames, or conventions from any other project — grep and verify in

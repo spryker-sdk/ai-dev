@@ -176,8 +176,9 @@ doesn't take them with it.
 
 ## Related references
 
-Failure-signature triage for the E2E steps lives in the Known-traps catalog,
-`../project-starter-wizard/references/pitfalls.md`.
+Failure-signature triage for the E2E steps: `../project-starter-wizard/scripts/pitfalls.php` with the
+error text prints the matching entries of the Known-traps catalog
+(`../project-starter-wizard/references/pitfalls.md`).
 
 ## Packaging note
 

@@ -1,0 +1,196 @@
+<?php
+
+declare(strict_types=1);
+
+/** Zero-dependency tests for wizard-step.php: fixture state files, a stand-in validate.php, no Docker. Run: php scripts/wizard-step.test.php */
+
+require __DIR__ . '/wizard-step.php';
+
+$failures = 0;
+$count = 0;
+function check(string $name, bool $ok): void
+{
+    global $failures, $count;
+    $count++;
+    echo ($ok ? "  ok   " : "  FAIL ") . $name . "\n";
+    if (!$ok) {
+        $failures++;
+    }
+}
+
+const FIXTURES = __DIR__ . '/fixtures/wizard-step';
+
+/**
+ * @return array{0: int, 1: string} exit code, combined output
+ */
+function step(string $project, array $args, string $gate = 'ok'): array
+{
+    $env = ['PATH' => (string) getenv('PATH'), WS_VALIDATE_ENV => FIXTURES . '/fake-validate.php', 'FAKE_GATE' => $gate, 'HOME' => $project];
+    $process = proc_open(array_merge([PHP_BINARY, __DIR__ . '/wizard-step.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
+    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return [proc_close($process), (string) $output];
+}
+
+function git(string $project, string ...$args): void
+{
+    $process = proc_open(array_merge(['git', '-c', 'user.name=test', '-c', 'user.email=test@example.com'], $args), [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $project);
+    proc_close($process);
+}
+
+/** A fresh project: the fixture state files, a git repository with one commit. */
+function project(string $name, bool $demo = false): string
+{
+    global $tmp;
+    $dir = $tmp . '/' . $name;
+    mkdir($dir . '/.ai-dev', 0777, true);
+    copy(FIXTURES . '/project-setup.md', $dir . '/.ai-dev/project-setup.md');
+    if ($demo) {
+        copy(FIXTURES . '/demo-prep.md', $dir . '/.ai-dev/demo-prep.md');
+    }
+    mkdir($dir . '/src/Pyz/Yves/Theme', 0777, true);
+    file_put_contents($dir . '/src/Pyz/Yves/Theme/main.scss', "a { color: red; }\n");
+    file_put_contents($dir . '/.gitignore', ".ai-dev/\n");
+    git($dir, 'init', '-q');
+    git($dir, 'add', '.');
+    git($dir, 'commit', '-q', '-m', 'fixture');
+
+    return $dir;
+}
+
+function row(string $project, string $step, string $file = '.ai-dev/project-setup.md'): string
+{
+    foreach (explode("\n", (string) file_get_contents($project . '/' . $file)) as $line) {
+        if (preg_match('/^\|\s*(\d+\s*\|\s*)?' . preg_quote($step, '/') . '[\s(]/', $line)) {
+            return $line;
+        }
+    }
+
+    return '';
+}
+
+function runlog(string $project): string
+{
+    return (string) @file_get_contents($project . '/.ai-dev/run.log');
+}
+
+$tmp = sys_get_temp_dir() . '/wizard_step_' . getmypid();
+@mkdir($tmp, 0777, true);
+$tmp = (string) realpath($tmp);
+
+// --- the parser ---
+$p = project('parse');
+$state = ws_load_state($p, '.ai-dev/project-setup.md');
+check('state: run_mode without its comment, the confirmation, the follow-ups', is_array($state) && $state['runMode'] === 'autonomous' && $state['confirmed'] && $state['followUps'] === 1);
+check('state: the rows of the Steps table with their position', is_array($state) && count($state['rows']) === 10 && $state['rows'][5]['step'] === 'define-stores' && $state['rows'][5]['number'] === 5);
+check('status word: done/skipped with a reason are closed, in-progress with one is open', ws_is_closed('skipped (no brand)') && ws_is_closed('done (browser ACs BLOCKED — /etc/hosts declined)') && !ws_is_closed('in-progress (gate red)') && ws_status_word('in-progress: locales done') === 'in-progress');
+
+// --- done with a gate ---
+[$code, $out] = step($p, ['done', 'define-stores', '--outcome', 'stores DE, AT', '--deviations', 'none']);
+check('done define-stores, gate ok: exit 0, done, next step named', $code === 0 && str_contains($out, 'done: define-stores — gate ok') && str_contains($out, 'next: project-data (pending) — run_mode autonomous'));
+check('done: the row is `done` with the outcome and the evidence path', row($p, 'define-stores') === '| define-stores | done | stores DE, AT — evidence: .ai-dev/evidence/define-stores.md |');
+$evidence = (string) file_get_contents($p . '/.ai-dev/evidence/define-stores.md');
+check('done: the evidence file holds the gate command (not strict) and its literal output', str_contains($evidence, 'fake-validate.php gate` (exit 0)') && str_contains($evidence, '"args": [') && !str_contains($evidence, '--strict') && str_contains($evidence, 'Result: done'));
+check('done: the END line in run.log, with the step number and the deviations', str_contains(runlog($p), '] STEP 5 define-stores | END done — stores DE, AT · Deviations: none'));
+
+[$code, $out] = step($p, ['done', 'project-data'], 'red');
+check('done project-data, gate --strict red: exit 1, never done', $code === 1 && str_contains($out, 'not done: project-data is in-progress (gate --strict red, 2 gating finding(s))'));
+check('red gate: the row says what is left; the note stays', row($p, 'project-data') === '| project-data | in-progress (gate --strict red, 2 gating finding(s)) | (strategy by data.mode) |');
+check('red gate: the evidence holds --strict and the result; no END line', str_contains((string) file_get_contents($p . '/.ai-dev/evidence/project-data.md'), 'gate --strict` (exit 2)') && !str_contains(runlog($p), 'project-data | END'));
+[$code] = step($p, ['done', 'project-data'], 'warning');
+check('gate with warnings only: done', $code === 0 && str_starts_with(row($p, 'project-data'), '| project-data | done |'));
+check('the evidence file is appended, never replaced', substr_count((string) file_get_contents($p . '/.ai-dev/evidence/project-data.md'), 'wizard-step done project-data') === 2);
+[$code, $out] = step(project('broken'), ['done', 'define-stores'], 'broken');
+check('a gate that cannot run: in-progress (gate could not run)', $code === 1 && str_contains($out, 'gate could not run (exit 255)'));
+[$code, $out] = step(project('gate-error'), ['done', 'define-stores'], 'error');
+check('a gate error is named in the row', $code === 1 && str_contains($out, 'gate red, error: no import manifest found'));
+
+// --- the stop guard reads the rows the script writes ---
+$guard = proc_open([PHP_BINARY, dirname(__DIR__, 3) . '/hooks/guard-stop.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $p, ['PATH' => (string) getenv('PATH')]);
+fwrite($pipes[0], (string) json_encode(['hook_event_name' => 'Stop', 'cwd' => $p, 'last_assistant_message' => 'Step report written.']));
+fclose($pipes[0]);
+$guardOut = (string) stream_get_contents($pipes[1]);
+fclose($pipes[1]);
+fclose($pipes[2]);
+proc_close($guard);
+check('guard-stop: blocks on the next open row after the script wrote done rows', str_contains($guardOut, '"decision":"block"') && str_contains($guardOut, 'cypress-migration'));
+
+// --- boot-and-verify: verifier report and design acceptance ---
+$b = project('boot');
+[$code, $out] = step($b, ['done', 'boot-and-verify']);
+check('boot-and-verify without .ai-dev/verifier-report.md: in-progress', $code === 1 && str_contains(row($b, 'boot-and-verify'), 'in-progress (verifier report missing)'));
+file_put_contents($b . '/.ai-dev/verifier-report.md', "AC1 PASS\n");
+[$code, $out] = step($b, ['done', 'boot-and-verify']);
+check('with the report and no changed template or style: done', $code === 0 && str_starts_with(row($b, 'boot-and-verify'), '| boot-and-verify | done |') && str_contains((string) file_get_contents($b . '/.ai-dev/evidence/boot-and-verify.md'), 'design acceptance: not needed'));
+file_put_contents($b . '/src/Pyz/Yves/Theme/main.scss', "a { color: blue; }\n");
+file_put_contents($b . '/.ai-dev/design-acceptance.md', "home: ok\n");
+touch($b . '/.ai-dev/design-acceptance.md', time() - 600);
+touch($b . '/src/Pyz/Yves/Theme/main.scss', time() - 60);
+[$code, $out] = step($b, ['done', 'boot-and-verify']);
+check('a style edit newer than the design acceptance: in-progress (out of date)', $code === 1 && str_contains($out, 'design acceptance out of date'));
+touch($b . '/.ai-dev/design-acceptance.md', time() - 30);
+file_put_contents($b . '/.ai-dev/boot.log', "rebuild\n");
+touch($b . '/.ai-dev/boot.log', time() - 10);
+[$code, $out] = step($b, ['done', 'boot-and-verify']);
+check('a rebuild after the design acceptance: in-progress (out of date)', $code === 1 && str_contains($out, 'design acceptance out of date'));
+touch($b . '/.ai-dev/design-acceptance.md', time());
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
+check('--hosts-declined with a current acceptance: the terminal state', $code === 0 && str_contains(row($b, 'boot-and-verify'), '| done (browser ACs BLOCKED — /etc/hosts declined) |') && str_contains(runlog($b), 'STEP 8 boot-and-verify | END done (browser ACs BLOCKED — /etc/hosts declined)'));
+check('boot-and-verify gate is strict', str_contains((string) file_get_contents($b . '/.ai-dev/evidence/boot-and-verify.md'), 'gate --strict`'));
+[$code, $out] = step($b, ['done', 'configure-services']);
+check('a step with no gate and no file check: done, the evidence says so', $code === 0 && str_contains((string) file_get_contents($b . '/.ai-dev/evidence/configure-services.md'), 'No gate and no file check'));
+
+// --- start, note, resume ---
+$s = project('modes');
+[$code, $out] = step($s, ['start', 'cypress-migration']);
+check('start: in-progress and the START line with the run mode', $code === 0 && row($s, 'cypress-migration') === '| cypress-migration | in-progress | |' && str_contains(runlog($s), 'STEP 7 cypress-migration | START run_mode=autonomous'));
+[$code, $out] = step($s, ['note', 'project-data', 'locales done | currencies pending']);
+check('note: in-progress with the note, a pipe in the note cannot break the table', $code === 0 && row($s, 'project-data') === '| project-data | in-progress | locales done / currencies pending |');
+[$code, $out] = step($s, ['resume']);
+check('resume: the first open row with its note, the RESUME line, exit 0', $code === 0 && str_contains($out, 'resume from: STEP 5 define-stores (pending: (skipped if data.mode = leave))') && str_contains(runlog($s), 'RESUME — continuing from STEP 5 define-stores'));
+check('resume: the follow-ups are counted', str_contains($out, 'required follow-ups: 1 line(s)'));
+file_put_contents($s . '/.ai-dev/project-setup.md', str_replace("answers_confirmed_at: 2026-09-21T14:11:05Z   # the confirmation\n", '', (string) file_get_contents($s . '/.ai-dev/project-setup.md')));
+[$code, $out] = step($s, ['resume']);
+check('resume without answers_confirmed_at: exit 1, the collection restarts', $code === 1 && str_contains($out, 'answers_confirmed_at MISSING') && str_contains(runlog($s), 'answers not confirmed'));
+
+// --- demo-prep.md ---
+$d = project('demo', true);
+[$code, $out] = step($d, ['done', 'build']);
+check('demo build: `build` finds `build (project track)`; no verifier report → in-progress', $code === 1 && str_contains(row($d, 'build', '.ai-dev/demo-prep.md'), '| 5 | build (project track) | in-progress (verifier report missing) |'));
+file_put_contents($d . '/.ai-dev/verifier-report.md', "all PASS\n");
+[$code, $out] = step($d, ['done', 'build', '--state', 'demo']);
+check('demo build with the report: done, PHASE label in run.log, next in run_mode collaborative', $code === 0 && str_contains(runlog($d), 'PHASE 5 build (project track) | END done') && str_contains($out, 'next: rehearsal (pending) — run_mode collaborative'));
+file_put_contents($d . '/.ai-dev/rehearsal.md', "## Beats\n\n| beat | as in the brief | result |\n|---|---|---|\n| B1 | order below the limit | pass |\n| B2 | approval | pending |\n");
+[$code, $out] = step($d, ['done', 'rehearsal']);
+check('rehearsal with a pending beat: in-progress, the beat named, gate strict', $code === 1 && str_contains($out, '1 beat(s) pending: B2') && str_contains((string) file_get_contents($d . '/.ai-dev/evidence/rehearsal.md'), 'gate --strict`'));
+file_put_contents($d . '/.ai-dev/rehearsal.md', "## Beats\n\n| beat | as in the brief | result |\n|---|---|---|\n| B1 | order below the limit | pass |\n| B2 | approval | gap: approval mail not sent |\n");
+[$code, $out] = step($d, ['done', 'rehearsal']);
+check('rehearsal with pass and gap lines: done', $code === 0 && str_contains(row($d, 'rehearsal', '.ai-dev/demo-prep.md'), '| 6 | rehearsal | done |'));
+[$code, $out] = step($d, ['done', 'demo-run-sheet']);
+check('demo-run-sheet without the handover report: in-progress', $code === 1 && str_contains($out, 'handover report missing'));
+file_put_contents($d . '/.ai-dev/demo-handover-report.html', '<html></html>');
+[$code, $out] = step($d, ['done', 'demo-run-sheet']);
+check('demo-run-sheet with the report: done, every row closed', $code === 0 && str_contains($out, 'next: none — every row is done or skipped'));
+[$code, $out] = step($d, ['resume', '--state', 'demo']);
+check('resume --state demo: nothing open', $code === 0 && str_contains($out, 'nothing open'));
+
+// --- errors ---
+[$code, $out] = step($d, ['done', 'no-such-step']);
+check('a step in no state file: exit 2, the rows listed', $code === 2 && str_contains($out, 'has no row `no-such-step`') && str_contains($out, 'define-stores'));
+[$code, $out] = step($tmp, ['done', 'define-stores']);
+check('no state file: exit 2', $code === 2 && str_contains($out, 'no state file'));
+[$code] = step($d, ['done']);
+check('usage error: exit 2', $code === 2);
+[$code, $out] = step($d, ['--help']);
+check('--help: exit 0, modes and exit codes', $code === 0 && str_contains($out, 'resume') && str_contains($out, 'Exit codes'));
+
+$it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+foreach ($it as $entry) {
+    $entry->isDir() && !$entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
+}
+@rmdir($tmp);
+
+echo "\n{$count} checks, {$failures} failed\n";
+exit($failures === 0 ? 0 : 1);

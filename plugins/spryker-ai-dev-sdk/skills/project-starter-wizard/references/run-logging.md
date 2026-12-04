@@ -22,11 +22,11 @@ detects a prior run by it, Resume reads it, and "Return to fresh" lists it for t
 from §3 onward appends to it. On **Resume**, do not start a new file: append a `RESUME` line and keep
 going, so one run reads as one continuous timeline across interruptions.
 
-**How.** Write it with the built-in **Write / Edit / Read** tools, not the shell. This is a direct
-application of `SKILL.md` → Tooling discipline: a `printf … >>` append to a non-state `.ai-dev/` file
-such as `run.log` is permitted, but a redirect (like pipes, `&&`, and subshells) can prompt regardless
-of the allowlist. Appending a line with
-`Edit` costs no prompt and keeps the run hands-off. Keep entries terse — one line per event:
+**How.** The step boundaries come from `scripts/wizard-step.php` (`SKILL.md` §3): `start` writes the
+`| START` line, `done` the `| END` line, `resume` the `RESUME` line, each with the timestamp and the step
+number of the Steps table. Every other line is written with the built-in file edit tools, not the
+shell: a redirect (like pipes, `&&`, and subshells) can prompt regardless of the allowlist. Keep entries
+terse — one line per event:
 
 ```
 [2026-08-10 14:02:11] INTERVIEW — SKIP (questionnaire pre-filled) · source=questionnaire · run_mode=autonomous · data.mode=adapt · defaulted=[S2,C1,L1]
@@ -53,7 +53,7 @@ reader would need to explain the run:
   (`SKIPPED (data.mode=leave)`) — a skip is a result, and it explains a "missing" step later.
 - Every **hard-stop** as it happens: a `⚠ ACTION NEEDED` prerequisite and how it resolved, each
   **destructive-op gate** with the blast radius presented and the developer's answer, and any step
-  failure with the signature you matched in `pitfalls.md`.
+  failure with the Known-traps entry `scripts/pitfalls.php` matched for its signature.
 - Each sub-skill handoff (which skill, for what) and the post-boot passes in step 8 — brand theming,
   the codeception seed, the `cy:run` smoke — with their individual outcomes.
 - The `spryker-verifier` verdict at the step-8 gate, per store.
