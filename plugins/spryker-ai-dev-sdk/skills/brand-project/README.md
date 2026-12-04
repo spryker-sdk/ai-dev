@@ -135,8 +135,9 @@ values flow at the next boot. Repeatable any number of times.
 
 ## Related references
 
-Theming/logo failure-signature triage lives in the Known-traps catalog,
-`../project-starter-wizard/references/pitfalls.md`. The full list of colour setting keys and how to
+Theming/logo failure-signature triage: `../project-starter-wizard/scripts/pitfalls.php` with the error
+text prints the matching entries of the Known-traps catalog
+(`../project-starter-wizard/references/pitfalls.md`). The full list of colour setting keys and how to
 re-derive it lives in `../spryker-import-tools/references/demo-facts.md#colours`.
 
 ## Packaging note

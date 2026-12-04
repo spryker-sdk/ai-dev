@@ -87,14 +87,19 @@ it lives in its `brief:` line, so a resume hours later does not have to ask agai
 | 6 | Rehearsal | **this skill** (+ `spryker-verifier` for anything behind a login) | `.ai-dev/rehearsal.md` — pass/gap per beat | every beat passes or is a named, accepted gap |
 | 7 | Handover report | **`demo-run-sheet`** | the report the presenter works from and the team takes over | the preparer has the report |
 
+**Locations.** `$WZ` is `<skill-dir>/../project-starter-wizard/scripts` (`preflight.php`,
+`wizard-step.php`), where `<skill-dir>` is the path reported as `Base directory for this skill:` when
+this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`.
+Run the scripts from the project root; `--help` gives the flags, output and exit codes.
+
 ### Before phase 1 — what the machine needs, checked first
 
-Run `project-starter-wizard`'s pre-flight checks read-only, before the first question: Docker running,
-disk space, and the host names in `/etc/hosts` (`../project-starter-wizard/references/preflight.md`).
-Anything the preparer must do goes into **one** up-front message — each item one sentence plus the
-exact command to copy — so nothing surfaces an hour later. Nothing to do → say nothing and start. On an
-unmodified clone, also capture the gate baseline now (`validate.php gate --save .ai-dev/gate-baseline.json`)
-— later phases touch the clone, and the harvest's copies and `.ai-dev/` are expected changes, not a question.
+Run `php $WZ/preflight.php --only docker,disk,hosts` before the first question: Docker running, disk
+space, and the host names in `/etc/hosts`. It only reads. Everything in its DEVELOPER bucket goes into
+**one** up-front message — each item one sentence plus the exact command it prints — so nothing
+surfaces an hour later. Nothing to do → say nothing and start. On an unmodified clone, also capture the
+gate baseline now with `php $WZ/preflight.php baseline` (exit 0: a sound baseline) — later phases
+touch the clone, and the harvest's copies and `.ai-dev/` are expected changes, not a question.
 
 ### 1 · Intake
 
@@ -280,13 +285,14 @@ It proves the data exists, not that the story reads well, so the walk follows:
 
 **Gate:** every beat either passes or is a **named, accepted gap** — named to the preparer, accepted
 by the preparer (in an autonomous run, at the final review; the step is `done` once the walk is
-recorded). Mark this step `done` only when `.ai-dev/rehearsal.md` carries pass/gap lines written
-after the last rebuild. A gap stays recorded as a gap; it is never reworded
+recorded). Close it with `php $WZ/wizard-step.php done rehearsal`: it runs `gate --strict` and refuses
+`done` while a beat is `pending`, while `.ai-dev/rehearsal.md` is older than the last rebuild, or while
+the design acceptance is out of date. A gap stays recorded as a gap; it is never reworded
 into something the demo happens to do well.
 
 **A rehearsal fix that edits a template or style re-runs `match-reference-design` §11a** before `build` or
-`rehearsal` is marked `done`: either step is `done` only with a `.ai-dev/design-acceptance.md` newer
-than both the newest template or style edit and the last rebuild.
+`rehearsal` is closed: `wizard-step.php done build|rehearsal` refuses `done` without a
+`.ai-dev/design-acceptance.md` newer than both the newest template or style edit and the last rebuild.
 
 ### 7 · Handover report
 
@@ -369,7 +375,7 @@ resume never lands on one, and start there.
 | "a second demo on the project we already built" | **2** | the new demo's beats, from wherever they were supplied; the earlier run's `## Needs` block stays as prior art and is never overwritten |
 | "here is the demo, what do we need" | **2** | nothing — the beats are the input, and phase 2 derives the needs from them |
 | "I already have the material — build it" | **5** | the phase-2 needs list, even if you derive it in one pass: phase 6 has no acceptance criterion without it, and the harvest coverage gate is skipped by a preparer who has done the harvesting themselves |
-| "we ran this before, continue" | **resume** | read `run_mode` and `answers_confirmed_at` from `.ai-dev/demo-prep.md`, continue from the first phase that is not `done`/`skipped` |
+| "we ran this before, continue" | **resume** | `php $WZ/wizard-step.php resume --state .ai-dev/demo-prep.md` prints `run_mode`, whether `answers_confirmed_at` is set and the first phase that is not `done`/`skipped`; continue from there |
 
 **Resume rule (the same as the wizard's):** resume from the frontmatter **only when
 `answers_confirmed_at` is present**. Without it the routing was never confirmed — say so in one line,

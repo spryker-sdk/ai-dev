@@ -64,11 +64,14 @@ up_front:                               # the one sitting (SKILL.md, Run modes) 
   `define-stores`, `translate-content`, `brand-project`, `boot-and-verify`, … while the state file
   carries no confirmation stamp: phase 2 is not closed, so close it first. Never write the stamp without
   the confirmation.
-- **A step is `done` only with its evidence.** `build` → `.ai-dev/verifier-report.md`, and a
-  `.ai-dev/design-acceptance.md` newer than the newest template or style edit and the last rebuild;
-  `rehearsal` → `.ai-dev/rehearsal.md` with pass/gap lines written after the last rebuild (and the same
-  design-acceptance rule after a template or style fix); `demo-run-sheet` →
-  `.ai-dev/demo-handover-report.html` or `.md`.
+- **A step is `done` only with its evidence, and only
+  `php $WZ/wizard-step.php done <step>` writes it** (`$WZ`: `SKILL.md` → Locations). It checks
+  `build` → `.ai-dev/verifier-report.md`, and a `.ai-dev/design-acceptance.md` newer than the newest
+  template or style edit and the last rebuild; `rehearsal` → `gate --strict`, `.ai-dev/rehearsal.md`
+  with no pending beat, written after the last rebuild (and the same design-acceptance rule);
+  `demo-run-sheet` → `gate` and `.ai-dev/demo-handover-report.html` or `.md`. It appends the evidence to
+  `.ai-dev/evidence/<step>.md` and the END line to `.ai-dev/run.log`; a failed check leaves the row
+  `in-progress (<what is left>)`.
 - **An autonomous run does not end its turn early.** While `run_mode: autonomous` and the Steps table
   has a row that is not `done` or `skipped`, the Stop guard (`hooks/guard-stop.php`,
   [`hooks/README.md`](../../../hooks/README.md)) keeps the turn going; it lets the turn end on a question

@@ -1,0 +1,13 @@
+name: CI
+
+on: [push]
+
+jobs:
+    validation:
+        runs-on: ubuntu-latest
+        steps:
+            - run: echo validation
+    functional:
+        runs-on: ubuntu-latest
+        steps:
+            - run: echo functional

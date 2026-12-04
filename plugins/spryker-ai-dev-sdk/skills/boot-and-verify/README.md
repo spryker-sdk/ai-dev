@@ -34,9 +34,9 @@ flowchart TD
     B --> HOSTS["⚠ ACTION NEEDED<br/>surface the /etc/hosts line<br/>verbatim, before the 4c gate"]
     HOSTS --> UP["3 · Boot, detached pty<br/>script -q .ai-dev/boot.log docker/sdk up -t<br/>-t = testing container + SPRYKER_TESTING_ENABLED<br/>run_in_background · 30–90+ min"]
 
-    UP --> LOG{"Read .ai-dev/boot.log<br/>Overall Import status: OK<br/>&amp; no Aborted / SQLSTATE<br/>&amp; demodata section RAN?"}
+    UP --> LOG{"validate.php boot-log<br/>control sequences stripped<br/>verdict + matching lines<br/>+ Known-traps entries"}
     LOG -- "environment limit<br/>(ports · composer auth · disk · OOM)" --> DEV([Developer clears it;<br/>plain docker/sdk up as fallback])
-    LOG -- "project failure" --> TRAP["Match the signature in<br/>pitfalls.md, then §3b ladder"]
+    LOG -- "project failure" --> TRAP["Act on the printed<br/>Known-traps entries, then §3b ladder"]
     TRAP --> LADDER
     LOG -- "demodata skipped [LOADED]" --> CLEAN["clean-data (gated)<br/>then re-boot the same way"]
     CLEAN --> UP
@@ -82,7 +82,7 @@ flowchart TD
     G5 -- "BLOCKED — /etc/hosts declined" --> TERM([done — browser ACs BLOCKED<br/>server checks PASS server only])
     G5 -- "all PASS" --> CLOSE
 
-    CLOSE(["5 · Close<br/>list changed files, unstaged<br/>step = done · Go-live debt list<br/>re-state the /etc/hosts line"])
+    CLOSE(["5 · Close<br/>list changed files, unstaged<br/>wizard-step.php done · Go-live debt list<br/>re-state the /etc/hosts line"])
     TERM --> CLOSE
 ```
 
@@ -96,9 +96,12 @@ flowchart TD
 | [`references/test-infrastructure.md`](references/test-infrastructure.md) | The test-infrastructure checks behind §4c — the codeception seed and the `cy:run` half that boot-and-verify carries. |
 | [`references/verify-recipes.md`](references/verify-recipes.md) | The **mechanics** of every gate and probe — exact commands, clients, schema notes and the known false-signal traps. SKILL.md owns the order; this owns how each is run. Read it before probing rather than hand-building commands. |
 
-Failure-signature triage lives one directory over, in
-[`project-starter-wizard/references/pitfalls.md`](../project-starter-wizard/references/pitfalls.md) —
-match an abort there before diagnosing from scratch.
+Scripts this skill calls: `validate.php boot-log` in
+[`spryker-import-tools`](../spryker-import-tools/README.md) reads the boot or reset log; in
+[`project-starter-wizard/scripts/`](../project-starter-wizard/README.md), `wizard-step.php done
+boot-and-verify` closes the step (gate, verifier report, design acceptance) and `pitfalls.php` looks an
+error up in the Known-traps catalog
+([`pitfalls.md`](../project-starter-wizard/references/pitfalls.md)) before any diagnosis from scratch.
 
 ## The gate order
 

@@ -27,7 +27,7 @@ preparer already has:
 
 ```mermaid
 flowchart TD
-    A([Invoked]) --> PF["Pre-flight, read-only<br/>Docker · disk · /etc/hosts<br/>anything to do → one up-front message"]
+    A([Invoked]) --> PF["Pre-flight, read-only<br/>preflight.php --only docker,disk,hosts<br/>anything to do → one up-front message"]
     PF --> P1["1 · Intake — demo-intake<br/>handoff block: platform, audience,<br/>purpose, content, brand, open questions"]
     P1 -- "not confirmed on its own ·<br/>open questions go to the sitting" --> P2["2 · Routing table<br/>classify every row against work-classes.md<br/>consumer / both demo adds its own rows"]
     P2 --> C2{"Confirm the table once<br/>'Shown — look and content'<br/>'Shown — a small working version'<br/>'Left out'"}
@@ -98,8 +98,10 @@ and the source of the handover report's demo points, and its `key: value` shape 
 | `references/state-file.md` | the `.ai-dev/demo-prep.md` template (frontmatter, Steps table, decision log) and the rules the file follows |
 
 It reads, without restating: [work-classes.md](../demo-intake/references/work-classes.md) for
-classification; `../project-starter-wizard/references/` — `preflight.md`, `interview.md` (the demo fast
-path and the plain-language table) and `autonomous-runs.md`.
+classification; `../project-starter-wizard/references/` — `interview.md` (the demo fast path and the
+plain-language table) and `autonomous-runs.md`. It calls, from `../project-starter-wizard/scripts/`,
+`preflight.php` (Docker, disk, `/etc/hosts`, the gate baseline) and `wizard-step.php` (closing a phase,
+resume).
 
 ## Design decisions baked in
 
@@ -137,9 +139,10 @@ path and the plain-language table) and `autonomous-runs.md`.
   phase-5 step skills start only once it carries `answers_confirmed_at`.
 - The demo fast path's `answers_source: demo-prep` is written only when `.ai-dev/demo-prep.md` carries
   `up_front_confirmed_at`.
-- A step is `done` only with its evidence: `.ai-dev/verifier-report.md` for the build,
-  `.ai-dev/design-acceptance.md` after template or style edits, `.ai-dev/rehearsal.md` pass/gap lines
-  written after the last rebuild, and `.ai-dev/demo-handover-report.html` or `.md` for the handover report.
+- A step is `done` only with its evidence, and only `wizard-step.php done` writes it: it checks
+  `.ai-dev/verifier-report.md` for the build, `.ai-dev/design-acceptance.md` after template or style
+  edits, `.ai-dev/rehearsal.md` with no pending beat written after the last rebuild, and
+  `.ai-dev/demo-handover-report.html` or `.md` for the handover report.
 - In an autonomous run the Stop guard (`hooks/guard-stop.php`, [hooks/README.md](../../hooks/README.md))
   keeps the turn going while a step is neither `done` nor `skipped`, unless the turn ends on a question
   only the preparer can answer, a `NEEDS YOU:` line, or a structured question.

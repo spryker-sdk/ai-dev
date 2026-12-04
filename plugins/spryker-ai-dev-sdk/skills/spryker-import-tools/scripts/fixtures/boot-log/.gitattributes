@@ -1,0 +1,2 @@
+# The fixture logs keep the CRLF and control sequences that `script` writes: no line-ending conversion.
+*.log -text
