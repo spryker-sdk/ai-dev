@@ -48,8 +48,11 @@ and its result; each step's START/END with what changed or why it was skipped; t
 **How.** Two rules carry over from the rest of this skill:
 
 - **Bulk output goes to a file, not the log line.** When a command produces more than a couple of lines
-  (`composer require` output, `claude mcp list`, a failed copy's stderr), redirect it to
+  (`composer require` output, a failed copy's stderr), redirect it to
   `$SETUP_DIR/<step>.log` and keep the `run.log` line to the one-line outcome plus that file's name.
+  A `setup.php` call is the exception: write its verdict line (the facts: version, file edited, server
+  name) into the `run.log` line; its detail is `.ai-dev/ai-dev-setup/<mode>.md`, which holds the
+  latest call of that mode.
 - **Never log a step green that wasn't.** A skipped, blocked, or partially-completed step is recorded
   as exactly that. The log is evidence, so it records only outcomes that actually happened.
 

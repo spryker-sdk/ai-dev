@@ -90,6 +90,15 @@ jobs:
             - name: Debug instrumentation cleanup check
               run: php plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/scripts/ai-debug-cleanup.test.php
 
+            - name: AI Dev SDK setup steps
+              run: php plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/scripts/setup.test.php
+
+            - name: Cypress migration steps
+              run: php plugins/spryker-ai-dev-sdk/skills/cypress-migration/scripts/migrate.test.php
+
+            - name: Project namespace registration and check
+              run: php plugins/spryker-ai-dev-sdk/skills/configure-codebase/scripts/namespace.test.php
+
             - name: Stop guard, under both harnesses
               run: php plugins/spryker-ai-dev-sdk/hooks/hooks.test.php
 

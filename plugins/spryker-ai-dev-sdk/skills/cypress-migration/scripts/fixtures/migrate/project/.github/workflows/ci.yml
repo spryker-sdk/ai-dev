@@ -1,0 +1,23 @@
+name: CI
+
+on: [push]
+
+jobs:
+    cypress-quality-gate:
+        runs-on: ubuntu-latest
+        steps:
+            - run: npm ci && npm run lint:check && npm run prettier:check
+              working-directory: tests/cypress-boilerplate
+
+    cypress-e2e:
+        needs: cypress-quality-gate
+        runs-on: ubuntu-latest
+        steps:
+            - run: npx cypress run --env environment=ci --headless --browser chrome
+              working-directory: tests/cypress-boilerplate
+
+    # ----- REMOVE FOR PROJECT: demo-shop test suites -----
+    robot-api-suite:
+        runs-on: ubuntu-latest
+        steps:
+            - run: docker/sdk boot deploy.ci.yml && robot --outputdir results tests/robotframework-suite-tests

@@ -32,6 +32,8 @@ Everything downstream branches on **one** value: which coding agent is running t
 
 You do **not** generate prompts. The `ai-dev:generate-prompts` command exists in the package but is outdated — skip it.
 
+**Locations.** `<SETUP>` is `<skill-dir>/scripts/setup.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the project root. Its modes do the fixed checks and edits of Steps 0–5 (`detect`, `install`, `mcp`, `verify`, `instructions`); `php <SETUP> --help` gives the flags, output and exit codes (0 good, 1 findings or a decision for the person, 2 could not run). It writes only inside the project, and each mode's detail to `.ai-dev/ai-dev-setup/<mode>.md`. It never runs a user-level `mcp add`: it prints the command.
+
 ---
 
 ## Run logging — what, when, how, where
@@ -47,36 +49,27 @@ in Step 3, and the artifact names in Step 5 all depend on it. The check is cheap
 ordered — first match wins.
 
 ```bash
-if [ -n "${CLAUDECODE:-}" ] || [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
-    HARNESS="claude";  HARNESS_SIGNAL="CLAUDECODE/CLAUDE_PROJECT_DIR"
-elif [ -n "${COPILOT_HOME:-}" ] || [ -d "$HOME/.copilot" ]; then
-    HARNESS="copilot"; HARNESS_SIGNAL="COPILOT_HOME/~.copilot"
-elif [ "${TERM_PROGRAM:-}" = "vscode" ]; then
-    HARNESS="vscode";  HARNESS_SIGNAL="TERM_PROGRAM=vscode"
-else
-    HARNESS="";        HARNESS_SIGNAL="none"
-fi
-printf 'harness=%s (%s)\n' "${HARNESS:-unknown}" "$HARNESS_SIGNAL"
+php <SETUP> detect
 ```
 
-Read the result in this order, and stop at the first signal that matches:
+The first line is `harness: claude`, `copilot` or `vscode` with the signal that matched
+(`CLAUDECODE` or `CLAUDE_PROJECT_DIR` → claude; `COPILOT_HOME` or `~/.copilot` → copilot;
+`TERM_PROGRAM=vscode` → vscode, which uses Copilot's artifacts). The same call also prints the
+Requirements, the Preflight and Signal B (below), so it runs once.
 
-1. **`CLAUDECODE` or `CLAUDE_PROJECT_DIR` set** → Claude Code (`claude`).
-2. **`COPILOT_HOME` set, or `~/.copilot` exists** → GitHub Copilot CLI (`copilot`).
-3. **`TERM_PROGRAM=vscode`** → VS Code (`vscode`). Treat it as Copilot for artifact purposes unless
-   signal 1 already matched — the ordering above guarantees that.
-4. **Nothing matched** → ask the user a structured multiple-choice question (use your harness's
-   question tool if it has one, otherwise ask in chat and wait for the answer): *"Which coding agent
-   are you running this in?"* with the options **Claude Code**, **GitHub Copilot CLI**,
-   **VS Code Copilot**, **other**. On *other*, ask which one and which artifact layout it expects;
-   if you cannot map it onto one of the three, stop and say so rather than guessing.
+**`harness: unknown`** → ask the user a structured multiple-choice question (use your harness's
+question tool if it has one, otherwise ask in chat and wait for the answer): *"Which coding agent
+are you running this in?"* with the options **Claude Code**, **GitHub Copilot CLI**,
+**VS Code Copilot**, **other**. On *other*, ask which one and which artifact layout it expects;
+if you cannot map it onto one of the three, stop and say so rather than guessing.
 
 **Detection is best-effort, so always confirm before acting on it.** State the result in exactly one
 line — *"Detected harness: GitHub Copilot CLI (COPILOT_HOME set). Correct?"* — and let the user
 correct you. A wrong harness writes the right content to the wrong paths, which is worse than asking.
 
-Record `HARNESS` and `HARNESS_SIGNAL`, plus whether the user confirmed or corrected the guess, and
+Record the harness and its signal, plus whether the user confirmed or corrected the guess, and
 write them into `run.log` as the `HARNESS` line as soon as `$SETUP_DIR` exists (see "Run logging").
+The `mcp`, `verify` and `instructions` modes take the confirmed value as `--harness <h>`.
 
 Use the value everywhere below. `vscode` uses Copilot's artifacts (Step 5) but its own MCP config file
 (Step 3) — where the two differ, this file says so.
@@ -98,34 +91,14 @@ When the user invokes this skill, scan the message they sent (the prompt that tr
 
 ### Signal B — read the project state
 
-Run cheap read-only checks. The artifact paths depend on the harness from Step 0 — see the table in
-Step 5:
+`php <SETUP> detect` (Step 0) prints the project state for the harness: the package (from
+`composer.lock`), the instructions file, the rule count in the rules folder (the Step 5 table), the MCP
+entry named after the project folder (user level, `.mcp.json`, `.vscode/mcp.json`), and a `state:` line.
 
-```bash
-composer show spryker-sdk/ai-dev 2>/dev/null | head -1     # is the package installed?
-
-# Project instructions file (pick the row for your harness)
-test -f "$INSTRUCTIONS_FILE" && echo "instructions file present"            # per the Step 5 table
-test -f .github/copilot-instructions.md && echo "instructions file present"  # copilot / vscode
-
-# Rules folder
-test -d "$RULES_DIR" && ls "$RULES_DIR" 2>/dev/null | wc -l                 # per the Step 5 table
-test -d .github/instructions && ls .github/instructions/ 2>/dev/null | wc -l               # copilot / vscode
-
-# MCP server — user-level registration, per harness
-claude mcp list 2>/dev/null | grep "^$(basename "$(pwd)"):"     # claude
-copilot mcp list 2>/dev/null | grep "^$(basename "$(pwd)"):"    # copilot
-
-# MCP server — project-scoped registration, read by both CLIs
-test -f .mcp.json && grep -q 'ai-dev:mcp-server' .mcp.json && echo ".mcp.json present"
-```
-
-> The MCP grep uses `^<name>:` (anchored start, colon delimiter) — not `-i "<name>"` — because both CLIs format entries as `<name>: <command> - <status>` and a substring match can false-positive on another entry whose name contains the project's basename (e.g. project `shop` would match an entry named `b2b-shop`).
-
-- **Package installed + MCP server registered + instructions file present + rules folder populated** → almost certainly an **update** request. The user has nothing left to onboard.
-- **None of the above present** → onboarding.
-- **Mixed state** (e.g. package installed but no instructions file) → onboarding, but the per-step idempotency pre-checks below will skip what's already in place.
-- **No `composer` on `PATH`, or no `docker/sdk` in the project** → onboarding is impossible; this is a **rules-only** candidate. Say so and offer it.
+- **`state: fully set up`** (package, MCP server, instructions file, rules) → almost certainly an **update** request. The user has nothing left to onboard.
+- **`state: nothing installed`** → onboarding.
+- **`state: mixed`** (e.g. package installed but no instructions file) → onboarding, but the per-step idempotency pre-checks below will skip what's already in place.
+- **`requirements:` names no `composer` on `PATH`, or no `docker/sdk`** → onboarding is impossible; this is a **rules-only** candidate. Say so and offer it.
 
 ### Decide and proceed
 
@@ -175,27 +148,17 @@ This onboarder **requires both Composer and a running `docker/sdk` environment**
 - **Composer** is needed to install the `spryker-sdk/ai-dev` package (Step 1) and to inspect what is already installed.
 - **A running `docker/sdk` environment** is needed to generate transfers, list console commands for verification (Step 4), and serve as the MCP server transport (Step 3 registers `docker/sdk console ai-dev:mcp-server` as the command the harness will invoke). If the container stack is not up, the MCP server registration will succeed on disk but the server will fail to start on every session.
 
-Before doing anything else, verify both are available and functional. If either is missing or not running, stop the onboarder, tell the user clearly what is missing and ask them to remedy it before you continue — and offer the **rules-only flow**, which needs neither. **Do not start the containers or install Composer for the user** — these are state-changing on their machine and outside the scope of "onboard the SDK".
+Before doing anything else, verify both are available and functional: the `requirements:` line of `php <SETUP> detect` (Composer on `PATH` and its version; `docker/sdk` present and `docker/sdk help` runs). If either is missing or not running, stop the onboarder, tell the user clearly what is missing and ask them to remedy it before you continue — and offer the **rules-only flow**, which needs neither. **Do not start the containers or install Composer for the user** — these are state-changing on their machine and outside the scope of "onboard the SDK".
 
-### Check Composer
-
-```bash
-command -v composer >/dev/null 2>&1 && composer --version
-```
+### Composer
 
 - If `composer` is not on `PATH`, ask the user: *"Composer is required for onboarding but is not installed (or not on PATH). Please install Composer (https://getcomposer.org/) or activate it in your shell, then re-run me — or I can install just the Spryker coding rules now, which needs neither Composer nor Docker. Which do you want?"* — stop or switch to rules-only flow on their answer.
-- If `composer --version` runs but reports a version older than Composer 2.x, mention it and ask whether to continue (most Spryker tooling assumes Composer 2). Do not auto-upgrade Composer.
+- If the version is older than Composer 2.x, mention it and ask whether to continue (most Spryker tooling assumes Composer 2). Do not auto-upgrade Composer.
 - If `composer` is the project-internal wrapper invoked via `docker/sdk cli composer`, that is fine — just note it in the one-line preflight report and prefer the `docker/sdk cli composer` form in Step 1.
 
-### Check `docker/sdk` is run and reachable
+### `docker/sdk` is run and reachable
 
-A `docker/sdk` *file* on disk is not enough — the environment behind it must be up.
-
-```bash
-test -x docker/sdk && docker/sdk help >/dev/null 2>&1 && echo "docker/sdk OK"
-```
-
-If the file exists but the command fails (typical signals: "containers are not running", "Cannot connect to the Docker daemon", a non-zero exit with no help text, or a long timeout), the environment is not up. Tell the user:
+A `docker/sdk` *file* on disk is not enough — the environment behind it must be up. When the line says `docker/sdk: present, docker/sdk help fails`, the environment is not up. Tell the user:
 
 > "`docker/sdk` is present but does not appear to be running. This onboarder needs the container stack up to generate transfers, list consoles, and run the MCP server. Please run `docker/sdk up` (and any environment-specific bootstrap) in another terminal, then tell me to continue."
 
@@ -208,116 +171,41 @@ Only proceed past this section once both Composer and `docker/sdk` checks pass (
 
 ## Preflight — confirm we're in a Spryker project and capture current state
 
-Run these checks before changing anything. If any fail, stop and tell the user what's missing.
-
-1. The current working directory must contain `composer.json` with a `spryker/*` dependency.
-2. At least one `ConsoleDependencyProvider` must exist under `src/`. Find candidates with `find src -maxdepth 6 -path "*/Zed/Console/ConsoleDependencyProvider.php" -not -path "*/vendor/*"`. Typical: just `src/Pyz/...`; some projects also have a higher-precedence override (e.g. `src/Acme/Zed/Console/ConsoleDependencyProvider.php`). Step 2 handles the override case explicitly. If none is found at all, the project layout is non-standard — ask the user where console commands are wired before continuing.
+The `preflight:` line of `php <SETUP> detect` checks, before anything changes, that `composer.json` has a `spryker/*` dependency and lists the `src/*/Zed/Console/ConsoleDependencyProvider.php` files. If either fails, stop and tell the user what's missing. Typical: just `src/Pyz/...`; some projects also have a higher-precedence override (e.g. `src/Acme/Zed/Console/ConsoleDependencyProvider.php`), which Step 2 handles. If none is found at all, the project layout is non-standard — ask the user where console commands are wired before continuing.
 
 (The harness decision lives in **Step 0**, and the Composer and `docker/sdk` checks in the **Requirements** section above; both must already have happened before reaching this point.)
 
-Use the built-in file read/search tools and the shell for these checks. Report what you found in one short sentence before proceeding.
+Report what you found in one short sentence before proceeding.
 
 **Idempotency principle (applies to every step below).** Every step in this onboarder MUST first check whether its work is already done correctly. If it is, the agent skips the step, reports the existing state in one line ("already installed: X 1.2.3", "already wired: 2/2 consoles present", "already registered: <name>"), and moves on. If it is partially done, the agent narrates the gap and fills only the gap — never re-runs the full step blindly. The agent should be safe to run repeatedly on the same project without duplicating work, overwriting user changes, or producing different results between runs.
 
 
 ## Step 1 — Install the Composer package
 
-**Pre-check (do this first).** Before installing, determine the current state of `spryker-sdk/ai-dev` in this project:
+**Pre-check (do this first).** `php <SETUP> install` prints the state of `spryker-sdk/ai-dev` (the version in `composer.lock`, and whether `composer.json` has it in `require-dev`), the generated `AiDev*Transfer.php` files and the console wiring of Step 2. `--outdated` adds the latest version (`composer outdated`, network).
 
-```bash
-composer show spryker-sdk/ai-dev 2>/dev/null | head -20
-composer outdated spryker-sdk/ai-dev 2>/dev/null
-```
+- **Not installed** → the script prints both install commands: `composer require spryker-sdk/ai-dev --dev --ignore-platform-reqs`, and `docker/sdk cli composer require spryker-sdk/ai-dev --dev` when the project has `docker/sdk` (common in Spryker dev environments). Pick one based on what the user has been using in this session. If unsure, ask once.
+- **Installed, up to date** → skip the install. Report: `spryker-sdk/ai-dev <version> already installed and up-to-date`.
+- **A newer version is available** → tell the user the current version and the latest available, and ask whether to upgrade. Only run `composer update spryker-sdk/ai-dev` (not `require`) if the user confirms. If the user declines, keep the existing version and continue.
+- **Not in `composer.json`** (rare — e.g. dependency-of-a-dependency) → tell the user and ask whether to add it explicitly to `require-dev`.
 
-Interpret the result. Note that `composer outdated` only prints a row when the package *is* outdated — empty output is the **success** case, not a failure. Combine with the `composer show` result:
-
-- **`composer show` reports "Package not found"** → not installed. Run the install below.
-- **`composer show` reports a version AND `composer outdated` is empty** → installed and up-to-date. Skip the install. Report: `spryker-sdk/ai-dev <version> already installed and up-to-date`. Continue to the transfers check.
-- **Installed but a newer version is available** → tell the user the current version and the latest available, and ask whether to upgrade. Only run `composer update spryker-sdk/ai-dev` (not `require`) if the user confirms. If the user declines, keep the existing version and continue.
-- **Installed but the constraint in `composer.json` is missing it from `require-dev`** (rare — e.g. dependency-of-a-dependency) → tell the user and ask whether to add it explicitly to `require-dev`.
-
-If installing or upgrading, run:
-
-```bash
-composer require spryker-sdk/ai-dev --dev --ignore-platform-reqs
-```
-
-If the project uses `docker/sdk` for Composer (common in Spryker dev environments), prefer:
-
-```bash
-docker/sdk cli composer require spryker-sdk/ai-dev --dev
-```
-
-Pick one based on what the user has been using in this session. If unsure, ask once.
-
-**Transfers check.** After install / on a no-op skip, verify that the transfers shipped by this package have been generated. Look for `src/Generated/Shared/Transfer/AiDev*.php` (or whichever transfer prefix the package ships) via `ls src/Generated/Shared/Transfer/ 2>/dev/null | grep -i aidev`. If the expected transfer files are present, skip the generation step. Only run the generation if they are missing or the install just happened:
-
-```bash
-docker/sdk cli console transfer:generate
-```
-
-Success looks like *only* the environment banner being printed:
-
-```
--->  DEVELOPMENT MODE
-Region: EU | Code bucket: EU | Environment: docker.dev
-```
-
-…and nothing else. No progress messages, no diff, no errors. If you see additional output (warnings, errors, stack traces), treat it as a failure and surface it. If `docker/sdk` is unavailable, ask the user to run `docker/sdk up`.
+**Transfers.** When no `AiDev*Transfer.php` is generated (or the install just happened), run `docker/sdk cli console transfer:generate`. Success prints *only* the environment banner (`-->  DEVELOPMENT MODE`, `Region: … | Environment: docker.dev`): any other output (warnings, errors, stack traces) is a failure to surface. If `docker/sdk` is unavailable, ask the user to run `docker/sdk up`.
 
 
 ## Step 2 — Wire console commands: McpServerConsole, AiToolSetupConsole only
 
-**Override detection (do this BEFORE the per-console pre-check).** Spryker projects frequently put a project-namespace `ConsoleDependencyProvider` above `Pyz` (e.g. `src/Acme/Zed/Console/ConsoleDependencyProvider.php` extending `Pyz\Zed\Console\ConsoleDependencyProvider`). The class that actually runs is the *leaf* — the one no other ConsoleDependencyProvider extends. Wiring into `Pyz` only works if every override in the chain calls `parent::getConsoleCommands($container)`. Find all candidates and identify the leaf:
+Spryker projects frequently put a project-namespace `ConsoleDependencyProvider` above `Pyz` (e.g. `src/Acme/Zed/Console/ConsoleDependencyProvider.php` extending `Pyz\Zed\Console\ConsoleDependencyProvider`). The class that actually runs is the *leaf* — the one no other ConsoleDependencyProvider extends. The `consoles:` line of `php <SETUP> install` names the file to wire and why:
 
-```bash
-find src -maxdepth 6 -path "*/Zed/Console/ConsoleDependencyProvider.php" -not -path "*/vendor/*"
-```
+- **One file** → that file. Standard case.
+- **Several files, and every override above `src/Pyz/...` calls `parent::getConsoleCommands($container)`** → `src/Pyz/Zed/Console/ConsoleDependencyProvider.php`; the leaf's `parent::` chain surfaces the added consoles.
+- **An override does NOT call `parent::getConsoleCommands`** → no target: wiring into Pyz would be silently invisible. Ask the user: wire the leaf directly (`--file <leaf>`), or add the `parent::` call to the override first.
 
-- **One file (the Pyz one)** → wire into it. Standard case.
-- **Two or more files** → read each one. The leaf is the class that is not extended by any other file in the list. Determine its namespace and check `grep -l "parent::getConsoleCommands" <each-non-leaf>`:
-  - **Every non-leaf in the chain calls `parent::getConsoleCommands($container)`** → safe to wire into `src/Pyz/Zed/Console/ConsoleDependencyProvider.php`. The leaf's `parent::` chain will surface the added consoles.
-  - **Any non-leaf does NOT call `parent::getConsoleCommands`** → wiring into Pyz will be silently invisible. Either wire directly into the leaf, or tell the user the override needs a `parent::` call before continuing. Ask the user which approach they prefer.
+It also reports, per console (`McpServerConsole`, `AiToolSetupConsole`), whether the `use` line and the registration are in place. `php <SETUP> install --wire` (with `--file <path>` after the user chose) adds only the missing pieces: the `use` lines in sorted order and `class_exists()`-guarded registrations before `return $commands;`, so the project boots without the dev dependency (e.g. on production). It never touches present lines and never adds **`GeneratePromptsConsole`** (outdated). A method it cannot parse is left as it is, and the line says so: ask the user where to wire.
 
-State explicitly in one line which file you decided to edit and why (e.g. *"Editing src/Pyz/...; project also has src/Acme/... which calls parent::getConsoleCommands, so the wiring flows through"*).
+- **Both consoles already wired** → skip Step 2. Report: `ConsoleDependencyProvider already wires all needed ai-dev consoles — no changes needed`.
+- **`GeneratePromptsConsole` is wired** → flag it to the user and ask whether to remove it. Do not silently delete.
 
-**Pre-check (do this second).** Read the file you decided to edit and inspect what is already wired. For each of the consoles below, determine independently:
-
-- Is the `use SprykerSdk\Zed\AiDev\Communication\Console\<Console>;` import already present?
-- Is the corresponding `$commands[] = new <Console>();` (or `class_exists()`-guarded variant) already inside `getConsoleCommands()`?
-
-Produce a small per-console status (imported? registered?) and act per console, not per step:
-
-- **Both import and registration already present** → leave that console alone. Do not touch its lines, do not reformat, do not duplicate the registration.
-- **Import missing, registration missing** → add both (per the snippets below).
-- **One present, the other missing** → add only the missing piece.
-- **An outdated `GeneratePromptsConsole` import or registration is present** → flag it to the user and ask whether to remove it. Do not silently delete.
-
-If after the pre-check both consoles are already wired, skip Step 2 entirely. Report: `ConsoleDependencyProvider already wires all needed ai-dev consoles — no changes needed`.
-
-Edit the leaf `ConsoleDependencyProvider` (see the override detection block above). Add these **two** consoles to the list returned by `getConsoleCommands()`. **Do not add `GeneratePromptsConsole`** — it is outdated.
-
-### Imports to add (top of file)
-
-```php
-use SprykerSdk\Zed\AiDev\Communication\Console\AiToolSetupConsole;
-use SprykerSdk\Zed\AiDev\Communication\Console\McpServerConsole;
-```
-
-### Registrations to add inside `getConsoleCommands()`
-
-The Spryker README pattern uses `class_exists()` guards so the project boots even when the dev dependency is absent (e.g. on production). Match that style:
-
-```php
-if (class_exists(McpServerConsole::class)) {
-    $commands[] = new McpServerConsole();
-}
-
-if (class_exists(AiToolSetupConsole::class)) {
-    $commands[] = new AiToolSetupConsole();
-}
-
-```
+State explicitly in one line which file was edited and why (the reason the line gives, e.g. *"src/Pyz/...; the leaf src/Acme/... calls parent::getConsoleCommands"*).
 
 
 ## Step 3 — Register the MCP server with the harness
@@ -336,92 +224,35 @@ First decide the **scope**, then pick the branch:
 
 ### Pre-check (do this first, in every branch)
 
-Determine whether the MCP server is already registered for this project and whether it actually works. Use the list command for your harness:
+`php <SETUP> mcp --harness <h>` reports whether the MCP server is already registered for this project and whether it works: the user-level entry named after the project root folder (Claude Code: the status from `claude mcp list`; Copilot CLI: its user MCP config, which has no health status), a stale entry that runs this project's `docker/sdk console ai-dev:mcp-server` under another name (e.g. `spryker-project` from an older onboarder run), the same in `.mcp.json` and `.vscode/mcp.json`, and an entry without `-q`. Three cases:
 
-```bash
-claude mcp list      # harness = claude
-copilot mcp list     # harness = copilot
-```
+- **`connected`** → the MCP server is already registered and working. Skip the `mcp add` below. Report: `MCP server <name> already registered and reachable — no changes needed`. Still emit the session-restart reminder at the end of this step, because sessions started *before* this one will not see the existing entry either if they predate its addition.
+- **`failing`** → **do not re-register yet.** Failing entries are almost always a downstream symptom of Step 1 (package not installed) or Step 2 (console not wired) not having run yet — both of which the onboarding flow has already addressed by the time you reach Step 3. Report `MCP server <name> exists but failing — will re-verify after Step 4`, skip the `mcp add` below, and let Step 4 decide.
+- **`no entry`** → proceed with the registration for your harness below.
 
-Parse the output and look for an entry whose name matches `$(basename "$(pwd)")`. Three cases:
-
-- **Entry exists and the list shows it as connected/healthy (✓ or equivalent)** → the MCP server is already registered and working. Skip the `mcp add` below. Report: `MCP server <name> already registered and reachable — no changes needed`. Still emit the session-restart reminder at the end of this step, because sessions started *before* this one will not see the existing entry either if they predate its addition.
-- **Entry exists but shows as failed / unreachable / error** → **do not re-register yet.** Failing entries are almost always a downstream symptom of Step 1 (package not installed) or Step 2 (console not wired) not having run yet — both of which the onboarding flow has already addressed by the time you reach Step 3. The fix is usually that the list command will report the same entry as `✓ Connected` the next time it's run, with no `mcp remove` / `mcp add` cycle needed. Note the failing entry but defer the decision: report `MCP server <name> exists but failing — will re-verify after Step 4`, skip the `mcp add` below, and let Step 4's re-check decide. If after Step 4 the entry is *still* failing, surface the error and ask the user about `<harness> mcp remove <name>` + re-registration. The root cause at that point is usually `docker/sdk` not being runnable or the wiring in Step 2 not having taken effect.
-- **No entry exists for this project** → proceed with the registration for your harness below.
-
-Also check whether *any* entry in the list already points at this project's `docker/sdk console ai-dev:mcp-server` under a different name (e.g. a stale `spryker-project` from an older onboarder run). If found, flag it to the user — a stale duplicate may shadow the new entry — and ask whether to remove it. Check `.mcp.json` and `.vscode/mcp.json` for the same kind of duplicate.
+A stale duplicate may shadow the new entry: flag it to the user and ask whether to remove it (the line gives the `mcp remove` command).
 
 ### Branch A — Claude Code (harness = `claude`)
 
-Run from the project root:
-
-```bash
-claude mcp add "$(basename "$(pwd)")" -- "$(pwd)/docker/sdk" console ai-dev:mcp-server -q
-```
-
-Deriving the name inline keeps the command copy-paste safe across projects; spelled out, for `/Users/alice/work/b2b-demo-marketplace` the server name is `b2b-demo-marketplace`.
-
-Verify with:
-
-```bash
-claude mcp list
-```
-
-The entry whose name matches the project root folder should appear. If it does not, capture the output and show it to the user.
+Run the `claude mcp add "<name>" -- "<project>/docker/sdk" console ai-dev:mcp-server -q` command that the `mcp` mode prints, with the literal name and path filled in (for `/Users/alice/work/b2b-demo-marketplace` the server name is `b2b-demo-marketplace`). It writes the user-level config, outside the project, so the script never runs it. Then run the `mcp` mode again: the entry must appear. If it does not, show the user the detail file.
 
 ### Branch B — GitHub Copilot CLI (harness = `copilot`)
 
-Same shape, same name, same mandatory `-q`:
-
-```bash
-copilot mcp add "$(basename "$(pwd)")" -- "$(pwd)/docker/sdk" console ai-dev:mcp-server -q
-```
-
-Verify with:
-
-```bash
-copilot mcp list
-```
-
-Apply the identical pre-checks from above: skip when the entry is present and healthy, defer when it is present and failing, and flag a stale duplicate pointing at the same command under a different name.
+Same shape, same name, same mandatory `-q`: run the `copilot mcp add …` command the `mcp` mode prints, then run the mode again.
 
 ### Branch C — project-scoped `.mcp.json` (offered to both, recommended for shared repos)
 
-Write `.mcp.json` at the project root. Both Claude Code and Copilot CLI read it, so one file covers a mixed team:
+`php <SETUP> mcp --harness <h> --write project` adds the entry to `.mcp.json` at the project root (`mcpServers` key, command `docker/sdk`, args `console ai-dev:mcp-server -q`). Both Claude Code and Copilot CLI read it, so one file covers a mixed team. Other entries of an existing file are kept; a different entry under the same name is refused and both are shown. Without `--write` the mode shows the planned entry: show it to the user first.
 
-```json
-{
-  "mcpServers": {
-    "<project-name>": {
-      "type": "stdio",
-      "command": "docker/sdk",
-      "args": ["console", "ai-dev:mcp-server", "-q"]
-    }
-  }
-}
-```
+The name is the project root folder name, as everywhere else. (`--name spryker-ai-dev` is an acceptable fixed alternative when the team would rather not depend on the folder each developer clones into — the file is project-scoped, so the two cannot collide across checkouts. Ask the user which they want before writing.)
 
-`<project-name>` is the project root folder name, as everywhere else. (`spryker-ai-dev` is an acceptable fixed alternative when the team would rather not depend on the folder each developer clones into — the file is project-scoped, so the two cannot collide across checkouts. Ask the user which they want before writing.)
+The relative `command` resolves against the project root, which is what both CLIs use as the working directory. **If it does not resolve** — the harness was started elsewhere, or the file is consumed from a different working directory — add `--absolute` (the command becomes `<project>/docker/sdk`).
 
-The relative `command` resolves against the project root, which is what both CLIs use as the working directory. **If it does not resolve** — the harness was started elsewhere, or the file is consumed from a different working directory — use the absolute form `"command": "$(pwd)/docker/sdk"` with the literal expanded path substituted in.
-
-Because this file lands in the team's diff, ask before creating it, and if one already exists, show the user the merge you intend to make rather than replacing the file.
+Because this file lands in the team's diff, ask before creating it.
 
 ### Branch D — VS Code (harness = `vscode`)
 
-VS Code reads `.vscode/mcp.json`, which uses a **`servers`** key rather than `mcpServers`:
-
-```json
-{
-  "servers": {
-    "<project-name>": {
-      "type": "stdio",
-      "command": "docker/sdk",
-      "args": ["console", "ai-dev:mcp-server", "-q"]
-    }
-  }
-}
-```
+VS Code reads `.vscode/mcp.json`, which uses a **`servers`** key rather than `mcpServers`: `php <SETUP> mcp --harness vscode --write vscode`.
 
 **`.vscode/mcp.json` is NOT read by Copilot CLI**, and `.mcp.json` is not read by VS Code. A developer who uses both needs **both** files. Say so explicitly when the harness is `vscode`, and offer to write `.mcp.json` as well.
 
@@ -442,21 +273,17 @@ If the new session still shows no Spryker MCP tools, check the harness's `mcp li
 
 ## Step 4 — Verify
 
-Run these in order. If any fails, surface the failure and stop — do not silently continue. These checks are also the source of truth for whether earlier steps' "skip — already done" decisions were correct: if a step was skipped because the agent believed it was already done but the verification here fails, the agent must go back and fix it rather than reporting success.
-
 ```bash
-docker/sdk cli console | grep ai-dev:
+php <SETUP> verify --harness <h>
 ```
 
-Expected: exactly two `ai-dev:*` commands — `ai-dev:setup` and `ai-dev:mcp-server`. If fewer commands appear, check Step 2 — the corresponding consoles are not wired (or wired behind a `class_exists()` guard that is failing because the class is actually unavailable, which points back to Step 1). If you also see `ai-dev:generate-prompts`, an outdated wiring is still in place — flag it and offer to remove.
+If it exits 1, surface the failure and stop — do not silently continue. This check is also the source of truth for whether earlier steps' "skip — already done" decisions were correct: if a step was skipped because the agent believed it was already done but the verification here fails, the agent must go back and fix it rather than reporting success.
 
-Then re-run the list command for your harness (`claude mcp list`, or `copilot mcp list`). For a project-scoped registration, confirm `.mcp.json` (or `.vscode/mcp.json`) exists, parses as JSON, and names the server — the CLI list commands only show it once a session has loaded the file.
+It runs `docker/sdk cli console` and expects exactly two `ai-dev:*` commands — `ai-dev:setup` and `ai-dev:mcp-server`. If one is missing, check Step 2 — the console is not wired (or wired behind a `class_exists()` guard that is failing because the class is actually unavailable, which points back to Step 1). If it reports `ai-dev:generate-prompts`, an outdated wiring is still in place — flag it and offer to remove. It then checks the MCP entry named after the project root folder (`--name` for another name): `connected` at user level (`configured` under Copilot CLI, which has no health status), or present in `.mcp.json` / `.vscode/mcp.json`, which must parse — the CLI list commands only show a project file once a session has loaded it.
 
-Expected: an entry whose name matches the project root folder (the name chosen in Step 3) is present **and shows as connected/healthy**.
+If Step 3 deferred a previously-failing entry, this is the moment to re-check it:
 
-If Step 3 deferred a previously-failing entry, this is the moment to re-check it: re-run the list command and look at the status of that entry specifically.
-
-- **Now `✓ Connected`** → success. The earlier failure was a downstream symptom of Step 1/2 not having run yet. Report `MCP server <name> recovered after Step 1+2 completed` and continue.
+- **Now connected** → success. The earlier failure was a downstream symptom of Step 1/2 not having run yet. Report `MCP server <name> recovered after Step 1+2 completed` and continue.
 - **Still failing** → only now ask the user whether to run the harness's `mcp remove <name>` and re-register. Capture and surface the exact error string from the list output so the user can see what's broken. The most common remaining causes are (a) `docker/sdk` not actually running, (b) the consoles in Step 2 wired in a file that isn't the leaf override (see Step 2's "Override detection" block), or (c) an unrelated MCP transport problem.
 
 A listed-but-failing entry is not a pass — surface the error and stop until the user decides.
@@ -499,22 +326,11 @@ The package also ships an interactive console command — `docker/sdk cli consol
 
 ### Resolve the bundled-content source
 
-Determine where to read bundled content from. Try in order:
-
-```bash
-# 1. Current project's vendor — this is the most reliable source
-test -d vendor/spryker-sdk/ai-dev/data && echo "vendor source OK"
-
-# 2. Composer's resolved vendor-dir, in case it's customized
-"$(composer config --absolute vendor-dir 2>/dev/null)/spryker-sdk/ai-dev/data"
-```
-
-Use the first path that resolves. This is the source for the **project instructions file** only.
+`php <SETUP> instructions` reads the template from the project's own vendor folder (`config.vendor-dir` of `composer.json`, default `vendor/`), and exits 2 when the package is not installed. This is the source for the **project instructions file** only.
 
 Two sources, and they are not interchangeable:
 
-- **The instructions file** comes from the project's own `vendor/spryker-sdk/ai-dev/data/`, resolved
-  above. Never read it from `<plugin-root>`: that directory belongs to whichever project the harness
+- **The instructions file** comes from the project's own `vendor/spryker-sdk/ai-dev/data/`. Never read it from `<plugin-root>`: that directory belongs to whichever project the harness
   happened to load the plugin from, which may be a *different* project on this machine.
 - **The rules** ship inside the plugin, at `<plugin-root>/rules/`, and
   are installed by `<plugin-root>/scripts/sync-rules.sh` (Artifact 2). That is the correct source for
@@ -531,29 +347,22 @@ Files copied from `vendor/spryker-sdk/ai-dev/data/` are pinned to `composer.lock
 
 Inspect the project so each per-artifact prompt below can include the current state:
 
-- Does the project instructions file exist at the project root? If so, is it the bundled file (compare first ~10 lines against `vendor/spryker-sdk/ai-dev/data/agents/AGENTS.example.md`) or a custom project file?
+- The project instructions file: `php <SETUP> instructions --harness <h>` compares it with the bundled `AGENTS.example.md`.
 - Is the rules folder already populated? See Artifact 2.
 
 ### Artifact 1 — Project instructions file
 
-Three cases based on the pre-check. `<instructions-file>` is the value from the table (`CLAUDE.md`, or `.github/copilot-instructions.md`).
+Three cases from the `instructions` mode. `<instructions-file>` is the value from the table (`CLAUDE.md`, or `.github/copilot-instructions.md`). Each `--apply` runs only after the user's answer.
 
-**Case A — the file does not exist.** Ask: *"Add `<instructions-file>` to the project from the bundled template?"* If yes, copy (creating the parent directory first when the path has one):
+**Case A — `absent`.** Ask: *"Add `<instructions-file>` to the project from the bundled template?"* If yes: `--apply copy` (it creates the parent folder).
 
-```bash
-mkdir -p "$(dirname "<instructions-file>")"
-cp vendor/spryker-sdk/ai-dev/data/agents/AGENTS.example.md "<instructions-file>"
-```
+**Case B — `a bundled install`** (the first 10 lines match the bundled file → user previously installed it; `same as the bundled template` needs nothing). Ask: *"`<instructions-file>` looks like a previous bundled install. Overwrite with the current bundled version, or keep as-is?"* On overwrite: `--apply overwrite`.
 
-**Case B — the file exists and matches the bundled file** (first ~10 lines identical → user previously installed it). Ask: *"`<instructions-file>` looks like a previous bundled install. Overwrite with the current bundled version, or keep as-is?"* On overwrite, run the `cp` above.
-
-**Case C — the file exists and is custom** (project-specific content not from the bundled template). Offer THREE choices, not two:
+**Case C — `custom`** (project-specific content not from the bundled template; the line lists the bundled `#` and `##` sections it lacks). Offer THREE choices, not two:
 
 1. **Keep mine (skip)** — leave the file untouched.
-2. **Overwrite with bundled** — replace; the user's custom content is lost. Recommend this only when the user explicitly says they want a clean reset.
-3. **Merge — append bundled sections that aren't already present** — recommended default. Read both files; identify section headings (`#` and `##`) in the bundled file that do NOT exist in the user's file; append those sections at the end of the user's file under a `# Spryker AI Dev — bundled additions` divider. Do NOT attempt to merge prose paragraphs or rewrite existing sections — only append whole sections the user lacks. Surface the list of sections you appended so the user can review.
-
-Typical sections worth appending from the bundled `AGENTS.example.md` that custom project files usually lack: **Commands cheatsheet** (docker/sdk one-liners), **Layer Directory Structures** (Zed/Yves/Glue/Client/Service/Shared trees), **Component Rules** (Transfer Object suffixes, Entity, Entity Manager, Facade, Mapper/Expander/Hydrator, Gateway Controller, Model, Persistence Schema, Provider/Router, Zed Stub, Widget, Theme, Repository, Module Configuration, Layout), **Abstract Classes Reference** tables.
+2. **Overwrite with bundled** (`--apply overwrite`) — replace; the user's custom content is lost. Recommend this only when the user explicitly says they want a clean reset.
+3. **Merge** (`--apply merge`) — recommended default. Appends the whole bundled sections the file lacks at its end, under a `# Spryker AI Dev — bundled additions` divider; prose paragraphs and existing sections are not touched. Surface the list of appended sections (the script prints it) so the user can review.
 
 ### Artifact 2 — Spryker coding rules (may already be installed)
 
@@ -635,5 +444,5 @@ Do **not** print a long summary or restate the steps. The user can read the diff
 - If the harness cannot be determined and the user cannot say which one they are using, stop. Do not guess a layout and write files — a wrong guess puts valid content at paths nothing reads.
 - If `composer require` fails due to a version conflict, surface the conflict — do **not** force-install with `--ignore-platform-reqs` or `-W` without asking.
 - If `ConsoleDependencyProvider.php` is missing or has a structure you cannot safely parse, stop and ask the user where to wire the commands. Do not invent a new file.
-- If the harness's `mcp add` subcommand is unavailable (an older CLI, or a harness without one), tell the user and offer the project-scoped JSON snippet from Step 3 Branch C for their MCP config file instead of failing silently.
+- If the harness's `mcp add` subcommand is unavailable (an older CLI, or a harness without one), tell the user and offer the project-scoped entry from Step 3 Branch C (the `mcp` mode shows it; `--write project` writes it) instead of failing silently.
 - If the only thing blocking progress is a missing Composer or a `docker/sdk` environment that is not up, offer the **rules-only flow** rather than stopping flat — it delivers the coding rules without either.
