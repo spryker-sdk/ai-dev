@@ -56,13 +56,9 @@ docker/sdk testing -x codecept run -c tests/PyzTest/Zed/Foo -g AITestCase  # wit
 
 ## Cleanup
 
-Before declaring work done, strip the temporary tags:
-
-```bash
-grep -rn '@group AITestCase' src/ tests/
-```
-
-Treat any remaining match as instrumentation you forgot to remove.
+Before declaring work done, strip the temporary tags. The cleanup check in `SKILL.md`
+(`scripts/ai-debug-cleanup.php`) lists each remaining `@group AITestCase` with `file:line`; treat any
+hit as instrumentation you forgot to remove.
 
 ## Pitfalls (test-narrowing-specific)
 

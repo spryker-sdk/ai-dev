@@ -5,11 +5,10 @@ than once. The run keeps a written trail so the commit gate is judged on evidenc
 and so a resumed or compacted run can re-orient. This **records** the workflow — it does not change any
 step's behavior, gates, or ordering.
 
-**Where.** One per-run folder, anchored to the project root — run from there, so the path is stable
-regardless of where a later command is issued:
+**Where.** One per-run folder under the project root:
 
 ```
-$(pwd)/.ai-dev/spryker-customization/<feature-slug>/
+.ai-dev/spryker-customization/<feature-slug>/
 ```
 
 `<feature-slug>` is the same slug used for the `ai-customize/<slug>` branch. Keep **all** run files
@@ -28,16 +27,27 @@ Three files, three distinct roles — keep them separate:
 are settled (those answers are the first thing worth recording) and before Step 0c / Intake. Write to
 it continuously from that point on — never reconstruct the log at the end.
 
-Because this skill does file work with **the built-in file read / write / edit tools, not the shell**
-(see the SKILL.md "What you do NOT do"), create and update these files with those tools, using
-project-relative paths. The shape of a `run.log` line:
+**The calls.** Write `run.log` and `decisions.md` only with `<RUN-LOG>` (SKILL.md, "Locations"), run
+from the project root, with `<run>` = `spryker-customization/<feature-slug>`. It adds the timestamp,
+keeps the line format and writes nothing outside `.ai-dev/`. Each call and the line it appends:
 
 ```
-[2026-08-10 14:02:11] STEP 4 — edit | START
-[2026-08-10 14:31:47] STEP 4 — edit | END 6 files touched (3 new, 3 modified)
-[2026-08-10 14:52:03] STEP 6 — verification | END AC 1,2,4 green · AC 3 red → see verify-1.log
-[2026-08-10 15:07:20] STEP 7 — self-correct iter=1 AC=3 | END still red → iter=2
+php <RUN-LOG> init <run> --title "<title>"         # end of Step 0: the folder, run.log, decisions.md
+php <RUN-LOG> step <run> 4 edit start              # [2026-08-10 14:02:11] STEP 4 — edit | START
+php <RUN-LOG> step <run> 4 edit end "<outcome>"    # [2026-08-10 14:31:47] STEP 4 — edit | END <outcome>
+php <RUN-LOG> step <run> 4 T3 start                # one boundary per task of the Short implementation plan
+php <RUN-LOG> iter <run> <ac> "<outcome>"          # [time] STEP 7 — self-correct iter=<k> AC=<ac> | END <outcome>
+php <RUN-LOG> decision <run> "<text>"              # a bullet in decisions.md + a DECISION line
+php <RUN-LOG> decision <run> "<text>" --open       # a bullet under OPEN QUESTIONS / RISKS + an OPEN line
+php <RUN-LOG> status <run> built                   # the status: header line + a STATUS line
+php <RUN-LOG> note <run> "<text>"                  # [time] NOTE <text>
+php <RUN-LOG> show <run>                           # re-orient: steps with no END, iterations, last lines
 ```
+
+The step number takes a letter (`0c`, `7b`). Each further line of a text becomes one `  - <line>` line.
+`iter` counts the iteration of each AC itself and exits 1 at iteration 10 — the hard failsafe of the
+Step 7 loop. `status` refuses a value outside the list below. Exit 2: a value the format refuses, or no
+run folder; nothing is written.
 
 **What.** Log one line per step boundary (`| START`, `| END <one-line outcome>`), plus every result a
 later reader would need:
@@ -47,21 +57,22 @@ later reader would need:
 - The resolved PRD source from Step 0c, the Step 0d scale envelope, and the AC checklist count from Step 1.
 - The branch cut in Step 2.
 - Each subagent invocation: which agent, for what, and its compact verdict — plus the file holding its raw output.
-- **Every self-correct iteration** in Step 7: the AC, the iteration number, what was changed, and the
-  outcome. This part of the log makes a stuck loop visible as a
+- **Every self-correct iteration** in Step 7 (`iter`): the AC, what was changed, and the outcome; the
+  script adds the iteration number. This part of the log makes a stuck loop visible as a
   pattern, and it feeds the "stuck signals" judgement the step already makes.
 - Each gate verdict: refresh, verification, Cypress E2E (or its logged skip reason), static validation, code review — `pass|fail` and the output file.
 - The final AC tally and the user's commit-gate answer.
 
-Record in `decisions.md` every fork you resolved without asking: the choice, the alternatives rejected,
-and a one-line reason (e.g. *"Extended the existing price expander rather than adding a plugin — the
-canonical chain already runs it for this AC"*). Also keep an **OPEN QUESTIONS / RISKS** section for
-anything you proceeded past: PoC shortcuts, out-of-scope smells, BC risks, assumptions a human should
+Record in `decisions.md` (`decision`) every fork you resolved without asking: the choice, the
+alternatives rejected, and a one-line reason (e.g. *"Extended the existing price expander rather than
+adding a plugin — the canonical chain already runs it for this AC"*). Record under **OPEN QUESTIONS /
+RISKS** (`decision --open`) anything you proceeded past: PoC shortcuts, out-of-scope smells, BC risks, assumptions a human should
 confirm, and **every spike/architect warning the user overruled** (with the predicted failure, so a later
 diagnosis can match against it). This is the source for the Step 8 report's Caveats block — do not wait
 until the end to write it.
 
-**`decisions.md` opens with a two-line header**, read by tools that list a project's customizations:
+**`decisions.md` opens with a two-line header**, read by tools that list a project's customizations;
+`init` writes it from `--title`:
 
 ```
 title: Stock shown as a number in store A and as an availability label in store B
@@ -72,8 +83,8 @@ status: in-progress
   user sees change. No class, module or file names.
 - `status:` — exactly one of `in-progress` · `built` (code done, refresh passed, not yet verified) ·
   `checked` (every AC verified green) · `partly: <what is still missing>` · `failed: <where it stopped>`.
-  Write `in-progress` when the file is created, and update the line at each gate that changes it: the
-  Step 5 refresh → `built`; Step 6/7 verification → `checked` or `partly: …`; a stop → `failed: …`.
+  `init` writes `in-progress`; set the line with `status` at each gate that changes it: the Step 5
+  refresh → `built`; Step 6/7 verification → `checked` or `partly: …`; a stop → `failed: …`.
 
 **How.** Three rules:
 
