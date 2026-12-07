@@ -20,9 +20,12 @@
  * the JSON file) or "body", "type", "fail" (the first n requests answer 503)}. When it is set the script
  * never uses the network; an unmapped URL answers 404.
  *
- * Exit codes: 0 good; 1 anomalies (a failed fetch, a hero not found, a cap hit, an adapter error) or a
- * refused select; 2 the script could not run (usage, the root inside the project, no harvest.json or
- * source.php, an invalid configuration).
+ * Only http and https URLs are fetched (also on a redirect), and a fetched file is written only after a
+ * check: a readable image (brand files: also a plain SVG or a font) at most fetch.max_file_mb in size.
+ *
+ * Exit codes: 0 good; 1 anomalies (a failed fetch, a refused URL or file, a hero not found, a cap hit,
+ * an adapter error) or a refused select; 2 the script could not run (usage, the root inside the project,
+ * no harvest.json or source.php, an invalid configuration).
  */
 
 declare(strict_types=1);
@@ -38,6 +41,10 @@ const HV_DEFAULT_ROLES = [
     '/swatch|colou?r/i' => 'swatch',
 ];
 const HV_IMAGE_TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'image/gif' => 'gif', 'image/svg+xml' => 'svg', 'image/avif' => 'avif', 'image/x-icon' => 'ico', 'image/vnd.microsoft.icon' => 'ico'];
+const HV_SCHEMES = ['http', 'https'];
+const HV_MAX_REDIRECTS = 5;
+const HV_DEFAULT_MAX_FILE_MB = 20;
+const HV_FONT_SIGNATURES = ['wOFF', 'wOF2', "\x00\x01\x00\x00", 'OTTO', 'true'];
 const HV_PRODUCT_COLUMNS = ['key', 'master', 'variant', 'name', 'colourCode', 'colourName', 'categoryPath', 'priceGross', 'priceNet', 'currency', 'sizeCount', 'imageCount', 'imageMain', 'hero', 'why', 'inherited', 'url'];
 const HV_SIZE_COLUMNS = ['key', 'master', 'variant', 'size', 'variantKey', 'available', 'priceGross'];
 
@@ -69,6 +76,13 @@ select  copies one editorial file to out/editorial/selected/<NN-slug>/<what>_<W>
 
 URLs in harvest.json: a full http(s) URL is used as it is; listing slugs, hero_urls and editorial pages
 are paths below source.base_url + source.storefront, brand URLs paths below source.base_url.
+
+Only http and https URLs are fetched, also on a redirect; a URL with another scheme (from harvest.json or
+from a fetched page) costs no request and is an anomaly. A fetched file is written only when it is at
+most fetch.max_file_mb (default 20) and, for product and editorial images, a raster image that PHP reads
+(JPEG, PNG, GIF, WebP and the other getimagesize() formats); a brand file may also be an SVG without a
+script, an event attribute or embedded HTML, or a WOFF, WOFF2, TrueType or OpenType font. A refused file
+is an anomaly with the URL and the reason.
 
 The root must be outside the project clone (the working folder, when it has composer.json) and not under
 a public/ folder. The script writes only inside the root.
@@ -197,7 +211,17 @@ function hv_fixture(): ?array
 function hv_fetch(array $urls, array $fetch, array &$state): array
 {
     $results = [];
-    $queue = array_values(array_unique($urls));
+    $queue = [];
+    foreach (array_values(array_unique($urls)) as $url) {
+        if (hv_scheme_allowed($url)) {
+            $queue[] = $url;
+            continue;
+        }
+        $results[$url] = ['status' => 0, 'body' => '', 'type' => '', 'error' => 'refused: only http and https are fetched', 'attempts' => 0, 'refused' => true];
+        $state['failed'][] = ['url' => $url, 'status' => 0, 'error' => 'refused scheme'];
+        $state['anomalies'][] = "URL refused, only http and https are fetched: {$url}";
+        hv_log($state, "REFUSED {$url}");
+    }
     $attempts = [];
     $workers = max(1, (int) ($fetch['workers'] ?? 4));
     $delay = max(0, (int) ($fetch['delay_ms'] ?? 400));
@@ -270,47 +294,134 @@ function hv_fetch_network(array $urls, array $fetch): array
     $headers = ['Accept-Language: ' . ($fetch['language'] ?? 'en'), 'Accept: text/html,application/xhtml+xml,application/json,image/*;q=0.9,*/*;q=0.8'];
     $agent = (string) ($fetch['user_agent'] ?? 'Mozilla/5.0');
     $timeout = max(1, (int) ($fetch['timeout_s'] ?? 20));
-    $answers = [];
-    if (function_exists('curl_multi_init')) {
-        $multi = curl_multi_init();
-        $handles = [];
-        foreach ($urls as $url) {
-            $h = curl_init($url);
-            curl_setopt_array($h, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 5, CURLOPT_TIMEOUT => $timeout, CURLOPT_USERAGENT => $agent, CURLOPT_HTTPHEADER => $headers, CURLOPT_ENCODING => '']);
-            curl_multi_add_handle($multi, $h);
-            $handles[$url] = $h;
-        }
-        do {
-            $status = curl_multi_exec($multi, $running);
-            if ($running) {
-                curl_multi_select($multi, 1.0);
-            }
-        } while ($running && $status === CURLM_OK);
-        foreach ($handles as $url => $h) {
-            $error = curl_error($h);
-            $answers[$url] = ['status' => (int) curl_getinfo($h, CURLINFO_RESPONSE_CODE), 'body' => (string) curl_multi_getcontent($h), 'type' => (string) curl_getinfo($h, CURLINFO_CONTENT_TYPE), 'error' => $error !== '' ? $error : null];
-            curl_multi_remove_handle($multi, $h);
-        }
-        curl_multi_close($multi);
-
-        return $answers;
+    if (!function_exists('curl_multi_init')) {
+        return hv_fetch_stream($urls, $fetch);
     }
+    $answers = [];
+    // HTTP and HTTPS only, for the request and for every redirect.
+    $protocols = defined('CURLOPT_PROTOCOLS_STR')
+        ? [CURLOPT_PROTOCOLS_STR => 'http,https', CURLOPT_REDIR_PROTOCOLS_STR => 'http,https']
+        : [CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS, CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS];
+    $multi = curl_multi_init();
+    $handles = [];
     foreach ($urls as $url) {
-        $context = stream_context_create(['http' => ['method' => 'GET', 'header' => implode("\r\n", array_merge($headers, ["User-Agent: {$agent}"])), 'timeout' => $timeout, 'ignore_errors' => true, 'follow_location' => 1]]);
-        $body = @file_get_contents($url, false, $context);
-        $code = 0;
-        $type = '';
-        foreach ($http_response_header ?? [] as $line) {
-            if (preg_match('#^HTTP/\S+\s+(\d+)#', $line, $m) === 1) {
-                $code = (int) $m[1];
-            } elseif (stripos($line, 'content-type:') === 0) {
-                $type = trim(substr($line, 13));
-            }
+        if (!hv_scheme_allowed($url)) {
+            $answers[$url] = ['status' => 0, 'body' => '', 'type' => '', 'error' => 'refused: only http and https are fetched'];
+            continue;
         }
-        $answers[$url] = ['status' => $code, 'body' => is_string($body) ? $body : '', 'type' => $type, 'error' => $body === false ? 'request failed' : null];
+        $h = curl_init($url);
+        curl_setopt_array($h, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => HV_MAX_REDIRECTS, CURLOPT_TIMEOUT => $timeout, CURLOPT_USERAGENT => $agent, CURLOPT_HTTPHEADER => $headers, CURLOPT_ENCODING => ''] + $protocols);
+        curl_multi_add_handle($multi, $h);
+        $handles[$url] = $h;
+    }
+    do {
+        $status = curl_multi_exec($multi, $running);
+        if ($running) {
+            curl_multi_select($multi, 1.0);
+        }
+    } while ($running && $status === CURLM_OK);
+    foreach ($handles as $url => $h) {
+        $error = curl_error($h);
+        $answers[$url] = ['status' => (int) curl_getinfo($h, CURLINFO_RESPONSE_CODE), 'body' => (string) curl_multi_getcontent($h), 'type' => (string) curl_getinfo($h, CURLINFO_CONTENT_TYPE), 'error' => $error !== '' ? $error : null];
+        curl_multi_remove_handle($multi, $h);
+    }
+    curl_multi_close($multi);
+
+    return $answers;
+}
+
+/**
+ * The fetch without the curl extension: one URL at a time, redirects followed by hand so that each hop is
+ * checked to be http or https.
+ *
+ * @param list<string> $urls
+ */
+function hv_fetch_stream(array $urls, array $fetch): array
+{
+    $headers = ['Accept-Language: ' . ($fetch['language'] ?? 'en'), 'Accept: text/html,application/xhtml+xml,application/json,image/*;q=0.9,*/*;q=0.8', 'User-Agent: ' . (string) ($fetch['user_agent'] ?? 'Mozilla/5.0')];
+    $timeout = max(1, (int) ($fetch['timeout_s'] ?? 20));
+    $context = stream_context_create(['http' => ['method' => 'GET', 'header' => implode("\r\n", $headers), 'timeout' => $timeout, 'ignore_errors' => true, 'follow_location' => 0]]);
+    $answers = [];
+    foreach ($urls as $url) {
+        $current = $url;
+        $answer = ['status' => 0, 'body' => '', 'type' => '', 'error' => 'refused: only http and https are fetched'];
+        for ($hop = 0; $hop <= HV_MAX_REDIRECTS && hv_scheme_allowed($current); $hop++) {
+            $body = @file_get_contents($current, false, $context);
+            $code = 0;
+            $type = '';
+            $location = null;
+            foreach ($http_response_header ?? [] as $line) {
+                if (preg_match('#^HTTP/\S+\s+(\d+)#', $line, $m) === 1) {
+                    $code = (int) $m[1];
+                } elseif (stripos($line, 'content-type:') === 0) {
+                    $type = trim(substr($line, 13));
+                } elseif (stripos($line, 'location:') === 0) {
+                    $location = trim(substr($line, 9));
+                }
+            }
+            $answer = ['status' => $code, 'body' => is_string($body) ? $body : '', 'type' => $type, 'error' => $body === false ? 'request failed' : null];
+            if ($code < 300 || $code >= 400 || $location === null) {
+                break;
+            }
+            $current = hv_abs($current, $location);
+            $answer = ['status' => $code, 'body' => '', 'type' => '', 'error' => hv_scheme_allowed($current) ? 'too many redirects' : 'refused: a redirect to a scheme other than http or https'];
+        }
+        $answers[$url] = $answer;
     }
 
     return $answers;
+}
+
+function hv_scheme_allowed(string $url): bool
+{
+    return in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), HV_SCHEMES, true);
+}
+
+/**
+ * Why a fetched body is not written, or null when it may be written. Product and editorial files must be a
+ * raster image that getimagesizefromstring() reads; a brand file may also be an SVG without script or event
+ * attributes, or a font (WOFF, WOFF2, TrueType, OpenType). Every file must be at most the size limit.
+ */
+function hv_refuse_reason(string $body, int $maxBytes, bool $brand): ?string
+{
+    if (strlen($body) > $maxBytes) {
+        return sprintf('larger than %s MB: %d bytes', rtrim(rtrim(number_format($maxBytes / 1048576, 3, '.', ''), '0'), '.'), strlen($body));
+    }
+    if (@getimagesizefromstring($body) !== false) {
+        return null;
+    }
+    if (!$brand) {
+        return 'not a readable image';
+    }
+    if (in_array(substr($body, 0, 4), HV_FONT_SIGNATURES, true)) {
+        return null;
+    }
+    if (preg_match('/^\s*(<\?xml[^>]*>\s*)?(<!--.*?-->\s*)*(<!DOCTYPE[^>]*>\s*)?<svg[\s>]/si', $body) === 1) {
+        if (preg_match('/<script|\son[a-z]+\s*=|javascript:|<foreignObject/i', $body) === 1) {
+            return 'an SVG with a script, an event attribute or embedded HTML';
+        }
+
+        return null;
+    }
+
+    return 'not an image, an SVG or a font';
+}
+
+/** Record a failed fetch, unless hv_fetch() already recorded it as a refused URL. */
+function hv_failed(array &$state, string $what, string $url, array $answer): void
+{
+    if ($answer['refused'] ?? false) {
+        return;
+    }
+    $state['failed'][] = ['url' => $url, 'status' => $answer['status'] ?? 0, 'error' => $answer['error'] ?? null];
+    $state['anomalies'][] = "{$what} " . ($answer['status'] ?? 0) . " {$url}";
+}
+
+/** Record a fetched file that is not written. */
+function hv_refused_file(array &$state, string $what, string $url, string $reason): void
+{
+    $state['failed'][] = ['url' => $url, 'status' => 200, 'error' => "refused: {$reason}"];
+    $state['anomalies'][] = "{$what} refused ({$reason}): {$url}";
 }
 
 // --- small helpers ---------------------------------------------------------------------------------
@@ -620,6 +731,8 @@ function hv_mode_run(string $root, bool $exportOnly): int
     $heroes = (array) ($config['heroes'] ?? []);
     $heroUrls = (array) ($config['hero_urls'] ?? []);
     $maxPages = max(1, (int) ($caps['max_pages_per_listing'] ?? 3));
+    $maxFileMb = (float) ($config['fetch']['max_file_mb'] ?? HV_DEFAULT_MAX_FILE_MB);
+    $maxBytes = (int) round(($maxFileMb > 0 ? $maxFileMb : HV_DEFAULT_MAX_FILE_MB) * 1048576);
     hv_log($state, "run {$root} — base {$config['source']['base_url']}");
 
     // 1. Listings.
@@ -636,7 +749,9 @@ function hv_mode_run(string $root, bool $exportOnly): int
             $answer = hv_fetch([$url], $fetch, $state)[$url];
             $pages++;
             if ($answer['status'] !== 200) {
-                $state['failed'][] = ['url' => $url, 'status' => $answer['status'], 'error' => $answer['error']];
+                if (!($answer['refused'] ?? false)) {
+                    $state['failed'][] = ['url' => $url, 'status' => $answer['status'], 'error' => $answer['error']];
+                }
                 break;
             }
             $result = hv_call($state, $adapter['listing'], $answer['body'], $url, 'listing');
@@ -687,8 +802,7 @@ function hv_mode_run(string $root, bool $exportOnly): int
     foreach ($masters as $id => $master) {
         $answer = $pages[$master['url']] ?? ['status' => 0, 'error' => 'no URL', 'body' => ''];
         if ($answer['status'] !== 200) {
-            $state['failed'][] = ['url' => $master['url'], 'status' => $answer['status'], 'error' => $answer['error'] ?? null];
-            $state['anomalies'][] = "product page {$answer['status']} {$master['url']}";
+            hv_failed($state, 'product page', $master['url'], $answer);
             continue;
         }
         $product = hv_call($state, $adapter['product'], $answer['body'], $master['url'], 'product');
@@ -713,8 +827,7 @@ function hv_mode_run(string $root, bool $exportOnly): int
         foreach ($own as $i => $url) {
             $a = $ownPages[$url] ?? ['status' => 0];
             if ($a['status'] !== 200) {
-                $state['failed'][] = ['url' => $url, 'status' => $a['status'], 'error' => $a['error'] ?? null];
-                $state['anomalies'][] = "variant page {$a['status']} {$url}";
+                hv_failed($state, 'variant page', $url, $a);
                 continue;
             }
             $visited[] = $url;
@@ -798,8 +911,12 @@ function hv_mode_run(string $root, bool $exportOnly): int
     foreach ($wanted as $url => $targets) {
         $a = $answers[$url] ?? ['status' => 0, 'error' => 'not fetched', 'body' => '', 'type' => ''];
         if ($a['status'] !== 200 || $a['body'] === '') {
-            $state['failed'][] = ['url' => $url, 'status' => $a['status'], 'error' => $a['error'] ?? null];
-            $state['anomalies'][] = "image {$a['status']} {$url}";
+            hv_failed($state, 'image', $url, $a);
+            continue;
+        }
+        $reason = hv_refuse_reason($a['body'], $maxBytes, false);
+        if ($reason !== null) {
+            hv_refused_file($state, 'image', $url, $reason);
             continue;
         }
         foreach ($targets as [$r, $i, $base]) {
@@ -823,8 +940,7 @@ function hv_mode_run(string $root, bool $exportOnly): int
         $url = hv_url($config, (string) ($page['url'] ?? '/'));
         $a = hv_fetch([$url], $fetch, $state)[$url];
         if ($a['status'] !== 200) {
-            $state['failed'][] = ['url' => $url, 'status' => $a['status'], 'error' => $a['error']];
-            $state['anomalies'][] = "editorial page {$a['status']} {$url}";
+            hv_failed($state, 'editorial page', $url, $a);
             continue;
         }
         $editorialVisited[] = $url;
@@ -840,19 +956,23 @@ function hv_mode_run(string $root, bool $exportOnly): int
         foreach ($todo as $imageUrl) {
             $g = $got[$imageUrl] ?? ['status' => 0];
             if ($g['status'] !== 200 || ($g['body'] ?? '') === '') {
-                $state['failed'][] = ['url' => $imageUrl, 'status' => $g['status'], 'error' => $g['error'] ?? null];
-                $state['anomalies'][] = "editorial image {$g['status']} {$imageUrl}";
+                hv_failed($state, 'editorial image', $imageUrl, $g);
                 continue;
             }
-            $size = @getimagesizefromstring($g['body']);
-            if (is_array($size) && $size[0] < $minWidth) {
+            $reason = hv_refuse_reason($g['body'], $maxBytes, false);
+            if ($reason !== null) {
+                hv_refused_file($state, 'editorial image', $imageUrl, $reason);
+                continue;
+            }
+            $size = (array) getimagesizefromstring($g['body']);
+            if ($size[0] < $minWidth) {
                 $editorialSmall++;
                 continue;
             }
             $n++;
             $rel = 'out/editorial/' . hv_slug((string) (parse_url($url, PHP_URL_PATH) ?: 'home')) . '-' . sprintf('%02d', $n) . '.' . hv_extension($imageUrl, (string) $g['type']);
             hv_write($root, $rel, $g['body']);
-            $manifest[] = ['file' => substr($rel, strlen('out/editorial/')), 'page' => $url, 'url' => $imageUrl, 'width' => is_array($size) ? (string) $size[0] : '', 'height' => is_array($size) ? (string) $size[1] : '', 'why' => (string) ($page['why'] ?? '')];
+            $manifest[] = ['file' => substr($rel, strlen('out/editorial/')), 'page' => $url, 'url' => $imageUrl, 'width' => (string) $size[0], 'height' => (string) $size[1], 'why' => (string) ($page['why'] ?? '')];
             $known[$imageUrl] = true;
             $editorialStored++;
         }
@@ -870,8 +990,12 @@ function hv_mode_run(string $root, bool $exportOnly): int
         if (!is_file("{$root}/out/brand/{$as}") || filesize("{$root}/out/brand/{$as}") === 0) {
             $a = hv_fetch([$url], $fetch, $state)[$url];
             if ($a['status'] !== 200 || $a['body'] === '') {
-                $state['failed'][] = ['url' => $url, 'status' => $a['status'], 'error' => $a['error']];
-                $state['anomalies'][] = "brand file {$a['status']} {$url}";
+                hv_failed($state, 'brand file', $url, $a);
+                continue;
+            }
+            $reason = hv_refuse_reason($a['body'], $maxBytes, true);
+            if ($reason !== null) {
+                hv_refused_file($state, 'brand file', $url, $reason);
                 continue;
             }
             hv_write($root, "out/brand/{$as}", $a['body']);

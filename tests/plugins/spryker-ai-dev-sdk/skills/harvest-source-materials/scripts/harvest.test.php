@@ -50,6 +50,27 @@ function run(string $cwd, array $args, ?string $http): array
     return [proc_close($process), (string) $output];
 }
 
+/** Run PHP code with harvest.php loaded, in a child process; the code prints JSON. @return mixed */
+function harvest_eval(string $code, ?string $http): mixed
+{
+    $env = ['PATH' => (string) getenv('PATH')];
+    if ($http !== null) {
+        $env['SPRYKER_HARVEST_HTTP'] = $http;
+    }
+    $script = '<?php require ' . var_export(SCRIPT_DIR . '/harvest.php', true) . ";\n" . $code;
+    $file = tempnam(sys_get_temp_dir(), 'hv_eval_');
+    file_put_contents($file, $script);
+    $process = proc_open([PHP_BINARY, $file], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, sys_get_temp_dir(), $env);
+    $out = (string) stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($process);
+    unlink($file);
+
+    return json_decode($out, true);
+}
+
 function lint(string $file): bool
 {
     exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($file) . ' 2>&1', $out, $code);
@@ -81,6 +102,15 @@ imagefill($large, 0, 0, imagecolorallocate($large, 200, 30, 30));
 imagejpeg($large, "{$tmp}/site/img/large.jpg", 80);
 $small = imagecreatetruecolor(200, 100);
 imagepng($small, "{$tmp}/site/img/small.png");
+// A noisy image well above the 0.1 MB limit of the refused-cases root.
+$noise = imagecreatetruecolor(500, 500);
+mt_srand(7);
+for ($x = 0; $x < 500; $x++) {
+    for ($y = 0; $y < 500; $y++) {
+        imagesetpixel($noise, $x, $y, mt_rand(0, 0xFFFFFF));
+    }
+}
+imagejpeg($noise, "{$tmp}/site/img/noise.jpg", 95);
 $http = "{$tmp}/site/http.json";
 // A project clone and the harvest root beside it.
 @mkdir("{$tmp}/work/clone/public", 0777, true);
@@ -197,6 +227,72 @@ check('select --force: index.csv still one row', $code === 0 && count(csv_rows("
 check('select of a file not in the manifest: exit 1', $code === 1);
 [$code] = run($clone, ['select', '--root', $root, '--file', "editorial/{$file}", '--beat', 'hero', '--as', 'x'], null);
 check('select with a beat not <NN>-<slug>: exit 2', $code === 2);
+
+echo "only http and https are fetched\n";
+$secret = "{$tmp}/secret.txt";
+file_put_contents($secret, 'SECRET-MARKER');
+$fileUrl = 'file://' . $secret;
+$r = harvest_eval('$state = ["requests" => 0, "budget" => 10, "budget_hit" => false, "log" => [], "anomalies" => [], "failed" => [], "caps_hit" => []];'
+    . ' $a = hv_fetch([' . var_export($fileUrl, true) . ', "ftp://cdn.example.test/x.jpg", "https://cdn.example.test/img/r1-main.jpg"], ["delay_ms" => 0], $state);'
+    . ' echo json_encode(["requests" => $state["requests"], "anomalies" => $state["anomalies"], "answers" => array_map(static fn (array $x): array => ["status" => $x["status"], "body" => strlen($x["body"]) > 0 && !mb_check_encoding($x["body"], "UTF-8") ? "(binary)" : $x["body"]], $a)]);', $http);
+check('hv_fetch: a file:// and an ftp:// URL cost no request of the budget', ($r['requests'] ?? null) === 1);
+check('hv_fetch: each refused URL gives an anomaly line with the URL', count(array_filter($r['anomalies'] ?? [], static fn (string $l): bool => str_contains($l, $fileUrl))) === 1 && count(array_filter($r['anomalies'] ?? [], static fn (string $l): bool => str_contains($l, 'ftp://cdn.example.test/x.jpg'))) === 1);
+check('hv_fetch: a refused URL answers with no body', ($r['answers'][$fileUrl]['body'] ?? 'x') === '' && ($r['answers'][$fileUrl]['status'] ?? -1) === 0);
+check('hv_fetch: the https URL is still fetched', ($r['answers']['https://cdn.example.test/img/r1-main.jpg']['status'] ?? 0) === 200);
+$r = harvest_eval('echo json_encode(hv_fetch_network([' . var_export($fileUrl, true) . '], []));', null);
+check('hv_fetch_network (curl): a file:// URL is not read', !str_contains((string) ($r[$fileUrl]['body'] ?? 'SECRET-MARKER'), 'SECRET-MARKER') && ($r[$fileUrl]['error'] ?? null) !== null);
+$r = harvest_eval('echo json_encode(hv_fetch_stream([' . var_export($fileUrl, true) . '], []));', null);
+check('hv_fetch_stream (no curl): a file:// URL is not read', !str_contains((string) ($r[$fileUrl]['body'] ?? 'SECRET-MARKER'), 'SECRET-MARKER') && ($r[$fileUrl]['error'] ?? null) !== null);
+// A local server that redirects to the secret file.
+$port = 18000 + getmypid() % 1000;
+@mkdir("{$tmp}/server", 0777, true);
+file_put_contents("{$tmp}/server/router.php", '<?php
+if ($_SERVER["REQUEST_URI"] === "/redirect") {
+    header("Location: ' . $fileUrl . '", true, 302);
+    return true;
+}
+if ($_SERVER["REQUEST_URI"] === "/hop") {
+    header("Location: /page", true, 302);
+    return true;
+}
+echo "PAGE";
+return true;
+');
+$server = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, "{$tmp}/server/router.php"], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $serverPipes);
+for ($i = 0; $i < 50 && @fsockopen('127.0.0.1', $port) === false; $i++) {
+    usleep(100000);
+}
+$redirect = "http://127.0.0.1:{$port}/redirect";
+$hop = "http://127.0.0.1:{$port}/hop";
+foreach (['hv_fetch_network' => 'curl', 'hv_fetch_stream' => 'no curl'] as $fn => $label) {
+    $r = harvest_eval('echo json_encode(' . $fn . '([' . var_export($redirect, true) . ', ' . var_export($hop, true) . '], ["timeout_s" => 5]));', null);
+    check("{$fn} ({$label}): a redirect to file:// is not followed", !str_contains((string) ($r[$redirect]['body'] ?? 'SECRET-MARKER'), 'SECRET-MARKER') && ($r[$redirect]['status'] ?? 200) !== 200);
+    check("{$fn} ({$label}): a redirect to http is followed", ($r[$hop]['status'] ?? 0) === 200 && ($r[$hop]['body'] ?? '') === 'PAGE');
+}
+proc_terminate($server);
+proc_close($server);
+
+echo "fetched files are checked before they are written\n";
+$refused = "{$tmp}/work/refused-harvest";
+copy_tree(FIXTURES . '/root-refused', $refused);
+copy(FIXTURES . '/root/source.php', "{$refused}/source.php");
+[$code, $out] = run($clone, ['run', '--root', $refused], $http);
+$report = (string) @file_get_contents("{$refused}/out/report.md");
+$coverage = json_decode((string) @file_get_contents("{$refused}/out/coverage.json"), true);
+check('run with refused files: exit 1', $code === 1);
+check('the readable image under the limit is written', is_file("{$refused}/out/images/R1/main-1.jpg"));
+check('an image URL whose body is not an image: not written, anomaly with the reason', !is_file("{$refused}/out/images/R1/main-2.jpg") && str_contains($report, 'not a readable image') && str_contains($report, 'https://cdn.example.test/img/r1-fake.jpg'));
+check('an image above max_file_mb: not written, anomaly with the size', !is_file("{$refused}/out/images/R1/main-3.jpg") && preg_match('/larger than 0\.1 MB[^\n]*r1-noise\.jpg/', $report) === 1);
+check('file:// and ftp:// image URLs from the page: anomaly, no request', str_contains($report, 'file:///etc/hosts') && str_contains($report, 'ftp://cdn.example.test/img/r1-ftp.jpg') && count(glob("{$refused}/out/images/R1/*") ?: []) === 1);
+check('the refused URLs are in coverage.json failed', count(array_filter($coverage['failed'] ?? [], static fn (array $f): bool => in_array($f['url'], ['file:///etc/hosts', 'https://cdn.example.test/img/r1-fake.jpg'], true))) === 2);
+check('the request count leaves the refused schemes out', ($coverage['requests'] ?? 0) === 12);
+check('an editorial file that is not an image: not written, not in the manifest', !is_dir("{$refused}/out/editorial") || count(glob("{$refused}/out/editorial/*.jpg") ?: []) === 0);
+check('an editorial file that is not an image: anomaly with the URL', str_contains($report, 'https://cdn.example.test/campaign/fake-hero.jpg') && str_contains($report, 'file:///etc/passwd'));
+check('brand: a plain SVG and a WOFF2 font are written', is_file("{$refused}/out/brand/logo-safe.svg") && is_file("{$refused}/out/brand/brand.woff2"));
+check('brand: an SVG with a script or an event attribute is refused', !is_file("{$refused}/out/brand/logo-script.svg") && !is_file("{$refused}/out/brand/logo-onload.svg") && substr_count($report, 'SVG with a script') === 2);
+check('brand: a text file is refused', !is_file("{$refused}/out/brand/readme.txt") && str_contains($report, 'https://shop.example.test/brand/readme.txt'));
+check('brand: source.csv lists only the written files', ($rows = csv_rows("{$refused}/out/brand/source.csv")) !== [] && array_column($rows, 'file') === ['logo-safe.svg', 'brand.woff2']);
+check('the run output names the anomalies', str_contains($out, 'anomalies:'));
 
 echo "configuration errors\n";
 $bad = "{$tmp}/work/bad-harvest";

@@ -1,0 +1,68 @@
+{
+    "source": {
+        "base_url": "https://shop.example.test",
+        "storefront": "/de-de",
+        "language": "de-DE",
+        "currency": "EUR",
+        "tax_basis": "gross"
+    },
+    "heroes": {},
+    "hero_urls": {},
+    "listings": [
+        {
+            "slug": "/c/refused",
+            "max_masters": 5,
+            "why": "refusal cases"
+        }
+    ],
+    "caps": {
+        "max_pages_per_listing": 1,
+        "hero_colours": 0,
+        "supporting_colours": 1,
+        "images_per_role": 6,
+        "request_budget": 100
+    },
+    "editorial": {
+        "pages": [
+            {
+                "url": "/refused-home",
+                "why": "refusal cases"
+            }
+        ],
+        "max_per_page": 12,
+        "min_width": 0
+    },
+    "brand": [
+        {
+            "url": "/brand/logo-safe.svg",
+            "as": "logo-safe.svg",
+            "why": "logo"
+        },
+        {
+            "url": "/brand/logo-script.svg",
+            "as": "logo-script.svg",
+            "why": "logo"
+        },
+        {
+            "url": "/brand/logo-onload.svg",
+            "as": "logo-onload.svg",
+            "why": "logo"
+        },
+        {
+            "url": "/brand/brand.woff2",
+            "as": "brand.woff2",
+            "why": "font"
+        },
+        {
+            "url": "/brand/readme.txt",
+            "as": "readme.txt",
+            "why": "not a brand file"
+        }
+    ],
+    "fetch": {
+        "workers": 3,
+        "delay_ms": 0,
+        "retries": 0,
+        "max_file_mb": 0.1
+    }
+}
