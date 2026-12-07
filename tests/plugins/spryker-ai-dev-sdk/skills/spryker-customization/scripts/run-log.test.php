@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency tests for run-log.php: a temporary project, fixture run folders, no Docker. Run: php scripts/run-log.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/spryker-customization/scripts';
 
-require __DIR__ . '/run-log.php';
+/** Zero-dependency tests for run-log.php: a temporary project, fixture run folders, no Docker. Run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-customization/scripts/run-log.test.php */
+
+require SCRIPT_DIR . '/run-log.php';
 
 $failures = 0;
 $count = 0;
@@ -29,7 +32,7 @@ const LINE = '/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] /';
 function rl(string $project, array $args): array
 {
     $env = ['PATH' => (string) getenv('PATH'), 'HOME' => $project, 'TZ' => 'UTC'];
-    $process = proc_open(array_merge([PHP_BINARY, __DIR__ . '/run-log.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/run-log.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
     fclose($pipes[2]);

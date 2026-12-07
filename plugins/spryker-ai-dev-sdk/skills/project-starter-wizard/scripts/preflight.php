@@ -25,7 +25,8 @@
  * overwritten; with a state file present nothing is captured.
  *
  * Test seam: SPRYKER_PREFLIGHT_PROBES names a JSON file that replaces every host probe
- * (commands, host files, environment, platform); see preflight.test.php.
+ * (commands, host files, environment, platform); see
+ * tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/preflight.test.php.
  *
  * Exit codes: 0 nothing in stop, fix-myself or developer (baseline: sound); 1 findings (baseline:
  * missing or unsound, or not captured); 2 not a project root (no composer.json), or usage.

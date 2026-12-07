@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency tests for preflight.php: a fixture project, every host probe replaced by a JSON file. No Docker, no network. Run: php scripts/preflight.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts';
+
+/** Zero-dependency tests for preflight.php: a fixture project, every host probe replaced by a JSON file. No Docker, no network. Run: php tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/preflight.test.php */
 
 $failures = 0;
 $count = 0;
@@ -47,7 +50,7 @@ function preflight(string $project, array $probes, array $args = []): array
 {
     file_put_contents($project . '/../probes-' . basename($project) . '.json', json_encode($probes));
     $env = ['PATH' => (string) getenv('PATH'), 'SPRYKER_PREFLIGHT_PROBES' => $project . '/../probes-' . basename($project) . '.json'];
-    $process = proc_open(array_merge([PHP_BINARY, __DIR__ . '/preflight.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/preflight.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
     fclose($pipes[2]);
@@ -106,7 +109,7 @@ $tmp = sys_get_temp_dir() . '/preflight_' . getmypid();
 $tmp = (string) realpath($tmp);
 
 // --- read-only by construction: every probe the script runs is a reading command ---
-$source = (string) file_get_contents(__DIR__ . '/preflight.php');
+$source = (string) file_get_contents(SCRIPT_DIR . '/preflight.php');
 preg_match_all("/pc_probe\\('([a-z-]+)', \\[([^\\]]+)\\]/", $source, $calls, PREG_SET_ORDER);
 $readOnly = ['docker -v', "docker ps", "docker volume ls", 'curl -s', 'df -Pk', 'git remote -v', 'git status', 'git show HEAD:', 'git log', 'git rev-list', 'git -C docker rev-parse', 'git -C docker tag --points-at'];
 $writers = [];

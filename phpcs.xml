@@ -18,4 +18,8 @@
         <exclude name="Spryker.Commenting.DocBlockReturnVoid.ReturnVoidMissing"/>
         <exclude name="Spryker.Commenting.DocBlockReturnVoid.ReturnMissingInInterface"/>
     </rule>
+
+    <!-- The tests of the plugin scripts and their fixtures are standalone scripts and copies of
+         project files, not module code. -->
+    <exclude-pattern>*/tests/plugins/*</exclude-pattern>
 </ruleset>

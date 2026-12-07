@@ -67,37 +67,37 @@ jobs:
               run: php tests/scripts/feature-install/feature-install.test.php
 
             - name: Refresher plan and run
-              run: php plugins/spryker-ai-dev-sdk/skills/spryker-refresher/scripts/refresh.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-refresher/scripts/refresh.test.php
 
             - name: Runtime environment, accounts and login
-              run: php plugins/spryker-ai-dev-sdk/skills/spryker-runtime/scripts/runtime.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-runtime/scripts/runtime.test.php
 
             - name: Import tools validate checks, boot log verdict
-              run: php plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts/validate.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts/validate.test.php
 
             - name: Project start pre-flight
-              run: php plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/preflight.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/preflight.test.php
 
             - name: Project start step bookkeeping
-              run: php plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/wizard-step.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/wizard-step.test.php
 
             - name: Known-traps lookup
-              run: php plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/pitfalls.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/pitfalls.test.php
 
             - name: Run folder of customization and bugfix runs
-              run: php plugins/spryker-ai-dev-sdk/skills/spryker-customization/scripts/run-log.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-customization/scripts/run-log.test.php
 
             - name: Debug instrumentation cleanup check
-              run: php plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/scripts/ai-debug-cleanup.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/scripts/ai-debug-cleanup.test.php
 
             - name: AI Dev SDK setup steps
-              run: php plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/scripts/setup.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/scripts/setup.test.php
 
             - name: Cypress migration steps
-              run: php plugins/spryker-ai-dev-sdk/skills/cypress-migration/scripts/migrate.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/cypress-migration/scripts/migrate.test.php
 
             - name: Project namespace registration and check
-              run: php plugins/spryker-ai-dev-sdk/skills/configure-codebase/scripts/namespace.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/configure-codebase/scripts/namespace.test.php
 
             - name: Harvest fetcher and editorial selection
               run: php tests/plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/scripts/harvest.test.php
@@ -118,7 +118,7 @@ jobs:
               run: php tests/plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/scripts/new-component.test.php
 
             - name: Stop guard, under both harnesses
-              run: php plugins/spryker-ai-dev-sdk/hooks/hooks.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/hooks/hooks.test.php
 
             - name: Both hook files declare the same hooks
               run: php bin/lint-hook-parity.php

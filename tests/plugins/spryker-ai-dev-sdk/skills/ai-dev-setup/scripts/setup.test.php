@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency tests for setup.php: a fixture project per case, every host probe replaced by a JSON file. No Docker, no network, no real project. Run: php scripts/setup.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/scripts';
+
+/** Zero-dependency tests for setup.php: a fixture project per case, every host probe replaced by a JSON file. No Docker, no network, no real project. Run: php tests/plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/scripts/setup.test.php */
 
 $failures = 0;
 $count = 0;
@@ -68,7 +71,7 @@ function run(string $project, array $args, ?array $probes = null): array
     $file = dirname($project) . '/probes.json';
     file_put_contents($file, json_encode($probes ?? probes($project)));
     $env = ['PATH' => (string) getenv('PATH'), 'SPRYKER_AI_DEV_SETUP_PROBES' => $file];
-    $process = proc_open(array_merge([PHP_BINARY, __DIR__ . '/setup.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/setup.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
     fclose($pipes[2]);
@@ -86,7 +89,7 @@ $tmp = sys_get_temp_dir() . '/ai_dev_setup_' . getmypid();
 $tmp = (string) realpath($tmp);
 
 // --- the script resolves its own path and needs no harness variable for it ---
-$source = (string) file_get_contents(__DIR__ . '/setup.php');
+$source = (string) file_get_contents(SCRIPT_DIR . '/setup.php');
 check('no plugin-root or skill-dir variable in the script', !str_contains($source, 'CLAUDE_PLUGIN_ROOT') && !str_contains($source, 'CLAUDE_SKILL_DIR'));
 preg_match_all("/as_probe\\('([a-z-]+)', \\[([^\\]]+)\\]/", $source, $calls, PREG_SET_ORDER);
 $known = ['claude mcp list', 'composer --version', 'composer outdated', '$sdk help', 'docker/sdk cli console'];

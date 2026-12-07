@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency tests for migrate.php: a fixture project and a fixture clone per case, every git call replaced by a JSON file. No Docker, no network, no npm, no real project. Run: php scripts/migrate.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/cypress-migration/scripts';
+
+/** Zero-dependency tests for migrate.php: a fixture project and a fixture clone per case, every git call replaced by a JSON file. No Docker, no network, no npm, no real project. Run: php tests/plugins/spryker-ai-dev-sdk/skills/cypress-migration/scripts/migrate.test.php */
 
 $failures = 0;
 $count = 0;
@@ -60,7 +63,7 @@ function run(string $project, array $args, array $git = []): array
     $file = dirname($project) . '/git-probes.json';
     $git += ['status' => ['out' => "!! tests/cypress-tests/\n"], 'check-ignore' => ['exit' => 1, 'out' => '']];
     file_put_contents($file, json_encode($git));
-    $process = proc_open(array_merge([PHP_BINARY, __DIR__ . '/migrate.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, ['PATH' => (string) getenv('PATH'), 'SPRYKER_CYPRESS_MIGRATION_PROBES' => $file]);
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/migrate.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, ['PATH' => (string) getenv('PATH'), 'SPRYKER_CYPRESS_MIGRATION_PROBES' => $file]);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
     fclose($pipes[2]);
@@ -78,7 +81,7 @@ $tmp = sys_get_temp_dir() . '/cypress_migrate_' . getmypid();
 $tmp = (string) realpath($tmp);
 
 // --- the script never runs composer or npm, and git only through the seam ---
-$source = (string) file_get_contents(__DIR__ . '/migrate.php');
+$source = (string) file_get_contents(SCRIPT_DIR . '/migrate.php');
 check('no composer, npm or npx process in the script', preg_match("/proc_open\\(\\s*\\[?\\s*'(composer|npm|npx)'/", $source) === 0 && substr_count($source, 'proc_open(') === 1);
 preg_match_all("/cm_git\\('([a-z-]+)', (?:array_merge\\()?\\['([a-z-]+)'/", $source, $calls, PREG_SET_ORDER);
 $gitCommands = array_values(array_unique(array_map(static fn (array $c): string => $c[2], $calls)));

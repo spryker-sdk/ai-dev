@@ -18,7 +18,7 @@
  * composer or npm: it prints the commands.
  *
  * Test seam: SPRYKER_CYPRESS_MIGRATION_PROBES names a JSON file that replaces every git call; see
- * migrate.test.php.
+ * tests/plugins/spryker-ai-dev-sdk/skills/cypress-migration/scripts/migrate.test.php.
  *
  * Exit codes: 0 good (nothing left to do in that mode); 1 findings, or work left; 2 the script could not
  * run (usage, no composer.json in the working folder, a source that is not there).

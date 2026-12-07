@@ -130,7 +130,7 @@ autoload, the skeletons), `seed` (the seed module from `templates/seed/`, and th
 whitelist lines, only when a module exists) and `check` (§ Verify, read-only). Edits are additive; a
 file of an unknown shape is listed for a hand edit, never guessed. The judgment edits stay with the
 model: the store helper, the `projectNamespaces` sweep, `test-autoload.php`, the frontend build, the
-lint configs. `scripts/namespace.test.php` covers it with a fixture project.
+lint configs. `tests/plugins/spryker-ai-dev-sdk/skills/configure-codebase/scripts/namespace.test.php` covers it with a fixture project.
 
 ## Output
 
