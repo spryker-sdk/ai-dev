@@ -16,7 +16,9 @@
  * sequences, BuildKit redraw frames, `\r` rewrites) with validate.php's log reader.
  *
  * Output: at most --limit entries (default 3, 0 = all), each with its section and the line that
- * matched; with more matches, all of them go to .ai-dev/pitfalls/match.md. No match prints
+ * matched; with more matches, all of them go to .ai-dev/pitfalls/match.md in the project root (the
+ * working folder, when it holds a composer.json); outside a project root every match is printed and no
+ * file is written. No match prints
  * "no match" and the section list, never the file.
  *
  * Exit codes: 0 a match or the section was found; 1 no match, or no such section; 2 usage, or a
@@ -43,7 +45,8 @@ Usage (from the project root):
 --log <file>    The same match, line by line, over a log file (for example .ai-dev/boot.log). The
                 log is cleaned first: ANSI sequences, BuildKit redraw frames and \r rewrites.
 --limit N       Entries printed (default 3, 0 = all). With more matches, all of them are written
-                to .ai-dev/pitfalls/match.md.
+                to .ai-dev/pitfalls/match.md in the project root (the working folder, when it
+                holds a composer.json). Outside a project root every match is printed, no file.
 --section       One section of pitfalls.md, by its heading or a unique part of it.
 --sections      The section headings with their entry counts.
 --file <path>   Another catalog in the same format (tests).
@@ -333,20 +336,23 @@ function pf_main(array $argv): int
         return 1;
     }
     $limit = max(0, (int) $options['limit']);
-    $shown = $limit === 0 ? $matches : array_slice($matches, 0, $limit);
+    $root = pf_project_root();
+    // Without a project root there is no place for the detail file: every match goes to the output.
+    $shown = $limit === 0 || $root === null ? $matches : array_slice($matches, 0, $limit);
     printf("%d %s in pitfalls.md%s:\n\n", count($matches), count($matches) === 1 ? 'entry matches' : 'entries match', count($shown) < count($matches) ? ', the first ' . count($shown) . ' below' : '');
     foreach ($shown as $match) {
         echo pf_format_match($match, $source) . "\n";
     }
-    if (count($shown) < count($matches)) {
+    if (count($shown) < count($matches) && $root !== null) {
         $detail = '';
         foreach ($matches as $match) {
             $detail .= pf_format_match($match, $source) . "\n";
         }
-        if (!is_dir(dirname(PF_DETAIL_FILE))) {
-            @mkdir(dirname(PF_DETAIL_FILE), 0777, true);
+        $path = $root . '/' . PF_DETAIL_FILE;
+        if (!is_dir(dirname($path))) {
+            @mkdir(dirname($path), 0777, true);
         }
-        if (@file_put_contents(PF_DETAIL_FILE, "# pitfalls.php matches for {$source}\n\n" . $detail) !== false) {
+        if (@file_put_contents($path, "# pitfalls.php matches for {$source}\n\n" . $detail) !== false) {
             printf("%d more: all %d entries are in %s\n", count($matches) - count($shown), count($matches), PF_DETAIL_FILE);
         } else {
             printf("%d more: run again with --limit 0\n", count($matches) - count($shown));
@@ -354,6 +360,14 @@ function pf_main(array $argv): int
     }
 
     return 0;
+}
+
+/** The project root: the working folder when it holds a composer.json, as preflight.php requires; else null. */
+function pf_project_root(): ?string
+{
+    $cwd = realpath((string) getcwd());
+
+    return $cwd !== false && is_file($cwd . '/composer.json') ? $cwd : null;
 }
 
 function pf_plain_section(string $text): string

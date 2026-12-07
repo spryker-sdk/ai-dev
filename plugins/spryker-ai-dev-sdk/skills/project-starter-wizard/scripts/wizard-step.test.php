@@ -23,9 +23,9 @@ const FIXTURES = __DIR__ . '/fixtures/wizard-step';
 /**
  * @return array{0: int, 1: string} exit code, combined output
  */
-function step(string $project, array $args, string $gate = 'ok'): array
+function step(string $project, array $args, string $gate = 'ok', array $extraEnv = []): array
 {
-    $env = ['PATH' => (string) getenv('PATH'), WS_VALIDATE_ENV => FIXTURES . '/fake-validate.php', 'FAKE_GATE' => $gate, 'HOME' => $project];
+    $env = ['PATH' => (string) getenv('PATH'), WS_VALIDATE_ENV => FIXTURES . '/fake-validate.php', 'FAKE_GATE' => $gate, 'HOME' => $project] + $extraEnv;
     $process = proc_open(array_merge([PHP_BINARY, __DIR__ . '/wizard-step.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -128,6 +128,7 @@ file_put_contents($b . '/src/Pyz/Yves/Theme/main.scss', "a { color: blue; }\n");
 file_put_contents($b . '/.ai-dev/design-acceptance.md', "home: ok\n");
 touch($b . '/.ai-dev/design-acceptance.md', time() - 600);
 touch($b . '/src/Pyz/Yves/Theme/main.scss', time() - 60);
+step($b, ['start', 'boot-and-verify']); // a done row is reopened with start before the next done
 [$code, $out] = step($b, ['done', 'boot-and-verify']);
 check('a style edit newer than the design acceptance: in-progress (out of date)', $code === 1 && str_contains($out, 'design acceptance out of date'));
 touch($b . '/.ai-dev/design-acceptance.md', time() - 30);
@@ -139,8 +140,32 @@ touch($b . '/.ai-dev/design-acceptance.md', time());
 [$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
 check('--hosts-declined with a current acceptance: the terminal state', $code === 0 && str_contains(row($b, 'boot-and-verify'), '| done (browser ACs BLOCKED — /etc/hosts declined) |') && str_contains(runlog($b), 'STEP 8 boot-and-verify | END done (browser ACs BLOCKED — /etc/hosts declined)'));
 check('boot-and-verify gate is strict', str_contains((string) file_get_contents($b . '/.ai-dev/evidence/boot-and-verify.md'), 'gate --strict`'));
-[$code, $out] = step($b, ['done', 'configure-services']);
-check('a step with no gate and no file check: done, the evidence says so', $code === 0 && str_contains((string) file_get_contents($b . '/.ai-dev/evidence/configure-services.md'), 'No gate and no file check'));
+[$code, $out] = step($b, ['done', 'cypress-migration']);
+check('a step with no gate and no file check: done, the evidence says so', $code === 0 && str_contains((string) file_get_contents($b . '/.ai-dev/evidence/cypress-migration.md'), 'No gate and no file check'));
+
+// --- a row that is not open ---
+$c = project('closed');
+$before = (string) file_get_contents($c . '/.ai-dev/project-setup.md');
+[$code, $out] = step($c, ['done', 'brand-project', '--outcome', 'x']);
+check('done on a skipped row: refused, exit 2, nothing written', $code === 2 && str_contains($out, 'refused') && file_get_contents($c . '/.ai-dev/project-setup.md') === $before && !file_exists($c . '/.ai-dev/run.log') && !file_exists($c . '/.ai-dev/evidence/brand-project.md'));
+[$code] = step($c, ['done', 'configure-services']);
+[$code2, $out] = step($c, ['done', 'configure-services']);
+check('done on a row that is done: exit 0, "already done", no second END line, no second evidence block', $code === 0 && $code2 === 0 && str_contains($out, 'already done') && substr_count(runlog($c), 'configure-services | END') === 0 && !file_exists($c . '/.ai-dev/evidence/configure-services.md'));
+[$code] = step($c, ['done', 'define-stores']);
+[$code2] = step($c, ['done', 'define-stores']);
+check('a second done after a first one: one END line, one evidence block', $code === 0 && $code2 === 0 && substr_count(runlog($c), 'define-stores | END') === 1 && substr_count((string) file_get_contents($c . '/.ai-dev/evidence/define-stores.md'), 'wizard-step done define-stores') === 1);
+
+// --- timestamps in local time, as run-log.php writes them (TZ, else the system zone, else php.ini) ---
+$z = project('zone');
+step($z, ['start', 'project-data'], 'ok', ['TZ' => 'Pacific/Kiritimati']);
+step($z, ['done', 'project-data'], 'ok', ['TZ' => 'Pacific/Kiritimati']);
+$stamps = [];
+preg_match_all('/^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]/m', runlog($z), $m);
+$stamps = array_merge($stamps, $m[1]);
+preg_match_all('/^## (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) — wizard-step/m', (string) @file_get_contents($z . '/.ai-dev/evidence/project-data.md'), $m);
+$stamps = array_merge($stamps, $m[1]);
+$inZone = static fn (string $stamp): bool => abs((new DateTimeImmutable($stamp, new DateTimeZone('Pacific/Kiritimati')))->getTimestamp() - time()) < 300;
+check('run.log and evidence timestamps are in the TZ zone', count($stamps) === 3 && array_filter($stamps, $inZone) === $stamps);
 
 // --- start, note, resume ---
 $s = project('modes');
