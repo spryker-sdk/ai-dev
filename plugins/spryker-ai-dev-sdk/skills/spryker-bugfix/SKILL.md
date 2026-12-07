@@ -46,8 +46,9 @@ companion files in this directory:
 - [stages.md](stages.md) — complete per-step instructions (Steps 0–12) + the stage→skill quick map.
   **Read the relevant § before executing each step below.**
 - [reference.md](reference.md) — the run-lean context discipline (`$BUGFIX_DIR`, State Object),
-  operating principles, the decision & question log, and the red-flags list. **Read it once at the
-  start of every run, before Step 0.**
+  operating principles, the decision & question log, and the red-flags list. **At the start of every
+  run, before Step 0, read § Run lean — the orchestrator is a coordinator, not a worker, § Operating
+  principles and § The decision & question log.**
 
 **Locations.** `<RUN-LOG>` is `<skill-dir>/../spryker-customization/scripts/run-log.php`, where
 `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded.
