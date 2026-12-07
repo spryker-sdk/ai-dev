@@ -115,19 +115,7 @@ Combine Signals A and B:
 
 ### Update flow
 
-Create `$SETUP_DIR` + `run.log` (see "Run logging" above) and record the harness and mode decisions before jumping to Step 5.
-
-When in update flow, **skip Requirements / Preflight / Step 1 / Step 2 / Step 3 / Step 4 entirely**. Jump straight to Step 5, but apply these overrides:
-
-- The user is **refreshing**, not installing for the first time. Frame the prompts that way. Suggested phrasing for the instructions file: *"Refresh the project instructions file from the bundled content in `vendor/spryker-sdk/ai-dev/data/`? Choose overwrite (replace), merge (append missing sections), or skip."* For the rules: *"Refresh the rules folder from the bundled rule set? Choose overwrite (replace same-named files), merge (only add missing files), or skip."*
-- The recommended default in update flow is **overwrite** (the user explicitly asked to refresh). Still ask for confirmation — never overwrite silently. But say "Default: overwrite — confirm with y, or pick merge / skip" rather than the conservative onboarding default of "keep yours".
-- If the user wants the *latest from `master`* rather than what Composer has installed, instruct them to run `composer update spryker-sdk/ai-dev` first; the bundled content under `vendor/spryker-sdk/ai-dev/data/` will then reflect the new version. The skill itself only copies what's on disk — it does not fetch from GitHub.
-- If the project instructions file does **not** exist when update flow runs, tell the user this looks like a first-time install and ask whether to switch to onboarding. Do not silently install.
-- If the rules folder does not exist or is empty when update flow runs, same handling.
-- **Artifact 3 is refreshed in update flow too, when the project's own hooks folder for this SDK exists** (a setup install; a plugin install gets the guard from the plugin). Re-copy `hooks/guard-stop.php` and `hooks/lib.php`, and **diff the stop-guard entry of `hooks/settings.example.json` against the project's harness settings file** — report a matcher or command that is missing or different in the project, and offer to add it. Any other file in that folder, and any settings hook entry pointing at one, is outside this artifact: list them for the person to remove.
-- The Final report in update flow only mentions which artifacts were refreshed (or skipped) and the bundled version copied from (e.g. `from vendor/spryker-sdk/ai-dev 0.5.0`). Skip the "what was installed (package + version)" and "MCP server registered" lines — those steps did not run.
-
-After Step 5 completes in update flow, **stop**. Do not run anything else in this file.
+When the mode is update, read `references/update-flow.md` before you start: it names the steps to skip and the overrides for Step 5.
 
 ### Rules-only flow
 
@@ -150,21 +138,7 @@ This onboarder **requires both Composer and a running `docker/sdk` environment**
 
 Before doing anything else, verify both are available and functional: the `requirements:` line of `php <SETUP> detect` (Composer on `PATH` and its version; `docker/sdk` present and `docker/sdk help` runs). If either is missing or not running, stop the onboarder, tell the user clearly what is missing and ask them to remedy it before you continue — and offer the **rules-only flow**, which needs neither. **Do not start the containers or install Composer for the user** — these are state-changing on their machine and outside the scope of "onboard the SDK".
 
-### Composer
-
-- If `composer` is not on `PATH`, ask the user: *"Composer is required for onboarding but is not installed (or not on PATH). Please install Composer (https://getcomposer.org/) or activate it in your shell, then re-run me — or I can install just the Spryker coding rules now, which needs neither Composer nor Docker. Which do you want?"* — stop or switch to rules-only flow on their answer.
-- If the version is older than Composer 2.x, mention it and ask whether to continue (most Spryker tooling assumes Composer 2). Do not auto-upgrade Composer.
-- If `composer` is the project-internal wrapper invoked via `docker/sdk cli composer`, that is fine — just note it in the one-line preflight report and prefer the `docker/sdk cli composer` form in Step 1.
-
-### `docker/sdk` is run and reachable
-
-A `docker/sdk` *file* on disk is not enough — the environment behind it must be up. When the line says `docker/sdk: present, docker/sdk help fails`, the environment is not up. Tell the user:
-
-> "`docker/sdk` is present but does not appear to be running. This onboarder needs the container stack up to generate transfers, list consoles, and run the MCP server. Please run `docker/sdk up` (and any environment-specific bootstrap) in another terminal, then tell me to continue."
-
-Then stop and wait. Do **not** run `docker/sdk up` yourself — it starts long-running local services and is the user's call.
-
-If `docker/sdk` does not exist at all in the project root, ask the user where their Spryker development environment lives. The onboarder can in principle adapt to a non-`docker/sdk` workflow, but only with explicit guidance — stop and ask rather than guessing. Offer the rules-only flow as the alternative that works regardless.
+When the `requirements:` line names a missing Composer, a Composer older than 2.x, a `docker/sdk cli composer` wrapper, or a `docker/sdk` that is missing or not running, read `references/requirements.md` before you answer the user.
 
 Only proceed past this section once both Composer and `docker/sdk` checks pass (or the user has explicitly waived a check with full awareness of the consequences).
 
@@ -232,33 +206,14 @@ First decide the **scope**, then pick the branch:
 
 A stale duplicate may shadow the new entry: flag it to the user and ask whether to remove it (the line gives the `mcp remove` command).
 
-### Branch A — Claude Code (harness = `claude`)
+### Register for the harness
 
-Run the `claude mcp add "<name>" -- "<project>/docker/sdk" console ai-dev:mcp-server -q` command that the `mcp` mode prints, with the literal name and path filled in (for `/Users/alice/work/b2b-demo-marketplace` the server name is `b2b-demo-marketplace`). It writes the user-level config, outside the project, so the script never runs it. Then run the `mcp` mode again: the entry must appear. If it does not, show the user the detail file.
+Read the file for the harness from Step 0, and only that file:
 
-### Branch B — GitHub Copilot CLI (harness = `copilot`)
-
-Same shape, same name, same mandatory `-q`: run the `copilot mcp add …` command the `mcp` mode prints, then run the mode again.
-
-### Branch C — project-scoped `.mcp.json` (offered to both, recommended for shared repos)
-
-`php <SETUP> mcp --harness <h> --write project` adds the entry to `.mcp.json` at the project root (`mcpServers` key, command `docker/sdk`, args `console ai-dev:mcp-server -q`). Both Claude Code and Copilot CLI read it, so one file covers a mixed team. Other entries of an existing file are kept; a different entry under the same name is refused and both are shown. Without `--write` the mode shows the planned entry: show it to the user first.
-
-The name is the project root folder name, as everywhere else. (`--name spryker-ai-dev` is an acceptable fixed alternative when the team would rather not depend on the folder each developer clones into — the file is project-scoped, so the two cannot collide across checkouts. Ask the user which they want before writing.)
-
-The relative `command` resolves against the project root, which is what both CLIs use as the working directory. **If it does not resolve** — the harness was started elsewhere, or the file is consumed from a different working directory — add `--absolute` (the command becomes `<project>/docker/sdk`).
-
-Because this file lands in the team's diff, ask before creating it.
-
-### Branch D — VS Code (harness = `vscode`)
-
-VS Code reads `.vscode/mcp.json`, which uses a **`servers`** key rather than `mcpServers`: `php <SETUP> mcp --harness vscode --write vscode`.
-
-**`.vscode/mcp.json` is NOT read by Copilot CLI**, and `.mcp.json` is not read by VS Code. A developer who uses both needs **both** files. Say so explicitly when the harness is `vscode`, and offer to write `.mcp.json` as well.
-
-### Branch E — Copilot cloud agent
-
-MCP servers for the Copilot coding agent are configured in the **repository's Copilot coding agent settings on GitHub**, not on any developer's machine — repository *Settings → Copilot → Coding agent → MCP configuration*. Point the user at it; do **not** try to automate it from here. Note also that the cloud agent has no `docker/sdk` environment of its own, so this server is only useful there if the repository provides one.
+- `claude` → `references/mcp-claude.md` (Branch A).
+- `copilot` → `references/mcp-copilot.md` (Branch B; Branch E for the Copilot cloud agent).
+- `vscode` → `references/mcp-vscode.md` (Branch D).
+- Project scope (`.mcp.json`), for every harness → `references/mcp-project-file.md` (Branch C).
 
 ### Important — session restart required
 
@@ -281,12 +236,7 @@ If it exits 1, surface the failure and stop — do not silently continue. This c
 
 It runs `docker/sdk cli console` and expects exactly two `ai-dev:*` commands — `ai-dev:setup` and `ai-dev:mcp-server`. If one is missing, check Step 2 — the console is not wired (or wired behind a `class_exists()` guard that is failing because the class is actually unavailable, which points back to Step 1). If it reports `ai-dev:generate-prompts`, an outdated wiring is still in place — flag it and offer to remove. It then checks the MCP entry named after the project root folder (`--name` for another name): `connected` at user level (`configured` under Copilot CLI, which has no health status), or present in `.mcp.json` / `.vscode/mcp.json`, which must parse — the CLI list commands only show a project file once a session has loaded it.
 
-If Step 3 deferred a previously-failing entry, this is the moment to re-check it:
-
-- **Now connected** → success. The earlier failure was a downstream symptom of Step 1/2 not having run yet. Report `MCP server <name> recovered after Step 1+2 completed` and continue.
-- **Still failing** → only now ask the user whether to run the harness's `mcp remove <name>` and re-register. Capture and surface the exact error string from the list output so the user can see what's broken. The most common remaining causes are (a) `docker/sdk` not actually running, (b) the consoles in Step 2 wired in a file that isn't the leaf override (see Step 2's "Override detection" block), or (c) an unrelated MCP transport problem.
-
-A listed-but-failing entry is not a pass — surface the error and stop until the user decides.
+When Step 3 deferred a failing entry, read `references/mcp-failing-entry.md` before you report this step.
 
 
 ## Step 5 — Install artifacts one by one (with user consent per artifact)
@@ -315,33 +265,7 @@ When the console is not available, the fallback is the **sync script** below, fo
 
 **Auto mode does NOT bypass Step 5 prompts.** Each artifact decision is a separate consent. Overwriting an existing custom instructions file or replacing files in the rules folder is a destructive action; ask even when the harness is otherwise configured for autonomous execution. (Adding a missing instructions file or populating an empty rules folder is not destructive — those can proceed on a clear yes/no.)
 
-### How the bundled content is delivered
-
-Source-of-truth content for both artifacts lives in the package install at `vendor/spryker-sdk/ai-dev/`:
-
-- `vendor/spryker-sdk/ai-dev/data/agents/AGENTS.example.md` — the bundled project instructions template
-- `vendor/spryker-sdk/ai-dev/plugins/spryker-ai-dev-sdk/rules/*.md` — the bundled rule files, in their untransformed source form
-
-The package also ships an interactive console command — `docker/sdk cli console ai-dev:setup` — that walks through copying these into the project. **Prefer `ai-dev:setup` when it exists** so the package owns the placement logic. Some package versions do not ship it, or ship one that prompts in a way that doesn't fit the agent's per-artifact consent flow. Then fall back per the rule above: `cp` for `claude`, the sync script for `copilot` and `vscode`.
-
-### Resolve the bundled-content source
-
-`php <SETUP> instructions` reads the template from the project's own vendor folder (`config.vendor-dir` of `composer.json`, default `vendor/`), and exits 2 when the package is not installed. This is the source for the **project instructions file** only.
-
-Two sources, and they are not interchangeable:
-
-- **The instructions file** comes from the project's own `vendor/spryker-sdk/ai-dev/data/`. Never read it from `<plugin-root>`: that directory belongs to whichever project the harness
-  happened to load the plugin from, which may be a *different* project on this machine.
-- **The rules** ship inside the plugin, at `<plugin-root>/rules/`, and
-  are installed by `<plugin-root>/scripts/sync-rules.sh` (Artifact 2). That is the correct source for
-  them, and it is why the rules work before Composer has ever run. `<plugin-root>` is the parent of
-  the `skills/` folder in the path reported as `Base directory for this skill:`.
-
-Skills are out of scope for the onboarder. They load automatically through the plugin mechanism in both harnesses (the `spryker-ai-dev-sdk` plugin) and require no project-level copying.
-
-### On pinning
-
-Files copied from `vendor/spryker-sdk/ai-dev/data/` are pinned to `composer.lock` (whatever version Composer installed). They do not auto-refresh against `master`. If the user wants newer artifacts, they should run `composer update spryker-sdk/ai-dev` first, then re-run this skill in update flow.
+Read `references/bundled-content.md` when `php <SETUP> instructions` exits 2, before you copy an artifact by any means other than the console, `php <SETUP> instructions` or `sync-rules.sh`, and when the person asks where the content comes from or how to get newer content.
 
 ### Pre-check — what is already in place
 
@@ -354,15 +278,7 @@ Inspect the project so each per-artifact prompt below can include the current st
 
 Three cases from the `instructions` mode. `<instructions-file>` is the value from the table (`CLAUDE.md`, or `.github/copilot-instructions.md`). Each `--apply` runs only after the user's answer.
 
-**Case A — `absent`.** Ask: *"Add `<instructions-file>` to the project from the bundled template?"* If yes: `--apply copy` (it creates the parent folder).
-
-**Case B — `a bundled install`** (the first 10 lines match the bundled file → user previously installed it; `same as the bundled template` needs nothing). Ask: *"`<instructions-file>` looks like a previous bundled install. Overwrite with the current bundled version, or keep as-is?"* On overwrite: `--apply overwrite`.
-
-**Case C — `custom`** (project-specific content not from the bundled template; the line lists the bundled `#` and `##` sections it lacks). Offer THREE choices, not two:
-
-1. **Keep mine (skip)** — leave the file untouched.
-2. **Overwrite with bundled** (`--apply overwrite`) — replace; the user's custom content is lost. Recommend this only when the user explicitly says they want a clean reset.
-3. **Merge** (`--apply merge`) — recommended default. Appends the whole bundled sections the file lacks at its end, under a `# Spryker AI Dev — bundled additions` divider; prose paragraphs and existing sections are not touched. Surface the list of appended sections (the script prints it) so the user can review.
+Read the paragraph for the case the mode printed (Case A `absent`, Case B `a bundled install`, Case C `custom`) in `references/artifact-instructions-file.md` before you ask.
 
 ### Artifact 2 — Spryker coding rules (may already be installed)
 
@@ -371,29 +287,7 @@ Three cases from the `instructions` mode. `<instructions-file>` is the value fro
 - **The folder already holds the rule files** → the rules are installed. **Skip this artifact.** Report: `rules: already installed (<N> files in <rules folder>) — skipped`. Do not ask a question the user has nothing to decide.
 - **The folder is missing or empty** → offer to install.
 
-**To install or refresh**, run the script — never a plain `cp`, which skips the frontmatter transform:
-
-```bash
-<plugin-root>/scripts/sync-rules.sh --target "$(pwd)" --harness <claude|copilot>
-```
-
-`<plugin-root>` is the plugin directory holding this skill — the parent of the `skills/` folder in the path reported as `Base directory for this skill:` when this skill loaded. Substitute the literal absolute path. Pass `--harness claude` for Claude Code, `--harness copilot` for both Copilot CLI and VS Code.
-
-What the script guarantees, so you can describe it accurately when asking:
-
-- It **never overwrites a rule file a human has edited** — it compares each file against the sha recorded in the manifest, and files that differ are preserved and reported.
-- To deliberately replace an edited rule with the bundled version, the user has to ask for it, and
-  the flag is `--discard-local-edits`. Never pass that flag unless they did.
-- It writes exactly what the console writes: `name`/`description` dropped for every harness, plus `paths` → `applyTo` (unscoped rules default to `applyTo: "**"`) for `copilot` and `vscode`.
-- It prints one summary line: how many were added, refreshed, and left untouched. Put that line in `run.log` and in the report.
-
-Ask before running it: *"Install the Spryker coding rules into `<rules folder>`? Locally edited rule files are preserved."* If the user says the rules should not be installed at all, tell them about the per-project opt-out — create `.ai-dev/no-rules-sync` in the project root and the session-start hook stops touching this project.
-
-When the console command is available and the user prefers it, `docker/sdk cli console ai-dev:setup` does the same transform and is equally correct; check what it offers first:
-
-```bash
-docker/sdk cli console ai-dev:setup --help 2>&1 | head -20
-```
+When the folder is missing or empty, or the person asked to refresh the rules, read `references/artifact-rules.md` before you ask: the command, what it guarantees, and the question to ask.
 
 ### Artifact 3 — Stop guard + permission rules (permissions only on a plugin install)
 
@@ -401,10 +295,7 @@ docker/sdk cli console ai-dev:setup --help 2>&1 | head -20
 
 The `permissions` block is Claude Code's format. Under Copilot there is no equivalent project file to merge it into, so on `copilot` or `vscode` state that the guard comes from the plugin and skip the permissions offer.
 
-- **`Stop` hook (`guard-stop.php`)** — while a wizard state file (`.ai-dev/project-setup.md` or `.ai-dev/demo-prep.md`) has `run_mode: autonomous` and its Steps table still has a row that is not `done`/`skipped`, the agent cannot end its turn; the turn may end on a question only the person can answer, a `NEEDS YOU:` line, or a structured question to the user.
-- **`permissions`** — `deny` for `sudo`/`docker volume rm`/`docker system prune`/`git push`, and no `ask` rules. `rm`, `python3`/`python`, `magick`, the browser JavaScript tools and the rebuild verbs (`docker/sdk reset|clean-data|up`) are under `allow`; the skills state when the agent uses them (delete only files git can restore or that the run created; `validate.php gate` before a rebuild or `data:import`; ask before a rebuild on a project with real data). A blanket `Bash(docker/sdk:*)` allowlist lets an agent consume hours of rebuild time unprompted.
-
-Install = copy `hooks/guard-stop.php` and `hooks/lib.php` from the SDK (source: the plugin checkout, or `vendor/spryker-sdk/ai-dev/plugins/spryker-ai-dev-sdk/hooks/` when vendored) into the harness's project hooks folder under a `spryker-ai-dev-sdk/` subfolder, and **merge** the stop-guard entry and the `permissions` block of `hooks/settings.example.json` into the harness settings file — never overwrite an existing settings file (show the diff, append the blocks with the file edit tool). Requires host `php` (the hook exits silently without it). Installed skill copies in the harness's skills folder are not edited, in this skill or later; a skill improvement goes to `.ai-dev/skill-improvement-log.md`.
+Before you offer any part of this artifact, read `references/artifact-stop-guard.md`: the one-line explanation of each part, and the install steps.
 
 ### Rules for running this step as a whole
 - Ask in the order above (agents file → rules → Stop hook + permissions). Do not batch the questions into one combined prompt — each artifact is a separate decision.
@@ -418,31 +309,8 @@ Install = copy `hooks/guard-stop.php` and `hooks/lib.php` from the SDK (source: 
 
 ## Final report
 
-In **3–5 lines** tell the user:
-
-- The harness that was detected or chosen, since every path below depends on it.
-- What was installed (package + version).
-- Which file was edited and how many consoles were added (state the *actual* file edited — Pyz or the project-namespace override).
-- That the MCP server is registered under the project root folder name (state the actual name used) and in which scope (the harness's user-level config, `.mcp.json`, or `.vscode/mcp.json`).
-- The outcome of Step 5 — list each artifact (the project instructions file, the rules, the stop guard + permissions) with one of: `added`, `overwritten`, `merged: <description of what was appended>`, `skipped (user declined)`, `skipped (already present)`, or `failed: <one-line reason>`. Name the actual paths written.
-- ALWAYS highlight that the user must **restart their session** for the Spryker MCP tools to become available — Claude Code: `/exit` and reopen; GitHub Copilot CLI: quit and restart; VS Code: reload the window. The running session will not pick them up automatically.
-- Name what **this run** changed, and say it needs nothing from the user: tracked `composer.json`, `composer.lock`, the `ConsoleDependencyProvider.php` actually edited, plus `.mcp.json` if one was written; untracked project instructions file, rules folder, `.ai-dev/`. **These are expected install artifacts and every skill tolerates them uncommitted — `project-starter-wizard` included, which recognises this exact shape and proceeds.** Committing them is optional housekeeping, not a step: mention it only in passing, and only alongside `.ai-dev/` in `.gitignore` (it is per-run log state). Never imply anything is blocked until they commit.
-- Recommend where to go next, so the entry points are known — name them, never start them. Do **not** invoke, launch, or auto-continue into any of these skills; the user chooses if and when to run one.
-  - New project from a demoshop clone → `/spryker-ai-dev-sdk:project-starter-wizard` is the recommended next skill.
-  - Feature work on an existing project → `/spryker-ai-dev-sdk:spryker-customization` (from a PRD or acceptance criteria), or `/spryker-ai-dev-sdk:product-requirement-document` first when there is no spec yet.
-  - Mention that the Spryker MCP tools only exist after the **session restart** above.
-- Suggest setup improvements:
-  - A PHP Language Server plugin for the harness in use — for Claude Code, `php-lsp@claude-plugins-official` (https://github.com/anthropics/claude-plugins-official/blob/main/plugins/php-lsp/README.md); for VS Code, the PHP Intelephense or PHP Tools extension.
-  - Setup MCP server for Context7 to work with Spryker documentation https://docs.spryker.com/docs/dg/dev/ai/ai-assistants/context7-mcp-server
-- As the **last line**, the absolute path to the run log (`$SETUP_DIR/run.log`), so the user can audit
-  what ran, what was skipped, and why.
-
-Do **not** print a long summary or restate the steps. The user can read the diff.
+Read `references/final-report.md` before you write the final report, and follow it. In update flow, `references/update-flow.md` states what the report leaves out.
 
 ## What to refuse / escalate
 
-- If the harness cannot be determined and the user cannot say which one they are using, stop. Do not guess a layout and write files — a wrong guess puts valid content at paths nothing reads.
-- If `composer require` fails due to a version conflict, surface the conflict — do **not** force-install with `--ignore-platform-reqs` or `-W` without asking.
-- If `ConsoleDependencyProvider.php` is missing or has a structure you cannot safely parse, stop and ask the user where to wire the commands. Do not invent a new file.
-- If the harness's `mcp add` subcommand is unavailable (an older CLI, or a harness without one), tell the user and offer the project-scoped entry from Step 3 Branch C (the `mcp` mode shows it; `--write project` writes it) instead of failing silently.
-- If the only thing blocking progress is a missing Composer or a `docker/sdk` environment that is not up, offer the **rules-only flow** rather than stopping flat — it delivers the coding rules without either.
+When the harness stays unknown, `composer require` fails, `ConsoleDependencyProvider.php` is missing or cannot be parsed, the harness has no `mcp add`, or Composer or `docker/sdk` blocks progress, read `references/escalation.md` before you continue.
