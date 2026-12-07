@@ -22,7 +22,9 @@
  *   (rehearsal), the handover report (demo-run-sheet); 3. appends the gate command, its output and
  *   the file checks to .ai-dev/evidence/<step>.md; 4. sets the row: `done` only when every check
  *   passed, else `in-progress (<what is left>)`; 5. on `done`, appends the `| END` line to
- *   .ai-dev/run.log; 6. prints the verdict, the evidence file and the next open step.
+ *   .ai-dev/run.log; 6. prints the verdict, the evidence file and the next open step. A `skipped` row
+ *   is refused (exit 2, nothing written); a `done` row is left as it is (exit 0, nothing written) —
+ *   `start` reopens a step.
  * start: the row becomes `in-progress`; appends `| START run_mode=<mode>` to run.log.
  * note: the row becomes `in-progress` with the note (an interrupted run resumes from it).
  * resume: appends the `RESUME` line to run.log and prints the run mode, whether the answers are
@@ -31,11 +33,16 @@
  * "Current" design acceptance: newer than every changed template or style file and than the last
  * rebuild log (.ai-dev/boot.log, .ai-dev/reset.log).
  *
- * Exit codes: 0 done / recorded; 1 a check failed (the row is in-progress), or resume found no
- * confirmed answer set; 2 usage, no state file, no such row, or validate.php not found.
+ * Timestamps are local time (local-time.php): TZ, else the system zone, else php.ini.
+ *
+ * Exit codes: 0 done, already done, or recorded; 1 a check failed (the row is in-progress), or resume
+ * found no confirmed answer set; 2 usage, no state file, no such row, a skipped row, or validate.php not
+ * found.
  */
 
 declare(strict_types=1);
+
+require_once __DIR__ . '/local-time.php';
 
 const WS_STATE_FILES = ['.ai-dev/project-setup.md', '.ai-dev/demo-prep.md'];
 const WS_RUN_LOG = '.ai-dev/run.log';
@@ -82,13 +89,18 @@ done      In this order: runs validate.php gate (define-stores, demo-run-sheet) 
           --outcome: the one-line result for the note and the END line. --deviations: the
           Deviations text of the END line. --hosts-declined: the terminal state
           `done (browser ACs BLOCKED — /etc/hosts declined)` (the verifier report is still required).
+          A `skipped` row is refused (exit 2); a `done` row is left as it is (exit 0). Both write
+          nothing; `start` reopens a step.
 start     The row becomes `in-progress`; appends `| START run_mode=<mode>` to run.log.
 note      The row becomes `in-progress` with the note.
 resume    Appends the RESUME line to run.log; prints the run mode, whether answers_confirmed_at is
           set, the first step that is not done or skipped with its note, and the follow-ups count.
 
-Exit codes: 0 done or recorded; 1 a check failed (the row is in-progress), or resume found no
-answers_confirmed_at; 2 usage, no state file, no such row, validate.php not found.
+Timestamps (run.log, evidence) are local time: TZ, else the system zone, else php.ini.
+
+Exit codes: 0 done, already done, or recorded; 1 a check failed (the row is in-progress), or resume
+found no answers_confirmed_at; 2 usage, no state file, no such row, a skipped row, validate.php not
+found.
 
 HELP;
 
@@ -510,6 +522,17 @@ function ws_done(string $root, string $step, array $options): int
     [$state, $number] = $found;
     $row = $state['rows'][$number];
     $key = $row['key'];
+    $word = ws_status_word($row['status']);
+    if ($word === 'skipped') {
+        fwrite(STDERR, "refused: {$state['rel']} row `{$row['step']}` is `{$row['status']}` — a skipped step is not closed with done; nothing written\n");
+
+        return 2;
+    }
+    if ($word === 'done') {
+        echo "already done: {$state['rel']} row `{$row['step']}` = {$row['status']} — nothing written\n";
+
+        return 0;
+    }
     $left = [];
     $evidence = [];
     $gateSummary = null;
@@ -660,6 +683,7 @@ function ws_resume(string $root, array $options): int
  */
 function ws_main(array $argv): int
 {
+    lt_use_local_timezone();
     $args = array_slice($argv, 1);
     if ($args === [] || array_intersect($args, ['--help', '-h', 'help']) !== []) {
         echo WS_HELP;
