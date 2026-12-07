@@ -183,7 +183,7 @@ doesn't take them with it.
   paths, locator convention, npm scripts, and CI job names — plus an executable quality gate (tests
   pass, lint/format clean, no raw `cy.get()` outside page objects, no positional/XPath selectors,
   deterministic setup/cleanup, specific assertions).
-- A 10-item acceptance checklist at the end of `SKILL.md`, the removal criteria carrying the greps
+- A 10-item acceptance checklist in `references/final-checklist.md`, the removal criteria carrying the greps
   that prove them.
 
 ## Related references
