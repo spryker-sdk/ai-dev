@@ -98,3 +98,45 @@ plugins/spryker-ai-dev-sdk/skills/spryker-customization/references/delegation.md
 plugins/spryker-ai-dev-sdk/skills/cypress-migration/SKILL.md|Claude|1
 plugins/spryker-ai-dev-sdk/skills/cypress-migration/README.md|Claude|1
 plugins/spryker-architecture/skills/architecture-prep/references/preview.md|Claude|1
+
+# --- Background shell commands of the boot steps -----------------------------
+# The boot steps name the Claude Code argument for a background command. The count pins the
+# current uses; a new use fails the lint and gets a review.
+plugins/spryker-ai-dev-sdk/skills/boot-and-verify/README.md|run_in_background|2
+plugins/spryker-ai-dev-sdk/skills/boot-and-verify/SKILL.md|run_in_background|3
+plugins/spryker-ai-dev-sdk/skills/boot-and-verify/references/iteration-ladder.md|run_in_background|1
+plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/references/tooling-discipline.md|run_in_background|1
+
+# --- The "Locations" paragraphs: where the skill folder is ------------------
+# The paragraph quotes the header that Claude Code prints when it loads a skill. The count pins
+# the current uses; a new use fails the lint and gets a review.
+plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/SKILL.md|Base directory for this skill|2
+plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/references/artifact-rules.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/references/bundled-content.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/boot-and-verify/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/code-review/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/codecept-functional/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/configure-codebase/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/cypress-migration/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/data-import/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/demo-prep-wizard/SKILL.md|Base directory for this skill|2
+plugins/spryker-ai-dev-sdk/skills/project-data/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/propel-schema/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/spryker-bugfix/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/spryker-customization/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/spryker-feature-install/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/spryker-profiler/README.md|Base directory for this skill|2
+plugins/spryker-ai-dev-sdk/skills/spryker-profiler/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/spryker-refresher/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/spryker-runtime/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/README.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/static-validation/README.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/static-validation/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/SKILL.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/yves-twig-integration/SKILL.md|Base directory for this skill|1
+plugins/spryker-architecture/skills/architecture-prep/SKILL.md|Base directory for this skill|1
+plugins/spryker-architecture/skills/architecture-prep/references/preview.md|Base directory for this skill|1

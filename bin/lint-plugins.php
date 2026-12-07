@@ -8,19 +8,53 @@
 
 /**
  * Validates the plugin marketplace so that both Claude Code and GitHub Copilot can install it:
- * manifests, skill and agent frontmatter, and harness-specific wording inside skill bodies.
+ * manifests, skill and agent frontmatter, harness-specific wording inside skill bodies, and the
+ * size limits that keep the skill listing and the loaded skills inside the harness budgets.
  *
  * Usage:
- *   php bin/lint-plugins.php             Report errors (exit 1) and warnings (exit 0).
- *   php bin/lint-plugins.php --strict    Treat warnings as errors too.
+ *   php bin/lint-plugins.php                      Report errors (exit 1) and warnings (exit 0).
+ *   php bin/lint-plugins.php --strict             Treat warnings as errors too.
+ *   php bin/lint-plugins.php --print-allowances   Print the size allowances and the harness-token
+ *                                                 counts of the current tree, then exit 0.
+ *   php bin/lint-plugins.php --root=<dir>         Lint another tree (used by the tests).
  */
 
 declare(strict_types=1);
 
-const REPO_ROOT = __DIR__ . '/..';
-const MARKETPLACE = REPO_ROOT . '/.claude-plugin/marketplace.json';
-const PLUGINS_DIR = REPO_ROOT . '/plugins';
-const ALLOWLIST = __DIR__ . '/lint-plugins-allow.txt';
+$rootOption = null;
+
+foreach ($argv as $argument) {
+    if (str_starts_with($argument, '--root=')) {
+        $rootOption = rtrim(substr($argument, strlen('--root=')), '/');
+    }
+}
+
+define('REPO_ROOT', $rootOption ?? __DIR__ . '/..');
+define('MARKETPLACE', REPO_ROOT . '/.claude-plugin/marketplace.json');
+define('PLUGINS_DIR', REPO_ROOT . '/plugins');
+define('ALLOWLIST', REPO_ROOT . '/bin/lint-plugins-allow.txt');
+define('LIMITS_ALLOWLIST', REPO_ROOT . '/bin/lint-plugins-limits.txt');
+
+/**
+ * Size limits. Characters are counted as UTF-8 characters, file sizes in bytes (1 KB = 1024 bytes).
+ */
+const DESCRIPTION_MAX_CHARS = 200;
+const DESCRIPTIONS_TOTAL_MAX_CHARS = 8000;
+const SKILL_WARN_BYTES = 20 * 1024;
+const SKILL_MAX_BYTES = 30 * 1024;
+const AGENT_BODY_MAX_CHARS = 30000;
+const REFERENCE_CHECK_BYTES = 10 * 1024;
+const REFERENCE_MIN_HEADINGS = 3;
+
+/**
+ * The limits that accept an allowance entry in bin/lint-plugins-limits.txt, with the unit of the entry.
+ */
+const LIMIT_NAMES = [
+    'description' => 'characters',
+    'descriptions-total' => 'characters',
+    'skill-size' => 'bytes',
+    'agent-body' => 'characters',
+];
 
 /**
  * Frontmatter keys both harnesses understand on a SKILL.md.
@@ -68,6 +102,8 @@ const HARNESS_TOKENS = [
     'Edit tool' => 'Claude-only tool name; say "the file edit tool"',
     'Grep tool' => 'Claude-only tool name; say "the content-search tool"',
     'Glob tool' => 'Claude-only tool name; say "the file-search tool"',
+    'run_in_background' => 'Claude-only shell-tool argument; say "run the command in the background"',
+    'Base directory for this skill' => 'header that only Claude Code prints when it loads a skill; name the skill folder in harness-neutral words',
 ];
 
 const SOFT_TOKENS = [
@@ -171,6 +207,123 @@ function loadAllowlist(): array
 
     return $allowed;
 }
+
+/**
+ * Size allowance lines are "path|limit|size": a file (or, for "descriptions-total", a plugin folder)
+ * that was above a limit when the limit was introduced. The entry is the size it may keep; it may
+ * shrink, not grow, and the entry must go once the size is at or below the limit.
+ *
+ * @return array<string, array<string, int>>
+ */
+function loadLimitAllowances(): array
+{
+    if (!is_file(LIMITS_ALLOWLIST)) {
+        return [];
+    }
+
+    $allowed = [];
+
+    foreach (file(LIMITS_ALLOWLIST, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $number => $line) {
+        $line = trim($line);
+
+        if ($line === '' || str_starts_with($line, '#')) {
+            continue;
+        }
+
+        [$path, $limit, $size] = array_pad(array_map('trim', explode('|', $line, 3)), 3, null);
+
+        if ($limit === null || $size === null || !ctype_digit($size) || !array_key_exists($limit, LIMIT_NAMES)) {
+            error(relative(LIMITS_ALLOWLIST), sprintf(
+                'line %d is not "path|limit|size" with limit one of: %s',
+                $number + 1,
+                implode(', ', array_keys(LIMIT_NAMES)),
+            ));
+
+            continue;
+        }
+
+        $allowed[$path][$limit] = (int)$size;
+    }
+
+    return $allowed;
+}
+
+function chars(string $text): int
+{
+    return mb_strlen($text, 'UTF-8');
+}
+
+/**
+ * Compares a measured size with its limit and with the allowance entry, if there is one.
+ */
+function checkLimit(string $path, string $limit, int $size, int $max, string $what): void
+{
+    global $limitAllowances, $measuredLimits;
+
+    $unit = LIMIT_NAMES[$limit];
+    $measuredLimits[$path][$limit] = $size;
+    $allowed = $limitAllowances[$path][$limit] ?? null;
+
+    if ($allowed === null) {
+        if ($size > $max) {
+            error($path, sprintf('%s is %d %s; the limit is %d', $what, $size, $unit, $max));
+        }
+
+        return;
+    }
+
+    if ($size <= $max) {
+        error($path, sprintf(
+            '%s is %d %s, at or below the limit %d — remove the "%s|%s" entry from bin/lint-plugins-limits.txt',
+            $what,
+            $size,
+            $unit,
+            $max,
+            $path,
+            $limit,
+        ));
+
+        return;
+    }
+
+    if ($size > $allowed) {
+        error($path, sprintf(
+            '%s is %d %s; the limit is %d and bin/lint-plugins-limits.txt allows %d — shorten it to %d or less',
+            $what,
+            $size,
+            $unit,
+            $max,
+            $allowed,
+            $allowed,
+        ));
+    }
+}
+
+/**
+ * Counts Markdown headings ("#" to "######"), skipping fenced code blocks.
+ */
+function countHeadings(string $contents): int
+{
+    $headings = 0;
+    $inFence = false;
+
+    foreach (preg_split('/\R/', $contents) ?: [] as $line) {
+        if (preg_match('/^\s*(```|~~~)/', $line)) {
+            $inFence = !$inFence;
+
+            continue;
+        }
+
+        if (!$inFence && preg_match('/^#{1,6}\s+\S/', $line)) {
+            $headings++;
+        }
+    }
+
+    return $headings;
+}
+
+$limitAllowances = loadLimitAllowances();
+$measuredLimits = [];
 
 // --- marketplace -------------------------------------------------------------
 $marketplace = json_decode((string)file_get_contents(MARKETPLACE), true);
@@ -279,6 +432,8 @@ foreach ($pluginDirs as $pluginDir) {
 
 // --- skills ------------------------------------------------------------------
 foreach ($pluginDirs as $pluginDir) {
+    $descriptionsTotal = 0;
+
     foreach (glob($pluginDir . '/skills/*', GLOB_ONLYDIR) ?: [] as $skillDir) {
         $skillPath = $skillDir . '/SKILL.md';
 
@@ -290,6 +445,44 @@ foreach ($pluginDirs as $pluginDir) {
 
         $contents = (string)file_get_contents($skillPath);
         $path = relative($skillPath);
+
+        // The whole SKILL.md loads when the skill is used; the specification asks for about 20 KB.
+        $skillBytes = strlen($contents);
+        checkLimit($path, 'skill-size', $skillBytes, SKILL_MAX_BYTES, 'SKILL.md');
+
+        if ($skillBytes > SKILL_WARN_BYTES && $skillBytes <= SKILL_MAX_BYTES) {
+            warn($path, sprintf(
+                'SKILL.md is %d bytes; above %d move conditional content to references/',
+                $skillBytes,
+                SKILL_WARN_BYTES,
+            ));
+        }
+
+        $references = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($skillDir, FilesystemIterator::SKIP_DOTS));
+
+        foreach ($references as $reference) {
+            $referenceName = $reference->getFilename();
+
+            if (
+                !$reference->isFile()
+                || !str_ends_with($referenceName, '.md')
+                || in_array($referenceName, ['SKILL.md', 'README.md'], true)
+                || $reference->getSize() <= REFERENCE_CHECK_BYTES
+            ) {
+                continue;
+            }
+
+            $headings = countHeadings((string)file_get_contents($reference->getPathname()));
+
+            if ($headings < REFERENCE_MIN_HEADINGS) {
+                warn(relative($reference->getPathname()), sprintf(
+                    'reference is %d bytes with %d headings; give it at least %d headings so a reader can load one section',
+                    $reference->getSize(),
+                    $headings,
+                    REFERENCE_MIN_HEADINGS,
+                ));
+            }
+        }
 
         if (!hasFrontmatter($contents)) {
             error($path, 'no frontmatter');
@@ -320,6 +513,11 @@ foreach ($pluginDirs as $pluginDir) {
             warn($path, sprintf('description is %d characters; every listing pays that context cost', strlen($description)));
         }
 
+        if ($description !== '') {
+            $descriptionsTotal += chars($description);
+            checkLimit($path, 'description', chars($description), DESCRIPTION_MAX_CHARS, 'description');
+        }
+
         foreach (array_keys($fields) as $key) {
             if (in_array($key, ALLOWED_SKILL_KEYS, true)) {
                 continue;
@@ -331,6 +529,15 @@ foreach ($pluginDirs as $pluginDir) {
             error($path, sprintf('frontmatter key "%s" is not portable (%s)', $key, $reason));
         }
     }
+
+    // The harness lists every skill description at session start inside a budget of about 8,000 characters.
+    checkLimit(
+        relative($pluginDir),
+        'descriptions-total',
+        $descriptionsTotal,
+        DESCRIPTIONS_TOTAL_MAX_CHARS,
+        'the total of all skill descriptions',
+    );
 }
 
 // --- agents ------------------------------------------------------------------
@@ -371,6 +578,10 @@ foreach ($pluginDirs as $pluginDir) {
             error($path, 'missing "description"');
         }
 
+        // GitHub Copilot accepts an agent prompt of at most 30,000 characters.
+        $body = (string)preg_replace('/\A---\R.*?\R---\R/s', '', $contents);
+        checkLimit($path, 'agent-body', chars($body), AGENT_BODY_MAX_CHARS, 'agent body');
+
         foreach (array_keys($fields) as $key) {
             if (in_array($key, ALLOWED_AGENT_KEYS, true)) {
                 continue;
@@ -383,6 +594,7 @@ foreach ($pluginDirs as $pluginDir) {
 
 // --- harness-specific wording ------------------------------------------------
 $allowlist = loadAllowlist();
+$tokenCounts = [];
 
 $markdown = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(PLUGINS_DIR, FilesystemIterator::SKIP_DOTS));
 
@@ -401,6 +613,10 @@ foreach ($markdown as $file) {
         // A harness-specific token breaks the other harness's reader, so it fails the build unless
         // it is an allowlisted dual-harness mention. The soft list is style, so it only warns.
         $isHard = array_key_exists($token, HARNESS_TOKENS);
+
+        if ($isHard && $count > 0) {
+            $tokenCounts[] = sprintf('%s|%s|%d', $path, $token, $count);
+        }
 
         if ($count === 0) {
             if ($allowance !== null) {
@@ -426,6 +642,48 @@ foreach ($markdown as $file) {
             ));
         }
     }
+}
+
+// --- size allowances that no longer match a file -----------------------------
+foreach ($limitAllowances as $allowedPath => $limits) {
+    foreach (array_keys($limits) as $limit) {
+        if (!isset($measuredLimits[$allowedPath][$limit])) {
+            error(relative(LIMITS_ALLOWLIST), sprintf(
+                '"%s|%s" matches no file or plugin — remove the entry',
+                $allowedPath,
+                $limit,
+            ));
+        }
+    }
+}
+
+// --- allowances of the current tree ------------------------------------------
+if (in_array('--print-allowances', $argv, true)) {
+    $limitMaximums = [
+        'description' => DESCRIPTION_MAX_CHARS,
+        'descriptions-total' => DESCRIPTIONS_TOTAL_MAX_CHARS,
+        'skill-size' => SKILL_MAX_BYTES,
+        'agent-body' => AGENT_BODY_MAX_CHARS,
+    ];
+    $limitLines = [];
+
+    foreach ($measuredLimits as $measuredPath => $sizes) {
+        foreach ($sizes as $limit => $size) {
+            if ($size > $limitMaximums[$limit]) {
+                $limitLines[] = sprintf('%s|%s|%d', $measuredPath, $limit, $size);
+            }
+        }
+    }
+
+    sort($limitLines);
+    sort($tokenCounts);
+
+    echo "# bin/lint-plugins-limits.txt: path|limit|size of each file above a limit\n";
+    echo implode("\n", $limitLines) . ($limitLines === [] ? '' : "\n");
+    echo "\n# bin/lint-plugins-allow.txt: path|token|count of each harness token found\n";
+    echo implode("\n", $tokenCounts) . ($tokenCounts === [] ? '' : "\n");
+
+    exit(0);
 }
 
 // --- report ------------------------------------------------------------------
