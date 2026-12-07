@@ -145,16 +145,51 @@ check('--base HEAD~1: the LoggerTrait lines of the branch are hits again', $code
 [$code, $out] = cleanup($q, ['--base', 'no-such-ref']);
 check('a base that is not a commit: the logger check is reported not checked', $code === 1 && str_contains($out, 'LoggerTrait lines added (base `no-such-ref` is not a commit)'));
 
+// --- LoggerTrait added in a file that also logs without the tag: to check ---
+$u = project('untagged');
+copyTree(FIXTURES . '/untagged', $u);
+[$code, $out] = cleanup($u);
+$facade = 'src/Pyz/Zed/Foo/Business/FooFacade.php';
+check('an untagged debug log with an added LoggerTrait: exit 1, never "clean"', $code === 1 && !str_contains($out, 'ai-debug-cleanup: clean') && str_contains($out, 'ai-debug-cleanup: no hit, 1 file(s) to check'));
+check('to check: the heading, the added LoggerTrait lines and the untagged call with file:line', str_contains($out, 'TO CHECK — LoggerTrait added in a file that also logs without [AI-DEBUG]')
+    && str_contains($out, "  {$facade}:6  logger-trait  use Spryker\\Shared\\Log\\LoggerTrait;") && str_contains($out, "  {$facade}:11  logger-trait  use LoggerTrait;")
+    && str_contains($out, "  {$facade}:15  logger-call  \$this->getLogger()->info('checking the id'"));
+check('to check: the detail file has the section', str_contains((string) file_get_contents($u . '/.ai-dev/ai-debug-cleanup.md'), "## To check: LoggerTrait added") && str_contains((string) file_get_contents($u . '/.ai-dev/ai-debug-cleanup.md'), "`{$facade}:15` | logger-call"));
+[$code, $out] = cleanup($u, ['--limit', '2']);
+check('--limit counts the lines to check too', $code === 1 && substr_count($out, "\n  src/") === 2 && str_contains($out, '… 1 more in .ai-dev/ai-debug-cleanup.md'));
+git($u, 'add', '.');
+git($u, 'commit', '-q', '-m', 'debug');
+[$code, $out] = cleanup($u, ['--base', 'HEAD~1']);
+check('after a commit, --base: the same file to check', $code === 1 && str_contains($out, '1 file(s) to check') && str_contains($out, "{$facade}:15  logger-call"));
+[$code, $out] = cleanup($u, ['--base', 'HEAD~1', '--keep', $facade]);
+check('--keep <file>: exit 0, clean, the file named', $code === 0 && str_contains($out, 'clean — no debug instrumentation in src/, tests/; 1 file(s) named in --keep') && !str_contains($out, 'TO CHECK'));
+check('--keep: the detail file names the file', str_contains((string) file_get_contents($u . '/.ai-dev/ai-debug-cleanup.md'), "Named in --keep (LoggerTrait and log lines are part of the feature): `{$facade}`"));
+[$code, $out] = cleanup($u, ['--base', 'HEAD~1', '--keep', 'src/Other.php']);
+check('--keep of another file: still to check', $code === 1 && str_contains($out, '1 file(s) to check'));
+
+$q2 = project('keep-with-hits');
+copyTree(FIXTURES . '/instrumented', $q2);
+copyTree(FIXTURES . '/untagged', $q2);
+file_put_contents($q2 . '/' . $facade, str_replace("        return \$this", "        \$this->getLogger()->info('[AI-DEBUG] still here');\n\n        return \$this", (string) file_get_contents($q2 . '/' . $facade)));
+[$code, $out] = cleanup($q2, ['--keep', $facade]);
+check('--keep does not hide a tagged line of the file', $code === 1 && str_contains($out, "{$facade}:17  tag") && !str_contains($out, "TO CHECK"));
+
 // --- a feature that logs on purpose ---
 $f = project('feature');
 copyTree(FIXTURES . '/feature', $f);
 [$code, $out] = cleanup($f);
-check('LoggerTrait added with an untagged logger call: clean, kept', $code === 0 && str_contains($out, 'clean') && str_contains($out, 'kept: LoggerTrait in 1 file(s)'));
+check('a feature adds LoggerTrait and an untagged log: to check, exit 1', $code === 1 && str_contains($out, '1 file(s) to check') && str_contains($out, 'logger-call'));
+[$code, $out] = cleanup($f, ['--keep', './src/Pyz/Zed/Foo/Business/FooFacade.php']);
+check('the same with --keep (./ prefix accepted): clean, exit 0', $code === 0 && str_contains($out, 'clean'));
+$l = project('logging-change');
+copyTree(FIXTURES . '/logging-change', $l);
+[$code, $out] = cleanup($l);
+check('a committed LoggerTrait, a new untagged log line, no trait change: clean, exit 0, nothing to check', $code === 0 && str_contains($out, 'ai-debug-cleanup: clean') && !str_contains($out, 'TO CHECK'));
 
 // --- ignored files ---
-mkdir($f . '/src/Generated/Shared', 0777, true);
-file_put_contents($f . '/src/Generated/Shared/X.php', "<?php // [AI-DEBUG] generated\n");
-[$code] = cleanup($f);
+mkdir($l . '/src/Generated/Shared', 0777, true);
+file_put_contents($l . '/src/Generated/Shared/X.php', "<?php // [AI-DEBUG] generated\n");
+[$code] = cleanup($l);
 check('a file git ignores is not scanned', $code === 0);
 
 // --- no git ---
