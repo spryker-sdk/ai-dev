@@ -51,9 +51,8 @@ plugins/spryker-ai-dev-sdk/skills/cypress-migration/SKILL.md|.claude/|1
 plugins/spryker-ai-dev-sdk/skills/cypress-migration/README.md|.claude/|1
 
 # --- project-starter-wizard ---------------------------------------------------
-# The expected-untracked-tooling list covers several tools, and the permission allowlist file
-# (.claude/settings.local.json) genuinely belongs to Claude Code, and is qualified as such.
-plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/SKILL.md|.claude/|1
+# The list of installed skill folders names each harness's folder, the Claude Code one among them.
+plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/references/skill-feedback.md|.claude/|1
 
 # --- The task list, named once per skill for both harnesses ------------------
 plugins/spryker-ai-dev-sdk/skills/spryker-bugfix/stages.md|TaskCreate|1
@@ -81,7 +80,7 @@ plugins/spryker-ai-dev-sdk/hooks/README.md|Claude|8
 plugins/spryker-ai-dev-sdk/agents/spryker-screenshot-collector.agent.md|Claude|2
 plugins/spryker-ai-dev-sdk/agents/spryker-verifier.agent.md|Claude|1
 plugins/spryker-ai-dev-sdk/skills/demo-prep-wizard/SKILL.md|Claude|1
-plugins/spryker-ai-dev-sdk/skills/boot-and-verify/SKILL.md|Claude|1
+plugins/spryker-ai-dev-sdk/skills/boot-and-verify/references/verify-gates.md|Claude|1
 plugins/spryker-ai-dev-sdk/skills/match-reference-design/SKILL.md|Claude|1
 plugins/spryker-ai-dev-sdk/skills/match-reference-design/references/visual-defects.md|Claude|1
 
