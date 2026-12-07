@@ -30,7 +30,7 @@ and feel; the engineering is yours.
   the demo walks through, how it should look, and whether a result looks right.
 - **When they must act, give one command** in its own code block, what it does in one sentence, and
   nothing else.
-- The plain-language table in `../project-starter-wizard/references/interview.md` applies to every line
+- The plain-language table in `../project-starter-wizard/references/interview.md` § Plain language applies to every line
   shown to them.
 
 **Open the local shop through a browser-automation MCP server**, not a built-in browser pane that prompts the person for each action on a local host. The `spryker-runtime` skill's **Browser tool map** gives the tool name for each capability under Claude in Chrome and under Playwright MCP.
@@ -213,21 +213,11 @@ Hand off to the project track. Nothing here is this skill's to do:
 - **`spryker-customization`** for every row confirmed as "a small working version", invoked with the
   **demo preset** (its Step 0): PoC quality bar, screenshots on, everything else off. Hand it the row
   and the beat; it asks the preparer nothing technical.
-- **The two consumer rows** (phase 2) — only when `audience` is `consumer` or `both`. A `business` demo has
-  neither, runs no customization before the first boot, and boots as usual. Guest access and guest checkout → **`spryker-customization`**, demo
-  preset, following [the B2B guest-checkout recipe](../spryker-customization/references/b2b-guest-checkout.md)
-  from its part 1 (the guest-access installer defaults) through the checkout changes. The installer writes
-  those defaults only into an empty table, so the clone's state decides when the row runs:
-  - **Unmodified clone:** run this row after `project-starter-wizard`'s pre-boot steps (1–7) and before its
-    step 8, and tell the skill to use the demo preset's **pre-boot mode** (file edits only). `boot-and-verify`
-    asserts the guest journey after the first boot; the phase-6 rehearsal walk supplies the screenshots.
-  - **Clone already booted:** its report says "needs a reset": that reset is yours to order — invoke
-    `boot-and-verify` for it (§3b, a trusted rebuild on a demo clone), which then asserts the guest journey per store.
-  Hiding the business-only screens → **`match-reference-design`** §12 (shown only to a logged-in company user).
+- **The two consumer rows** (phase 2) — when `audience` is `consumer` or `both`, read `references/consumer-rows.md` before phase 5 starts. A `business` demo has neither.
 
 If the demo runs on a clone that is still an unmodified demoshop, this phase **is**
 `project-starter-wizard` with `purpose: demo`. Its **demo fast path**
-(`../project-starter-wizard/references/interview.md`) takes the shop's name, the countries, languages
+(`../project-starter-wizard/references/interview.md` § Demo fast path) takes the shop's name, the countries, languages
 and currencies, what happens to the sample products and the reference sites from `up_front` — **it
 asks nothing again**, and the one-sitting confirmation (`up_front_confirmed_at`) is its confirmation.
 Everything technical is derived. Let it own its own state file.
@@ -314,75 +304,13 @@ confirmation means phase 2 is not closed: close it before going on.
 
 ## Run modes — one sitting, then silence
 
-**Autonomous (the recommended mode) runs from start to finish without the preparer in between.** Three
-moments with the preparer: the routing-table confirmation, the one sitting (with its confirmation), and
-the final review — nothing in between. After the routing table (phase 2):
-
-1. **One sitting, up front** — straight after the routing table is confirmed, ask everything the run
-   will ever need, in as few structured-question calls as possible (up to four questions each), each with
-   the recommended option first:
-   - **products that must appear** — names or links (unless the brief already names them);
-   - **the intake block's open questions** — in plain words, each with your recommendation;
-   - on an unmodified demoshop, **the demo fast path's questions** — the shop's name; the countries,
-     languages and currencies; what happens to the sample products
-     (`../project-starter-wizard/references/interview.md` → Demo fast path);
-   - **the handover report format** — `demo-run-sheet` §0's question and options, stored as its token;
-   - **run mode — last**: "Run it through and tell me when it's ready (Recommended)" or "Check in with
-     me after each step".
-
-   Then **one confirmation** listing every answer and every derived value (domain, region and store
-   codes from the fast path; the harvest folder — `harvest-source-materials` §1's default beside the
-   project; the site(s) the look is matched to — the intake's source URL unless the brief names
-   others, shown here, not asked), write it all under `up_front:` and stamp `up_front_confirmed_at`.
-   Every delegate reads its answer from there instead of asking again. The sitting happens in every
-   run — run mode is its last question — so a collaborative run starts from the same answers.
-2. **Silence until done.** No further questions. The two checkpoints that depend on material not seen
-   yet — the design spec (phase 3) and the harvest fetch list (phase 4) — take your recommended version,
-   get one decision-log line each, and are shown in the final review. Visual sign-offs and rehearsal
-   gaps are collected, never asked mid-run.
-3. **One final review** — see "The final review" below. Changes asked for there are a follow-up pass.
-
-Only a hard-stop interrupts the silence: something only the preparer can do (starting Docker, the one
-`/etc/hosts` command). A third rebuild is not one — the agent logs its reason and continues (phase 5).
-The routing table is never autonomous — it comes before the sitting.
-
-**Collaborative** — a one-line result and an explicit "Continue to `<next phase>`?" at each phase
-boundary; every decision surfaced as a question with a recommendation, at the moment it arises.
-
-Neither mode relaxes the hard-stops: a `⚠ ACTION NEEDED` prerequisite, an irrecoverable action, and a
-phase failure return control in both.
-
-## The final review — autonomous runs
-
-After phase 7, one message and one question. Show, per page, the reference next to the result; each
-small working version's screenshots; the gap list with what each gap means for the story; the look we
-matched to and the list of pictures and texts we gathered, both taken as recommended; any decision
-logged mid-run for this review; and the handover report's path. Ask once: "Does this look
-right, and are these gaps OK?" Record accepted gaps in `gaps_accepted`. Anything they want changed is a
-follow-up pass through the phase that owns it.
+Straight after the routing table is confirmed, read `references/run-modes.md` § Run modes and run the one sitting. After phase 7 of an autonomous run, read § The final review of the same file.
 
 ---
 
 ## Skip-ahead — this skill is usable from any phase
 
-**A demo can start at any phase.** Infer from what the preparer said and supplied which of these they
-are in (never a question), state the entry phase in one line, write it to `entry_phase`, mark the skipped phases `skipped (<reason>)` in the Steps table so
-resume never lands on one, and start there.
-
-| the preparer says | entry | what you still need first |
-|---|---|---|
-| "here is the briefing for the demo" | **1** | nothing |
-| "a second demo on the project we already built" | **2** | the new demo's beats, from wherever they were supplied; the earlier run's `## Needs` block stays as prior art and is never overwritten |
-| "here is the demo, what do we need" | **2** | nothing — the beats are the input, and phase 2 derives the needs from them |
-| "I already have the material — build it" | **5** | the phase-2 needs list, even if you derive it in one pass: phase 6 has no acceptance criterion without it, and the harvest coverage gate is skipped by a preparer who has done the harvesting themselves |
-| "we ran this before, continue" | **resume** | `php $WZ/wizard-step.php resume --state .ai-dev/demo-prep.md` prints `run_mode`, whether `answers_confirmed_at` is set and the first phase that is not `done`/`skipped`; continue from there |
-
-**Resume rule (the same as the wizard's):** resume from the frontmatter **only when
-`answers_confirmed_at` is present**. Without it the routing was never confirmed — say so in one line,
-then re-show the table with the recorded rows as candidates. Without `up_front_confirmed_at`, re-run
-the one sitting before any delegate starts. Resuming from a just-rejected state file treats it as an
-accepted answer set and skips the re-asking entirely, which leaves deleting the state directory by
-hand as the only way out.
+When the preparer starts at a phase other than 1, or asks to continue an earlier run, read `references/skip-ahead.md` before the first step.
 
 ---
 
