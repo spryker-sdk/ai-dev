@@ -35,57 +35,17 @@ Copy the nearest existing component (`src/*/Yves` first, then core ShopUi). The 
 
 ## Create a new component
 
-Folder `src/{ProjectNamespace}/Yves/{Module}/Theme/default/components/{tier}/{name}/`; folder == `register()` tag == `config.name` (== `config.tag` with a TS class) == mixin suffix.
+**Locations.** `<NEW-COMPONENT>` is `<skill-dir>/scripts/new-component.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the project root. `php <NEW-COMPONENT> --help` gives the flags, the output and the exit codes (0 written, 1 refused or the namespace missing from the builder sources, 2 could not run). It writes only the component folder, its detail to `.ai-dev/yves-atomic-frontend/new-component.md`, and runs no npm or console command.
 
-**`{name}.twig`**
-```twig
-{% extends model('component') %}
-
-{% define config = { name: 'my-component', tag: 'my-component' } %}  {# tag == name with a TS class; default div #}
-{% define data = { title: required, items: [] } %}  {# new keys on existing components must be optional #}
-{% define attributes = { 'target-selector': '' } %}  {# root attrs; true = bare, false/null = omitted #}
-
-{% block body %}
-    <button type="button" class="{{ config.name }}__trigger {{ config.jsName }}__trigger" {{ qa('my-component-trigger') }}>
-        {{ 'my_component.trigger' | trans }}
-    </button>
-{% endblock %}
+```bash
+php <NEW-COMPONENT> --module LoyaltyWidget --tier molecules --name loyalty-badge --ts
 ```
 
-**`{name}.scss`** — project convention: one file, mixin + trailing include (core splits it into `style.scss` +
-`helper-import`; match the neighbours). `$setting-*`, `helper-*` and `map.get` are injected — no import.
-```scss
-@mixin my-module-my-component($name: '.my-component') {
-    #{$name} {
-        padding: map.get($setting-spacing, 'default');
+- It refuses a name that a component of the same tier has in `vendor/` (the new one would shadow it) or in another project module (edit those files), and an existing folder (`--force` writes it again).
+- It writes `src/{ProjectNamespace}/Yves/{Module}/Theme/default/components/{tier}/{name}/` from `templates/component/`: `{name}.twig` (`config.name` == the folder name, with `--ts` also `config.tag`), `{name}.scss` (one file: the mixin `{module-kebab}-{name}` with `@content`, then its `@include`), with `--ts` the class in `{name}.ts` (setup in `init()`; lifecycle and base API in `references/components.md`), and `index.ts` (the style import; with `--ts` the `register()` of the tag with a lazy import). Leave out `--ts` for a CSS-only component.
+- For a namespace other than Pyz it checks that `frontend/yves.settings.mts` and `tsconfig.yves.json` name `./src/{ProjectNamespace}/Yves` (see above).
 
-        @content;
-    }
-}
-
-@include my-module-my-component;
-```
-
-**`{name}.ts`** (interactive only) — lifecycle and base API in `references/components.md`.
-```typescript
-import Component from 'ShopUi/models/component';
-
-export default class MyComponent extends Component {
-    protected init(): void {
-        this.querySelector(`.${this.jsName}__trigger`).addEventListener('click', () =>
-            this.classList.toggle(`${this.name}--active`),
-        );
-    }
-}
-```
-
-**`index.ts`** — CSS-only components keep just the first line.
-```typescript
-import './my-component.scss';
-import register from 'ShopUi/app/registry';
-
-export default register('my-component', () => import(/* webpackMode: "lazy" */ './my-component'));
-```
+Then fill in the files. New `data` keys on existing components must be optional. `$setting-*`, `helper-*` and `map.get` are injected into the SCSS — no import. Where the module's neighbours split the SCSS into `style.scss` + `helper-import` (the core layout), match them.
 
 ## Override or extend a core component
 

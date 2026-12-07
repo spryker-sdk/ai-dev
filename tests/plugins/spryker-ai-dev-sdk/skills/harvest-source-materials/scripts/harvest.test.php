@@ -1,0 +1,223 @@
+<?php
+
+declare(strict_types=1);
+
+/** The script under test: the test lives in tests/plugins/, the script in the plugin. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/scripts';
+
+/**
+ * Zero-dependency tests for harvest.php: a fixture site served through SPRYKER_HARVEST_HTTP, a fixture
+ * harvest root with its adapter. No network, no Docker, no real project. The test images are drawn with
+ * the gd extension. Run: php tests/plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/scripts/harvest.test.php
+ */
+
+$failures = 0;
+$count = 0;
+function check(string $name, bool $ok): void
+{
+    global $failures, $count;
+    $count++;
+    echo ($ok ? '  ok   ' : '  FAIL ') . $name . "\n";
+    if (!$ok) {
+        $failures++;
+    }
+}
+
+const FIXTURES = __DIR__ . '/fixtures/harvest';
+
+function copy_tree(string $from, string $to): void
+{
+    @mkdir($to, 0777, true);
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($from, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
+    foreach ($it as $item) {
+        $target = $to . '/' . substr($item->getPathname(), strlen($from) + 1);
+        $item->isDir() ? @mkdir($target, 0777, true) : copy($item->getPathname(), $target);
+    }
+}
+
+/** @return array{0: int, 1: string} */
+function run(string $cwd, array $args, ?string $http): array
+{
+    $env = ['PATH' => (string) getenv('PATH')];
+    if ($http !== null) {
+        $env['SPRYKER_HARVEST_HTTP'] = $http;
+    }
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/harvest.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd, $env);
+    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return [proc_close($process), (string) $output];
+}
+
+function lint(string $file): bool
+{
+    exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($file) . ' 2>&1', $out, $code);
+
+    return $code === 0;
+}
+
+/** @return list<array<string, string>> */
+function csv_rows(string $file): array
+{
+    $rows = array_map(static fn (string $l): array => str_getcsv($l, ',', '"', ''), array_values(array_filter(explode("\n", (string) @file_get_contents($file)))));
+    $header = array_shift($rows) ?? [];
+
+    return array_map(static fn (array $r): array => array_combine($header, $r), $rows);
+}
+
+if (!extension_loaded('gd')) {
+    echo "the gd extension is needed to draw the test images\n";
+    exit(1);
+}
+
+$tmp = sys_get_temp_dir() . '/harvest_' . getmypid();
+@mkdir($tmp, 0777, true);
+$tmp = (string) realpath($tmp);
+copy_tree(FIXTURES . '/site', "{$tmp}/site");
+@mkdir("{$tmp}/site/img", 0777, true);
+$large = imagecreatetruecolor(1200, 800);
+imagefill($large, 0, 0, imagecolorallocate($large, 200, 30, 30));
+imagejpeg($large, "{$tmp}/site/img/large.jpg", 80);
+$small = imagecreatetruecolor(200, 100);
+imagepng($small, "{$tmp}/site/img/small.png");
+$http = "{$tmp}/site/http.json";
+// A project clone and the harvest root beside it.
+@mkdir("{$tmp}/work/clone/public", 0777, true);
+file_put_contents("{$tmp}/work/clone/composer.json", '{}');
+copy_tree(FIXTURES . '/root', "{$tmp}/work/acme-harvest");
+$clone = "{$tmp}/work/clone";
+$root = "{$tmp}/work/acme-harvest";
+
+echo "help and usage\n";
+[$code, $out] = run($tmp, ['--help'], null);
+check('--help exits 0 and names the three modes', $code === 0 && str_contains($out, 'init') && str_contains($out, 'select') && str_contains($out, '--export-only'));
+[$code] = run($tmp, [], null);
+check('no argument exits 2', $code === 2);
+[$code] = run($tmp, ['fetch'], null);
+check('unknown mode exits 2', $code === 2);
+[$code, $out] = run($clone, ['run'], null);
+check('run without --root exits 2', $code === 2 && str_contains($out, '--root'));
+
+echo "the root stays outside the project clone\n";
+[$code, $out] = run($clone, ['init', '--root', 'harvest', '--base-url', 'https://shop.example.test'], null);
+check('a root inside the clone: exit 2, the sibling path named', $code === 2 && str_contains($out, 'inside the project clone') && str_contains($out, '<customer>-harvest'));
+check('a root inside the clone: no harvest.json written', !is_file("{$clone}/harvest/harvest.json"));
+[$code, $out] = run($tmp, ['init', '--root', "{$clone}/public/harvest", '--base-url', 'https://shop.example.test'], null);
+check('a root under public/: exit 2', $code === 2);
+
+echo "init\n";
+[$code, $out] = run($clone, ['init', '--customer', 'Beta Shop', '--base-url', 'https://beta.example.test/en-gb'], null);
+$beta = "{$tmp}/work/beta-shop-harvest";
+check('--customer from the clone: root <parent>/beta-shop-harvest (exit 0)', $code === 0 && is_dir($beta) && str_contains($out, 'beta-shop-harvest'));
+check('init writes harvest.json, source.php, README.md, fetch-list.md', is_file("{$beta}/harvest.json") && is_file("{$beta}/source.php") && is_file("{$beta}/README.md") && is_file("{$beta}/fetch-list.md"));
+$config = json_decode((string) @file_get_contents("{$beta}/harvest.json"), true);
+check('harvest.json parses; base_url and storefront from --base-url', is_array($config) && $config['source']['base_url'] === 'https://beta.example.test' && $config['source']['storefront'] === '/en-gb');
+check('the adapter template passes php -l', lint("{$beta}/source.php"));
+check('README opens with the illustrative-demo-data paragraph', str_contains((string) file_get_contents("{$beta}/README.md"), '**illustrative demo data**'));
+file_put_contents("{$beta}/README.md", "# kept\n");
+[$code, $out] = run($clone, ['init', '--customer', 'Beta Shop', '--base-url', 'https://beta.example.test'], null);
+check('a second init keeps existing files', $code === 0 && (string) file_get_contents("{$beta}/README.md") === "# kept\n" && str_contains($out, 'kept: harvest.json, source.php, README.md, fetch-list.md'));
+
+echo "the template adapter on a JSON-LD source\n";
+$config['listings'] = [['slug' => '/c/basics', 'max_masters' => 5, 'why' => 'beat 1']];
+$config['source']['base_url'] = 'https://shop.example.test';
+$config['source']['storefront'] = '/de-de';
+$config['fetch']['delay_ms'] = 0;
+file_put_contents("{$beta}/harvest.json", json_encode($config));
+[$code, $out] = run($clone, ['run', '--root', $beta], $http);
+$rows = csv_rows("{$beta}/out/products.csv");
+check('template adapter: the JSON-LD product B1 with its price (exit 0)', $code === 0 && count($rows) === 1 && $rows[0]['master'] === 'B1' && $rows[0]['priceGross'] === '19.9' && $rows[0]['currency'] === 'EUR');
+check('template adapter: no colour axis, so no variant folder', is_file("{$beta}/out/images/B1/main-1.png"));
+
+echo "run against the fixture site\n";
+[$code, $out] = run($clone, ['run', '--root', $root], $http);
+check('exit 1: anomalies to read', $code === 1);
+check('output at most 12 lines', count(explode("\n", trim($out))) <= 12);
+check('output: masters, records and images', str_contains($out, '4 master(s), 6 record(s)') && str_contains($out, 'images 7 fetched + 0 cached'));
+check('output: both heroes found', str_contains($out, 'heroes: 2 of 2 found'));
+foreach (['products.json', 'products.csv', 'sizes.csv', 'categories.json', 'relations.json', 'coverage.json', 'report.md', 'editorial/manifest.csv', 'brand/source.csv'] as $file) {
+    check("out/{$file} written", is_file("{$root}/out/{$file}"));
+}
+check('harvest.log holds the requests and the retry', str_contains((string) @file_get_contents("{$root}/harvest.log"), 'retry 1/2 503 https://shop.example.test/de-de/p/J300'));
+check('nothing written into the project clone', !is_dir("{$clone}/out") && !is_file("{$clone}/harvest.log") && count(scandir($clone)) === 4);
+$rows = csv_rows("{$root}/out/products.csv");
+$byKey = array_column($rows, null, 'key');
+check('products.csv header is the fixed column list', array_keys($rows[0] ?? []) === ['key', 'master', 'variant', 'name', 'colourCode', 'colourName', 'categoryPath', 'priceGross', 'priceNet', 'currency', 'sizeCount', 'imageCount', 'imageMain', 'hero', 'why', 'inherited', 'url']);
+check('hero J100: both colours, the red one from its own page with its own price', ($byKey['J100-red']['priceGross'] ?? '') === '259' && ($byKey['J100-red']['url'] ?? '') === 'https://shop.example.test/de-de/p/J100?c=red');
+check('hero J100 navy: two images, main and action roles', ($byKey['J100-navy']['imageCount'] ?? '') === '2' && is_file("{$root}/out/images/J100/navy/main-1.jpg") && is_file("{$root}/out/images/J100/navy/action-1.jpg"));
+check('supporting J200: the second colour inherits sizes and price (inherited=1)', ($byKey['J200-grey']['inherited'] ?? '') === '1' && ($byKey['J200-grey']['priceGross'] ?? '') === '129' && ($byKey['J200-grey']['sizeCount'] ?? '') === '1');
+check('supporting J200: the third colour is cut by supporting_colours', !isset($byKey['J200-olive']));
+check('J300 after one 503: the record is there, no variant level', isset($byKey['J300']) && is_file("{$root}/out/images/J300/main-1.jpg"));
+check('J400 (over max_masters) is not fetched', !isset($byKey['J400-x']) && count(array_filter($rows, static fn (array $r): bool => $r['master'] === 'J400')) === 0);
+check('hero J900 from hero_urls', isset($byKey['J900-sand']) && $byKey['J900-sand']['hero'] === '1' && str_contains($byKey['J900-sand']['why'], 'the parka'));
+$records = json_decode((string) file_get_contents("{$root}/out/products.json"), true);
+$navy = array_values(array_filter($records, static fn (array $r): bool => $r['master'] === 'J100' && $r['variant'] === 'navy'))[0];
+check('products.json keeps the source label next to the role', $navy['images'][1]['label'] === 'Lifestyle' && $navy['images'][1]['role'] === 'action');
+check('products.json: the largest variant is fetched (image_size_rewrite)', str_ends_with($navy['images'][0]['fetched_url'], '_2000.jpg') && str_ends_with($navy['images'][0]['source_url'], '_400.jpg'));
+$sizes = csv_rows("{$root}/out/sizes.csv");
+check("sizes.csv keyed by the source's variant key", in_array('J100-navy-M', array_column($sizes, 'variantKey'), true));
+check('categories.json holds the breadcrumb chains', in_array(['Women', 'Coats'], json_decode((string) file_get_contents("{$root}/out/categories.json"), true), true));
+check('relations.json holds J100 → J200', (json_decode((string) file_get_contents("{$root}/out/relations.json"), true)['J100'] ?? []) === ['J200']);
+$coverage = json_decode((string) file_get_contents("{$root}/out/coverage.json"), true);
+check('coverage: source with storefront, tax basis and date', $coverage['source']['storefront'] === '/de-de' && $coverage['source']['tax_basis'] === 'gross, incl. 19% DE VAT' && $coverage['source']['date'] === date('Y-m-d'));
+check('coverage: the listing visited 2 pages', $coverage['visited']['listings'][0]['pages'] === 2);
+$caps = array_column($coverage['caps'], 'hit', 'name');
+check('coverage: hit caps flagged apart from configured ones', $caps['max_pages_per_listing'] === true && $caps['supporting_colours'] === true && $caps['max_masters /c/jackets'] === true && $caps['images_per_role'] === false);
+check('coverage: skipped from harvest.json, failed with the 404 image', $coverage['skipped'][0]['what'] === 'kids range' && in_array('https://cdn.example.test/img/j300-detail_2000.jpg', array_column($coverage['failed'], 'url'), true));
+$report = (string) file_get_contents("{$root}/out/report.md");
+check('report: anomalies list the hero_urls fallback, the 404 and the hit caps', str_contains($report, 'hero J900 not in any configured listing') && str_contains($report, 'image 404') && str_contains($report, 'cap hit: supporting_colours'));
+check('report: the handoff block with the column names of the written files', str_contains($report, '  sku: products.csv:key') && str_contains($report, '  price: products.csv:priceGross (gross, incl. 19% DE VAT)') && str_contains($report, 'variant_axis: colour=products.csv:colourCode, size=sizes.csv:size'));
+$manifest = csv_rows("{$root}/out/editorial/manifest.csv");
+check('editorial: the wide og:image stored, the 200 px teaser skipped', count($manifest) === 1 && $manifest[0]['url'] === 'https://cdn.example.test/campaign/hero-wide.jpg' && $manifest[0]['width'] === '1200' && str_contains($out, '1 below 800 px skipped'));
+check('brand: logo.svg below the origin, source.csv names its URL', is_file("{$root}/out/brand/logo.svg") && str_contains((string) file_get_contents("{$root}/out/brand/source.csv"), 'https://shop.example.test/brand/logo.svg'));
+
+echo "a re-run uses the image cache; --export-only uses no network\n";
+[$code, $out] = run($clone, ['run', '--root', $root], $http);
+check('second run: every image from the cache', str_contains($out, 'images 0 fetched + 7 cached'));
+unlink("{$root}/out/products.csv");
+unlink("{$root}/out/report.md");
+[$code, $out] = run($clone, ['run', '--root', $root, '--export-only'], "{$tmp}/no-such-map.json");
+check('--export-only rebuilds products.csv and report.md', is_file("{$root}/out/products.csv") && is_file("{$root}/out/report.md") && str_contains($out, 'export only: no network request'));
+check('--export-only gives the same rows', csv_rows("{$root}/out/products.csv") === $rows);
+check('--export-only does not rewrite harvest.log', !str_contains((string) file_get_contents("{$root}/harvest.log"), 'export'));
+
+echo "select\n";
+$file = $manifest[0]['file'];
+[$code, $out] = run($clone, ['select', '--root', $root, '--file', "editorial/{$file}", '--beat', '01-hero-banner', '--as', 'hero-banner'], null);
+$target = "{$root}/out/editorial/selected/01-hero-banner/hero-banner_1200x800.jpg";
+check('select: copied with its size in the name (exit 0)', $code === 0 && is_file($target));
+$index = csv_rows("{$root}/out/editorial/selected/01-hero-banner/index.csv");
+check('select: index.csv maps the file to its page and source URL', count($index) === 1 && $index[0]['url'] === 'https://cdn.example.test/campaign/hero-wide.jpg' && $index[0]['page'] === 'https://shop.example.test/de-de/' && $index[0]['source_file'] === "editorial/{$file}");
+[$code] = run($clone, ['select', '--root', $root, '--file', "editorial/{$file}", '--beat', '01-hero-banner', '--as', 'hero-banner'], null);
+check('select again: refused (exit 1)', $code === 1);
+[$code] = run($clone, ['select', '--root', $root, '--file', "editorial/{$file}", '--beat', '01-hero-banner', '--as', 'hero-banner', '--force'], null);
+check('select --force: index.csv still one row', $code === 0 && count(csv_rows("{$root}/out/editorial/selected/01-hero-banner/index.csv")) === 1);
+[$code] = run($clone, ['select', '--root', $root, '--file', 'editorial/unknown.jpg', '--beat', '01-hero-banner', '--as', 'x'], null);
+check('select of a file not in the manifest: exit 1', $code === 1);
+[$code] = run($clone, ['select', '--root', $root, '--file', "editorial/{$file}", '--beat', 'hero', '--as', 'x'], null);
+check('select with a beat not <NN>-<slug>: exit 2', $code === 2);
+
+echo "configuration errors\n";
+$bad = "{$tmp}/work/bad-harvest";
+@mkdir($bad, 0777, true);
+[$code, $out] = run($clone, ['run', '--root', $bad], $http);
+check('no harvest.json: exit 2', $code === 2 && str_contains($out, 'harvest.json'));
+file_put_contents("{$bad}/harvest.json", '{"source": {"base_url": "https://shop.example.test"}}');
+[$code, $out] = run($clone, ['run', '--root', $bad], $http);
+check('no source.php: exit 2', $code === 2 && str_contains($out, 'source.php'));
+file_put_contents("{$bad}/source.php", "<?php return ['listing' => 1];");
+[$code] = run($clone, ['run', '--root', $bad], $http);
+check('an adapter without callables: exit 2', $code === 2);
+file_put_contents("{$bad}/harvest.json", '{"source": {"base_url": "ftp://x"}}');
+[$code] = run($clone, ['run', '--root', $bad], $http);
+check('a base_url that is not http(s): exit 2', $code === 2);
+
+echo "the script itself\n";
+$script = (string) file_get_contents(SCRIPT_DIR . '/harvest.php');
+check('the test seam is named in the script header', str_contains($script, 'SPRYKER_HARVEST_HTTP'));
+check('no cookie or authorization header is sent', stripos($script, 'Cookie:') === false && stripos($script, 'Authorization:') === false);
+
+exec('rm -rf ' . escapeshellarg($tmp));
+echo "\n{$count} checks, {$failures} failed\n";
+exit($failures === 0 ? 0 : 1);

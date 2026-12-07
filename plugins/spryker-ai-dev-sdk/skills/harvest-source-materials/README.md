@@ -34,13 +34,13 @@ flowchart TD
     RM -- "no" --> OK{"Preparer's 'ok'<br/>in their terms"}
     OK -- "changes" --> FL
     OK -- "ok" --> PB
-    LOG --> PB["§4 Pass B — re-runnable fetcher in the root<br/>config block on top · cached by path ·<br/>polite parallel · --export-only ·<br/>largest asset variant · role-named paths"]
+    LOG --> PB["§4 Pass B — harvest.php run<br/>harvest.json scope · source.php adapter ·<br/>cached by path · polite parallel · --export-only ·<br/>largest asset variant · role-named paths"]
     PB --> GAPQ{"A need the source<br/>does not have?"}
     GAPQ -- "yes" --> GAP["§5 Gap line, three options, unranked<br/>other product · change the beat ·<br/>state the limitation — never a fourth<br/>autonomous: recommended option logged,<br/>carried to the final review, no question"]
     GAPQ -- "no" --> ROLE
     GAP --> ROLE["§6 Read the live page's rendered img src<br/>match the asset family before wiring"]
-    ROLE --> DER["§7 Derivatives into frontend/static only<br/>really resized, dimensions + bytes asserted,<br/>default size budget set + logged, du -sh reported,<br/>overrun → final review"]
-    DER --> ED["§8 Editorial + brand, separate deliverable<br/>sized by the spec · manifest.csv ·<br/>selected/&lt;beat&gt;/index.csv · brand/source.csv"]
+    ROLE --> DER["§7 derive-images.php into frontend/static only<br/>really resized, dimensions + bytes read back,<br/>crop from the top, budget set + logged + reported,<br/>overrun → final review"]
+    DER --> ED["§8 Editorial + brand, separate deliverable<br/>sized by the spec · manifest.csv ·<br/>harvest.php select → selected/&lt;beat&gt;/index.csv · brand/source.csv"]
     ED --> COV["§9 Coverage as data<br/>out/coverage.json + README:<br/>visited · caps (hit flagged) · skipped · failed"]
     COV --> END(["§12 Handoff line — path + field mapping,<br/>column names read from the written files"])
 
@@ -66,7 +66,11 @@ flowchart TD
 
 | file | holds |
 |---|---|
-| `SKILL.md` | Rule 0, harvest root placement, the survey, the fetch list, the fetcher's shape, gaps, image roles, derivatives, editorial and brand imagery, coverage, the one-paragraph legal label, re-running and pivots, the output contract, the close checklist |
+| `SKILL.md` | Rule 0, harvest root placement, the survey, the fetch list, how to drive the fetcher, gaps, image roles, derivatives, editorial and brand imagery, coverage, the one-paragraph legal label, re-running and pivots, the output contract, the close checklist |
+| `scripts/harvest.php` | The fetcher: `init` (the root and its four files from `templates/`), `run` (fetch, caps, image cache, coverage, exports, report, handoff block; `--export-only`), `select` (an editorial pick with its size in the name and `index.csv`). Writes only inside the harvest root. |
+| `scripts/derive-images.php` | §7: resizes originals into `frontend/static/`, crops from the top, reads each file back, reports the total against the budget. Needs the PHP gd extension. |
+| `templates/` | `harvest.json.tpl` (the scope), `source.php.tpl` (an adapter for JSON-LD product pages), `README.md.tpl` (the labelling paragraph and the README sections), `fetch-list.md.tpl` |
+| Tests (in the repository, not shipped): `tests/plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/scripts/` | Tests: a fixture site served through `SPRYKER_HARVEST_HTTP` (no network) and a fixture root with its adapter; images drawn with gd |
 
 ## Design decisions baked in
 
@@ -79,7 +83,10 @@ flowchart TD
 - **Survey before fetch.** A cheap, image-free pass answers the questions the fetch list depends on, and
   the survey becomes the README a later session reads instead of re-deriving the source.
 - **The preparer approves products and pages, not parameters.** Caps, depth, margin and request delay
-  live in `fetch-list.md` and are the skill's to set.
+  live in `harvest.json` and are the skill's to set.
+- **A fixed fetcher with a source adapter.** The fetching, caching, caps, image paths, coverage and
+  exports are the same for every source and live in `harvest.php`; only the page reading (`source.php`)
+  is written per source. Its tests replace the HTTP layer, as `preflight.php` replaces its host probes.
 - **Re-runnable by construction.** Cached images and `--export-only` mean a changed demo costs a listing
   sweep, not a full refetch. A cap that was actually hit is always reported.
 - **Gaps get three options and no fourth.** Tagging products with an attribute they lack, or
@@ -100,7 +107,7 @@ flowchart TD
 ## Output
 
 ```
-<harvest-root>/            README.md · fetch-list.md · harvest.py · harvest.log
+<harvest-root>/            README.md · fetch-list.md · harvest.json · source.php · harvest.log
   out/                     products.json/.csv · sizes.csv · categories.json · relations.json
                            coverage.json · report.md
     images/<master>/<variant>/<role>-<n>.<ext>

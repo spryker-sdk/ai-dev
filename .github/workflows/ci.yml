@@ -54,7 +54,7 @@ jobs:
               uses: shivammathur/setup-php@v2
               with:
                   php-version: '8.5'
-                  extensions: mbstring, intl, bcmath
+                  extensions: mbstring, intl, bcmath, gd
                   coverage: none
 
             - name: Plugin manifests, skills and agents
@@ -98,6 +98,24 @@ jobs:
 
             - name: Project namespace registration and check
               run: php plugins/spryker-ai-dev-sdk/skills/configure-codebase/scripts/namespace.test.php
+
+            - name: Harvest fetcher and editorial selection
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/scripts/harvest.test.php
+
+            - name: Harvest image derivatives
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/scripts/derive-images.test.php
+
+            - name: Data import module generator
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/data-import/scripts/data-import.test.php
+
+            - name: Propel schema generator
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/propel-schema/scripts/schema.test.php
+
+            - name: Codeception test skeleton generator
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/codecept-functional/scripts/test-skeleton.test.php
+
+            - name: Yves new component generator
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/scripts/new-component.test.php
 
             - name: Stop guard, under both harnesses
               run: php plugins/spryker-ai-dev-sdk/hooks/hooks.test.php
