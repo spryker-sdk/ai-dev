@@ -80,7 +80,7 @@ plugins/spryker-ai-dev-sdk/hooks/README.md|Claude|8
 plugins/spryker-ai-dev-sdk/agents/spryker-screenshot-collector.agent.md|Claude|2
 plugins/spryker-ai-dev-sdk/agents/spryker-verifier.agent.md|Claude|1
 plugins/spryker-ai-dev-sdk/skills/demo-prep-wizard/SKILL.md|Claude|1
-plugins/spryker-ai-dev-sdk/skills/boot-and-verify/SKILL.md|Claude|1
+plugins/spryker-ai-dev-sdk/skills/boot-and-verify/references/verify-gates.md|Claude|1
 plugins/spryker-ai-dev-sdk/skills/match-reference-design/SKILL.md|Claude|1
 plugins/spryker-ai-dev-sdk/skills/match-reference-design/references/visual-defects.md|Claude|1
 
