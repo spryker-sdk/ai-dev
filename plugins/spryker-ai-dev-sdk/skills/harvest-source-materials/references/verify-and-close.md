@@ -1,0 +1,25 @@
+# harvest-source-materials — verify and close
+
+Confirm each, in one line each:
+
+- [ ] Every fetched thing appears on the confirmed fetch list, and the fetch list cites a demo
+      beat or spec panel per row. The margin is stated.
+- [ ] The harvest root is outside the project clone; nothing was written to `data/import/**` or to a
+      published assets directory.
+- [ ] `coverage.json` exists and names source, date, visited listings and pages, every cap with its
+      value, what was skipped and what failed. Caps that were actually hit are flagged.
+- [ ] `report.md` anomalies were read, not just written — every hero not found, parse failure and
+      404 is either resolved or listed in the README.
+- [ ] Gaps are in the README with all three options and no ranking (autonomous: the recommended one
+      in the decision log, for the final review); no attribute was invented or borrowed.
+- [ ] Image roles are in the path, and the live product page's rendered `<img src>` was read for at
+      least each hero before any wiring.
+- [ ] Derivatives that entered the repo were resized (dimensions and byte size asserted), both URL
+      columns and both alt-text columns are filled, destination is the tracked static directory, and
+      the total against the logged budget is reported (any overrun carried to the final review).
+- [ ] Editorial selection matches the composition spec's panel count and aspect ratios; both
+      `manifest.csv` and `selected/index.csv` resolve every selected file to a source URL.
+- [ ] Every portrait cropped to a wider box was cropped from the top third and looked at — no head
+      or face cut; output dimensions asserted.
+- [ ] The README's opening paragraph carries the illustrative-demo-data label and the price basis.
+- [ ] The handoff block was printed, with column names read from the written files.

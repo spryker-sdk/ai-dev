@@ -66,7 +66,10 @@ flowchart TD
 
 | file | holds |
 |---|---|
-| `SKILL.md` | Rule 0, harvest root placement, the survey, the fetch list, how to drive the fetcher, gaps, image roles, derivatives, editorial and brand imagery, coverage, the one-paragraph legal label, re-running and pivots, the output contract, the close checklist |
+| `SKILL.md` | Rule 0, harvest root placement, the survey, the fetch list, how to drive the fetcher, gaps, image roles, derivatives, editorial and brand imagery, coverage, the one-paragraph legal label, the handoff line |
+| `references/rerun-and-pivot.md` | re-running the harvest, a changed demo, a pivot sweep |
+| `references/output-contract.md` | the layout of the harvest root and the parts that never bend to the source |
+| `references/verify-and-close.md` | the close checklist |
 | `scripts/harvest.php` | The fetcher: `init` (the root and its four files from `templates/`), `run` (fetch, caps, image cache, coverage, exports, report, handoff block; `--export-only`), `select` (an editorial pick with its size in the name and `index.csv`). Writes only inside the harvest root. |
 | `scripts/derive-images.php` | §7: resizes originals into `frontend/static/`, crops from the top, reads each file back, reports the total against the budget. Needs the PHP gd extension. |
 | `templates/` | `harvest.json.tpl` (the scope), `source.php.tpl` (an adapter for JSON-LD product pages), `README.md.tpl` (the labelling paragraph and the README sections), `fetch-list.md.tpl` |
