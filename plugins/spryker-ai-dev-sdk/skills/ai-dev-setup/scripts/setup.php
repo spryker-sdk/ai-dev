@@ -199,8 +199,54 @@ function as_redact(string $text): string
     $text = (string) preg_replace('#(https?://)[^/\s:@]+:[^/\s@]+@#', '$1***@', $text);
     $text = (string) preg_replace('#(https?://[^\s?]+)\?\S*#', '$1?***', $text);
     $text = (string) preg_replace('/\b(ghp_|gho_|github_pat_|glpat-|sk-)[A-Za-z0-9_\-]+/', '$1***', $text);
+    $text = (string) preg_replace('/(--?[A-Za-z-]*(?:token|key|secret|password|passwd|auth)[A-Za-z-]*(?:=|\s+))[^\s"\',]+/i', '$1***', $text);
+    $text = (string) preg_replace('/\b([A-Za-z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD|PASSWD|AUTH)[A-Za-z0-9_]*=)[^\s"\',]+/i', '$1***', $text);
 
     return (string) preg_replace('/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=\-]+/i', '$1 ***', $text);
+}
+
+/**
+ * The project-relative path of a write target given as an option, or null when it does not resolve
+ * inside the project root. Existing parts are resolved with their symlinks (realpath); the parts that
+ * do not exist yet cannot be symlinks and are resolved by their names. The root itself is not inside.
+ */
+function as_inside(string $root, string $path): ?string
+{
+    $rootReal = realpath($root);
+    if ($rootReal === false || $path === '') {
+        return null;
+    }
+    $parts = explode('/', str_starts_with($path, '/') ? $path : $root . '/' . $path);
+    $missing = [];
+    while (true) {
+        $candidate = implode('/', $parts);
+        $candidate = $candidate === '' ? '/' : $candidate;
+        if (file_exists($candidate)) {
+            $base = realpath($candidate);
+            break;
+        }
+        if (is_link($candidate) || count($parts) <= 1) {
+            return null;
+        }
+        array_unshift($missing, (string) array_pop($parts));
+    }
+    if ($base === false) {
+        return null;
+    }
+    $resolved = explode('/', rtrim($base, '/'));
+    foreach ($missing as $part) {
+        if ($part === '' || $part === '.') {
+            continue;
+        }
+        if ($part === '..') {
+            array_pop($resolved);
+            continue;
+        }
+        $resolved[] = $part;
+    }
+    $full = implode('/', $resolved);
+
+    return str_starts_with($full, $rootReal . '/') ? substr($full, strlen($rootReal) + 1) : null;
 }
 
 /** @return array<string, mixed>|null */
@@ -744,12 +790,18 @@ function as_mode_install(string $root, array $options): int
     $providers = as_providers($root);
     $file = is_string($options['file'] ?? null) ? (string) $options['file'] : null;
     if ($file !== null) {
-        if (!is_file($root . '/' . $file)) {
+        $inside = as_inside($root, $file);
+        if ($inside === null) {
+            fwrite(STDERR, "--file {$file} is not inside the project root (symlinks resolved): nothing written.\n");
+
+            return 2;
+        }
+        if (!is_file($root . '/' . $inside)) {
             fwrite(STDERR, "--file {$file}: no such file under the project root.\n");
 
             return 2;
         }
-        $target = ['target' => $file, 'reason' => 'given with --file'];
+        $target = ['target' => $inside, 'reason' => 'given with --file'];
     } else {
         $target = as_wiring_target($root, $providers);
     }
@@ -911,7 +963,9 @@ function as_mode_mcp(string $root, string $harness, array $options): int
         @mkdir(dirname($path), 0777, true);
         file_put_contents($path, as_encode_json($data));
         $lines[] = "{$file}: added {$name} (" . count((array) $data->{$key}) . ' server(s) in the file)';
-        $detail[] = "- written {$file}:\n\n```json\n" . trim(as_encode_json($data)) . "\n```";
+        $others = array_values(array_diff(array_keys((array) $data->{$key}), [$name]));
+        $detail[] = "- written {$file}, entry {$name}:\n\n```json\n" . trim(as_encode_json([$name => $wanted])) . "\n```";
+        $detail[] = '- other entries kept as they were (not copied here): ' . ($others === [] ? 'none' : implode(', ', $others));
 
         return as_finish_mcp($root, $lines, $detail, 0);
     }

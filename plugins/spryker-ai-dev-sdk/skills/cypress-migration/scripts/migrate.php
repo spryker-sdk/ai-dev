@@ -148,6 +148,50 @@ function cm_print(array $lines, string $detail): void
     echo "detail: {$detail}\n";
 }
 
+/**
+ * The project-relative path of a write target given as an option, or null when it does not resolve
+ * inside the project root. Existing parts are resolved with their symlinks (realpath); the parts that
+ * do not exist yet cannot be symlinks and are resolved by their names. The root itself is not inside.
+ */
+function cm_inside(string $root, string $path): ?string
+{
+    $rootReal = realpath($root);
+    if ($rootReal === false || $path === '') {
+        return null;
+    }
+    $parts = explode('/', str_starts_with($path, '/') ? $path : $root . '/' . $path);
+    $missing = [];
+    while (true) {
+        $candidate = implode('/', $parts);
+        $candidate = $candidate === '' ? '/' : $candidate;
+        if (file_exists($candidate)) {
+            $base = realpath($candidate);
+            break;
+        }
+        if (is_link($candidate) || count($parts) <= 1) {
+            return null;
+        }
+        array_unshift($missing, (string) array_pop($parts));
+    }
+    if ($base === false) {
+        return null;
+    }
+    $resolved = explode('/', rtrim($base, '/'));
+    foreach ($missing as $part) {
+        if ($part === '' || $part === '.') {
+            continue;
+        }
+        if ($part === '..') {
+            array_pop($resolved);
+            continue;
+        }
+        $resolved[] = $part;
+    }
+    $full = implode('/', $resolved);
+
+    return str_starts_with($full, $rootReal . '/') ? substr($full, strlen($rootReal) + 1) : null;
+}
+
 /** @return array<string, mixed>|null */
 function cm_json(string $path): ?array
 {
@@ -508,7 +552,13 @@ function cm_mode_composer(string $root, bool $write): int
  */
 function cm_mode_vendor(string $root, array $options): int
 {
-    $dest = rtrim(is_string($options['dest'] ?? null) ? (string) $options['dest'] : CM_DEST, '/');
+    $given = rtrim(is_string($options['dest'] ?? null) ? (string) $options['dest'] : CM_DEST, '/');
+    $dest = cm_inside($root, $given);
+    if ($dest === null) {
+        fwrite(STDERR, "--dest {$given} is not inside the project root (symlinks resolved): nothing copied.\n");
+
+        return 2;
+    }
     $lines = [];
     $composer = cm_json($root . '/composer.json') ?? [];
     $inv = cm_inventory($composer, cm_json($root . '/composer.lock'));

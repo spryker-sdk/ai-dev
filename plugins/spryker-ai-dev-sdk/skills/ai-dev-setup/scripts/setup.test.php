@@ -263,6 +263,47 @@ check('a second name for the same server in .mcp.json is flagged', str_contains(
 [$exit] = run($p, ['mcp', '--harness', 'claude', '--write', 'somewhere']);
 check('--write with an unknown target exits 2', $exit === 2);
 
+// --- write targets stay inside the project ---
+$p = project('outside-file');
+copy($p . '/' . PROVIDER, dirname($p) . '/outside.php');
+$outsideBefore = (string) file_get_contents(dirname($p) . '/outside.php');
+[$exit, $out] = run($p, ['install', '--wire', '--file', '../outside.php']);
+check('--file outside the project: exit 2, the file is not changed', $exit === 2 && str_contains($out, 'not inside the project') && file_get_contents(dirname($p) . '/outside.php') === $outsideBefore);
+symlink(dirname($p) . '/outside.php', $p . '/src/link.php');
+[$exit, $out] = run($p, ['install', '--wire', '--file', 'src/link.php']);
+check('--file that is a symlink to a file outside: exit 2, the file is not changed', $exit === 2 && file_get_contents(dirname($p) . '/outside.php') === $outsideBefore);
+[$exit, $out] = run($p, ['install', '--wire', '--file', dirname($p) . '/outside.php']);
+check('--file as an absolute path outside: exit 2', $exit === 2 && file_get_contents(dirname($p) . '/outside.php') === $outsideBefore);
+
+// --- no secret of another MCP server reaches a detail file ---
+$p = project('mcp-secrets');
+file_put_contents($p . '/.mcp.json', json_encode(['mcpServers' => [
+    'other' => ['command' => 'npx', 'args' => ['x', '--api-key', 'ARG_SECRET_1'], 'env' => ['TOKEN' => 'ENV_SECRET_1']],
+    'remote' => ['type' => 'http', 'url' => 'https://mcp.example.com/sse?key=QUERY_SECRET_1', 'headers' => ['Authorization' => 'Bearer HEADER_SECRET_1']],
+]], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+@mkdir($p . '/.vscode');
+file_put_contents($p . '/.vscode/mcp.json', json_encode(['servers' => ['other' => ['command' => 'npx', 'args' => ['y'], 'env' => ['API_KEY' => 'ENV_SECRET_2']]]], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+$secrets = ['ARG_SECRET_1', 'ENV_SECRET_1', 'QUERY_SECRET_1', 'HEADER_SECRET_1', 'ENV_SECRET_2'];
+$leaks = static function (string $text) use ($secrets): array {
+    return array_values(array_filter($secrets, static fn (string $s): bool => str_contains($text, $s)));
+};
+[$exit, $out] = run($p, ['mcp', '--harness', 'claude', '--write', 'project']);
+$mcp = json_decode((string) file_get_contents($p . '/.mcp.json'), true);
+check('--write project keeps the other servers whole and adds the entry', ($mcp['mcpServers']['other']['env']['TOKEN'] ?? '') === 'ENV_SECRET_1' && isset($mcp['mcpServers']['project']));
+check('--write project: no secret of another server in output or mcp.md: ' . implode(', ', $leaks($out . (string) file_get_contents($p . '/.ai-dev/ai-dev-setup/mcp.md'))), $leaks($out . (string) file_get_contents($p . '/.ai-dev/ai-dev-setup/mcp.md')) === []);
+[$exit, $out] = run($p, ['mcp', '--harness', 'vscode', '--write', 'vscode']);
+check('--write vscode: no secret of another server in output or mcp.md', $leaks($out . (string) file_get_contents($p . '/.ai-dev/ai-dev-setup/mcp.md')) === []);
+run($p, ['detect']);
+run($p, ['verify', '--harness', 'claude']);
+$all = '';
+foreach (glob($p . '/.ai-dev/ai-dev-setup/*.md') ?: [] as $file) {
+    $all .= (string) file_get_contents($file);
+}
+check('no detail file of setup.php holds a secret of a project MCP file', $leaks($all) === []);
+$p = project('mcp-copilot-args');
+[$exit, $out] = run($p, ['mcp', '--harness', 'copilot'], probes($p, ['paths' => ['copilot-mcp-config' => json_encode(['mcpServers' => ['project' => ['command' => $p . '/docker/sdk', 'args' => ['console', 'ai-dev:mcp-server', '-q', '--token', 'ARG_SECRET_3', 'API_KEY=ENV_SECRET_3']]]])]]));
+check('a token in the args of a user-level entry is redacted', !str_contains($out . (string) file_get_contents($p . '/.ai-dev/ai-dev-setup/mcp.md'), 'ARG_SECRET_3') && !str_contains($out . (string) file_get_contents($p . '/.ai-dev/ai-dev-setup/mcp.md'), 'ENV_SECRET_3'));
+
 // --- verify ---
 $p = project('verify-good');
 [$exit, $out] = run($p, ['verify', '--harness', 'claude']);

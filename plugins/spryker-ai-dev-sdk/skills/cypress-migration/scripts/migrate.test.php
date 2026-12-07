@@ -168,6 +168,20 @@ check('--clone without the folder on the branch: the ls-remote and re-clone comm
 [$exit, $out] = run($p, ['vendor', '--clone'], ['clone' => ['exit' => 128, 'out' => 'fatal: unable to access']]);
 check('a failed clone exits 2', $exit === 2 && str_contains($out, 'git clone failed'));
 
+// --- the destination stays inside the project ---
+$p = project('vendor-outside');
+[$exit, $out] = run($p, ['vendor', '--from', source('vendor-outside'), '--dest', '../mg-outside/x']);
+check('--dest outside the project: exit 2, nothing copied', $exit === 2 && str_contains($out, 'not inside the project') && !file_exists(dirname($p) . '/mg-outside'));
+[$exit, $out] = run($p, ['vendor', '--from', source('vendor-outside'), '--dest', dirname($p) . '/mg-abs']);
+check('--dest as an absolute path outside: exit 2, nothing copied', $exit === 2 && !file_exists(dirname($p) . '/mg-abs'));
+@mkdir(dirname($p) . '/linked-target', 0777, true);
+@mkdir($p . '/tests', 0777, true);
+symlink(dirname($p) . '/linked-target', $p . '/tests/linked');
+[$exit, $out] = run($p, ['vendor', '--from', source('vendor-outside'), '--dest', 'tests/linked/x']);
+check('--dest through a symlink to a folder outside: exit 2, nothing copied', $exit === 2 && scandir(dirname($p) . '/linked-target') === ['.', '..']);
+[$exit, $out] = run($p, ['vendor', '--from', source('vendor-outside'), '--dest', 'tests/e2e/../cypress-boilerplate']);
+check('--dest with .. that stays inside: copied', $exit === 0 && is_file($p . '/tests/cypress-boilerplate/package.json'));
+
 // --- check ---
 $p = project('check');
 run($p, ['vendor', '--from', source('check')]);
