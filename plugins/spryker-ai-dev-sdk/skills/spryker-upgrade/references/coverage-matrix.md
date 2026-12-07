@@ -7,6 +7,8 @@ unproven). The ids are stable: other files refer to rows by number.
 If you meet a failure mode that is not in this table, add a row (next free id) and add the check to
 a detector or to the Phase 5 checks before finishing the upgrade — the matrix must stay exhaustive.
 
+## Rows 1–24 — overrides, templates, plugins, schema and release content
+
 | # | Use case | Detection | Resolution |
 |---|----------|-----------|------------|
 | 1 | Overridden vendor method removed/renamed (logic silently unhooked) | `check-dead-overrides.php` (OVERRIDE_ORPHANED) | Lane 1 |
@@ -33,6 +35,11 @@ a detector or to the Phase 5 checks before finishing the upgrade — the matrix 
 | 22 | Missing glossary keys for new vendor templates | `data:import glossary` + E2E smoke | Phase 5 |
 | 23 | Pure behavior change, no API change | Codeception suites (Phase 5) | characterization tests through the Facade/Client |
 | 24 | NEW packages/features arriving with the release | `list-major-bumps.php` (NEW) | **Gate #4 — developer opt-in** |
+
+## Rows 25–40 — constraints and composer resolution
+
+| # | Use case | Detection | Resolution |
+|---|----------|-----------|------------|
 | 25 | Direct module constraints patch-locked (`~x.y.z`/exact) block feature-driven upgrade | `check-constraint-style.php` | Phase 1.5 |
 | 26 | Caret on a `0.x` package is major-locked (`^0.19` excludes `0.20`) | `resolve-constraints.php` (flags `[MAJOR]`) | Phase 1.5 + Lane 0 |
 | 27 | Transitive conflicts appear in waves — each bump reveals the next layer | `resolve-constraints.php` (iterative rounds) | Phase 1.5 |
@@ -49,6 +56,11 @@ a detector or to the Phase 5 checks before finishing the upgrade — the matrix 
 | 38 | A badly out-of-sync `composer.lock` makes composer report **old** root constraints for packages no longer in composer.json | conflict cites a constraint absent from composer.json | back up the lock (`.spryker-upgrade/state/composer.lock.before`), delete it, resolve fresh from composer.json |
 | 39 | `composer-merge-plugin` injects root constraints from **another repository** (`extra.merge-plugin.include`) | `check-constraint-style.php` (mergedConstraints) | fix upstream — no downstream edit can override a merged root constraint |
 | 40 | Merged includes are read from the **installed** `vendor/` copy, so a fixed upstream branch has no effect until it is installed | conflicts persist citing old constraints even after pointing at a fixed branch | update the providing package **alone, first** (before bumping anything else), then resolve the release group |
+
+## Rows 41–55 — typed members, constructors, transfers, plugin successors and tests
+
+| # | Use case | Detection | Resolution |
+|---|----------|-----------|------------|
 | 41 | Core adopts **PHP 8.3 typed class constants / typed properties**; any untyped override is a fatal on class load | `check-typed-members.php` | Lane 1 — add the type, or delete a redeclaration that only narrowed a docblock |
 | 42 | PHP reports only the **first** incompatible member per class, hiding the rest | `check-typed-members.php` scans statically instead of loading | fix all reported at once rather than iterating one fatal per run |
 | 43 | Core **appends or reorders constructor arguments** in classes Pyz factories instantiate — invisible to reflection | PHPStan (`constructor invoked with N parameters, M required`) | Lane 1 — mirror core's current argument list, including order |
@@ -64,6 +76,11 @@ a detector or to the Phase 5 checks before finishing the upgrade — the matrix 
 | 53 | A module's test directory holds only `_support/` helpers — looks like coverage, asserts nothing | `check-test-coverage.php` (`supportOnlyTestDirs`) | treat as uncovered |
 | 54 | The upgrade breaks the **tests** rather than the app: vendor `SprykerTest` helpers/Testers/fixtures moved or changed signature | `codecept build` + suite run in Phase 5 | fix the test-side usage; this is damage in the harness, report it separately from app damage |
 | 55 | A CSS framework major (Bootstrap 3→5) removes classes the project still uses — but most are **vendor conventions core still emits**, and some are selected by **vendor's own JS**, so rewriting them from the changelog breaks vendor behaviour | grep the class in vendor's `*/src/**/<Layer>/**/*.twig` **and** `assets/<Layer>/js` **at the target release** — never reason from the framework's changelog | keep any class vendor still emits or selects; migrate only classes absent from vendor. Where vendor pairs old+new (`pull-left float-start`), mirror the pair |
+
+## Rows 57–72 — environment, generated files and runtime breaks
+
+| # | Use case | Detection | Resolution |
+|---|----------|-----------|------------|
 | 57 | The host is not a valid resolution environment at all — it is missing **extensions** the project requires (`ext-redis`, `ext-pgsql`), so composer cannot resolve those packages | `composer update` on the host reports *"ext-redis is missing from your system"* | run composer **in the container** (`docker/sdk cli composer …`). Never use `--ignore-platform-req`: it marks the requirement as met and produces a lock the container cannot install |
 | 58 | Tests pass on host PHP but the project runs a **different PHP minor** — the suite never exercised the deployed runtime | compare `php -v` against `image.tag`; any gap invalidates "tests pass" as an upgrade claim | run the suite in the container (Phase 5.5) before reporting any test result |
 | 59 | The verification plan assumes a storefront the project does not have (headless / API-only projects ship `zed` + `glue` and no `yves`) | `grep -oE "application: [a-z_]+" deploy.*.yml \| sort -u` | build the browser checklist from the applications that exist; for a headless project the Back Office is the only UI |
@@ -80,6 +97,11 @@ a detector or to the Phase 5 checks before finishing the upgrade — the matrix 
 | 70 | A file under `src/Pyz/` declares a **non-Pyz namespace**, so PSR-4 cannot load it — it resolves only under an optimized/classmap dump, making behaviour differ between dev and prod | `check-vendor-class-replacement.php` (VENDOR_NAMESPACE_ADDITION) + `check-dead-overrides.php` (unloadable) | move it to the namespace's real path or delete it if unreferenced |
 | 71 | Tests fail with `Class Generated\Shared\Transfer\* not found` on a fresh checkout | `src/Generated` is gitignored and absent | run `transfer:generate` before writing or running any test — not a code problem |
 | 72 | **Vendor packages that must move together**: a vendor-to-vendor conflict with no project code involved (for example a newer `spryker/application` next to an older `spryker/silexphp` makes every Back Office table's data endpoint return 500). No detector that reads project code can see it, and a page list derived from what the upgrade touched never visits those pages | `backoffice-smoke.php` — any page or table endpoint that passes in `backoffice-smoke-baseline.json` and fails now | find the lagging package from the failing endpoint's stack trace and `composer why-not <pkg> <version>`; lift the root pin or constraint that holds it back. Never patch `vendor/` |
+
+## Rows 73–83 — deprecations, comments, tooling, publish and performance
+
+| # | Use case | Detection | Resolution |
+|---|----------|-----------|------------|
 | 73 | Deprecated plugins and other deprecated vendor APIs stay in use after the upgrade, so the next release removes them as MISSING damage | `check-plugin-usage.php` (DEPRECATED, PORTING); PHPStan deprecation rules where the project has them; `@deprecated` on vendor classes Pyz classes extend or call | Lane 3 analysis (old vs replacement, difference, consequences) → **Gate #3**; apply what the developer chooses, list the rest in the report |
 | 74 | Explanatory comments added to project code during the upgrade | `check-added-comments.php` (lines added since `base-ref`), run at the end of every lane and in Phase 7 | rename the method or variable so the comment is unnecessary; allowed are docblock tags, `{@inheritDoc}`, `Specification:` blocks and an `upgrade-debt` docblock on a temporary shim |
 | 75 | New code-sniffer violations in changed files | sniffer run in Phase 5 compared against the sniffer baseline (`sniff-post-tooling.txt` when Phase 1.2 re-took it, else `sniff-baseline.txt`) | auto-fix changed files first (`-f`), fix the rest by hand; a new violation blocks like a PHPStan regression |

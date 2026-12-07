@@ -10,6 +10,7 @@ pages themselves.
 ## Contents
 
 - [The rules](#the-rules)
+- [Phase 6.2 — in short](#phase-62--in-short)
 - [Phase 6.2 step by step](#phase-62-step-by-step)
 - [Fetching the guidelines](#fetching-the-guidelines)
 - [The page list](#the-page-list)
@@ -48,6 +49,17 @@ pages themselves.
    that raises `spryker-shop/shop-ui` past 1.103.0 names that Lane 2 change in its evidence.
 8. **Nothing from memory.** Fixes come from the fetched pages. When the pages cannot be fetched, no
    fix is derived (§ Fetching the guidelines).
+
+## Phase 6.2 — in short
+
+Per [references/performance.md](references/performance.md): fetch Spryker's performance guidelines as
+published today into `.spryker-upgrade/state/spryker-docs` (offline: `--unreachable`); `--init` lists every
+page; read-only sub-agents per page group record its fixes, never from memory, each sized (`S` config value
+or flag, `M` package update or a few files, `L` refactor, schema change or many files) with its files and
+expected gain, or the page's `--no-fix` reason. `S` fixes apply without asking; the `M`/`L` fixes
+(`--decisions`) take one structured question — apply now / defer / skip each, recorded with `--decide`. Keep
+visible behaviour (else `not-applied`); one fix at a time, own commit, checks and a before/after comparison
+per customer type, reverted on failure. `php $UP/check-performance.php --verify` exits 0 before Phase 6.5.
 
 ## Phase 6.2 step by step
 

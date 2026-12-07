@@ -3,6 +3,7 @@
 Read the section for a lane when you enter it. SKILL.md holds the lane order, the gate and the rules
 that close a lane; this file holds how to do the work inside it.
 
+- [Lane 0 — Migration guides (mandatory for every major bump)](#lane-0--migration-guides-mandatory-for-every-major-bump)
 - [Lane 1 — Dead overrides and broken classes](#lane-1--dead-overrides-and-broken-classes)
 - [Lane 2 — Shadowed frontend/presentation files](#lane-2--shadowed-frontendpresentation-files)
 - [Lane 3 — Plugin stacks and deprecations](#lane-3--plugin-stacks-and-deprecations)
@@ -10,7 +11,35 @@ that close a lane; this file holds how to do the work inside it.
 - [Constant overrides (all lanes)](#constant-overrides-all-lanes)
 - [Lane 5 — A dependency with no compatible release](#lane-5--a-dependency-with-no-compatible-release)
 
+## Lane 0 — Migration guides (mandatory for every major bump)
+
+For each package in the MAJOR list of `.spryker-upgrade/state/lock-diff-report.json`:
+1. Locate the guide — the `spryker-docs-research` skill, or a web search for
+   `site:docs.spryker.com upgrade the <Module> module` ("Upgrade the <Module> module" pages under
+   `docs.spryker.com/docs/pbc/all/<pbc>/<version>/…/upgrade-modules/`).
+2. Fetch it with your harness's web fetch tool and extract the sections for the crossed major boundary only (e.g. 10.x → 11.0).
+3. **Sort the steps into two piles before executing any of them** — guides freely mix them, and the
+   distinction is the Scope rule applied:
+   - **Required to keep working** — interface swaps, constant→config-method moves, plugin rewiring,
+     schema/transfer adjustments, console commands. Execute these; they restore existing behaviour.
+   - **New capability the guide offers** — "to use the new X, register Y". Do not execute these; they
+     are Phase 6 material, even when the guide numbers them alongside the mandatory ones.
+
+   Ambiguous? Ask what breaks if it is skipped — "nothing the project currently does" means new.
+   Cross-check the "required" pile against the Phase 3 detectors' findings: a guide step no detector
+   corroborates and no existing behaviour needs is a strong candidate for the "new capability" pile.
+4. No guide → the module's CHANGELOG.md and the GitHub compare URL from the report; extract the
+   `[BC]`/breaking notes for the crossed majors. A guide contradicting the tag diff loses (matrix #37).
+5. If neither yields clarity, stop for that module and ask the developer — never invent steps.
+6. Record per module: guide URL (or "none published"), steps applied, steps deliberately not applied
+   as new capabilities (with what they would have added), steps skipped for other reasons + why. The
+   table goes into the final report verbatim.
+
 ## Lane 1 — Dead overrides and broken classes
+
+- **Lane 1 — Dead overrides and broken classes** (`dead-overrides-report.json`, `typed-members-report.json`,
+  PHPStan). Order: typed members (the console will not start until they are gone), constructor arity,
+  signature changes, dead overrides. Every touched behaviour gets a test through the Facade/Client.
 
 Inputs: `dead-overrides-report.json`, `typed-members-report.json`, PHPStan. Fix in this order, because
 each unblocks the next.
@@ -59,6 +88,13 @@ Factory or any class that is neither DependencyProvider nor Config). Resolve the
 [Constant overrides](#constant-overrides-all-lanes) below.
 
 ## Lane 2 — Shadowed frontend/presentation files
+
+- **Lane 2 — Shadowed frontend/presentation files** (`twig-conflicts-report.json`, `PRODUCT_GROUP_WIDGET_REMOVED`).
+  `merge-shadowed-files.php --dry-run`, then `--apply`; resolve the CONFLICTED rest semantically
+  (vendor structure wins, project business content wins); never commit `*.merge-conflict` files;
+  drop comments copied verbatim from the vendor counterpart (an `upgrade-debt:` marker stays);
+  finish with a clean `npm run yves` (and `npm run zed` / `npm run mp:build` for Zed/MP entries) in the
+  container, then render the merged pages — the Yves build does no type-checking.
 
 Inputs: `twig-conflicts-report.json`, and the `PRODUCT_GROUP_WIDGET_REMOVED` finding of
 `performance-report.json` — `spryker-shop/shop-ui` 1.103.0 removes `ProductGroupWidget` from the
@@ -114,6 +150,24 @@ decision; record them in a worklist instead of forcing a textual merge.
 
 Inputs: `plugin-usage-report.json`, and the `constant-overrides-report.json` entries with
 `lane: Lane 3` (DependencyProvider constants; see [Constant overrides](#constant-overrides-all-lanes)).
+
+**MISSING is the only category that is upgrade damage**, and it is fixed without asking: rewire to the
+replacement the Lane 0 guide or the old class's `@deprecated` note names, in the guide's order, and
+carry over the extension points a removed module wired. Project plugins on a removed interface are
+ported, behaviour-tested first.
+
+**Deprecated items are neither left alone nor swapped blindly.** Collect every deprecated plugin
+(`check-plugin-usage.php` DEPRECATED, and PORTING on a deprecated interface) and every other deprecated
+vendor API the project uses where detectable (PHPStan deprecation rules, `@deprecated` on vendor
+parents and instantiated classes). Per item, analyse the old item and its replacement; the difference
+(inputs, outputs, when it runs); the possible consequences (logic change, other extension point, new
+config or data needed, position in the stack); and a recommendation (swap, swap plus config, port, or
+keep for now).
+
+Present the table ([references/lanes.md](references/lanes.md) has the format) with a structured question
+(multiSelect: apply now / defer / keep) and apply only what the developer chose, one item at a time,
+linting every touched file and running the covering test — a chosen replacement is not a Scope
+violation. Deferred and kept items go into the report with their analysis.
 
 ### MISSING vendor plugins (damage)
 
@@ -172,6 +226,10 @@ file, and run the test that covers the behaviour. Items the developer deferred g
 the open deprecation list, with the table row.
 
 ## Lane 4 — Config constants and transfer definitions
+
+- **Lane 4 — Config constants and transfer definitions** (`config-constants-report.json`,
+  `transfer:generate`). Constants move to config methods per the guide; transfer `strict` attributes
+  match core at both transfer and property level.
 
 **Config classes and `*Constants` interfaces** (`constant-overrides-report.json`, `lane: Lane 4`):
 see [Constant overrides](#constant-overrides-all-lanes).

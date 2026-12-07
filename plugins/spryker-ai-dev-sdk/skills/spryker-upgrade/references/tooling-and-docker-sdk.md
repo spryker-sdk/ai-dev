@@ -8,6 +8,27 @@ image the release runs on, and the dev tooling its code is checked with. A compo
 `spryker*/*` touches none of those, so they are aligned here, as their own step and commit, against the
 reference demo shop of the target release.
 
+## Phase 1.2 — the steps in order
+
+1. Clone the reference demo shop at the release tag into `.spryker-upgrade/state/reference/` (`git
+   clone --depth 1 --branch <tag> …`), then run `php $UP/check-tooling-alignment.php --reference
+   .spryker-upgrade/state/reference` (`project-only` and `missing-in-project` rows are informational).
+2. **Docker SDK together with the deploy files.** Take the Docker SDK version from the reference,
+   update `.git.docker` and the `docker/` submodule pointer, read the Docker SDK release notes between
+   the two versions, and update every `deploy.*.yml` (image tag, service versions, new and renamed
+   keys), keeping the project's own topology. Validate with `docker/sdk boot`; show the developer the
+   deploy diff. Then rebuild with `script -q /dev/null docker/sdk up -t --build`: steps 3–4 run in the
+   container, which runs the old image until that rebuild. Composer always runs in the container,
+   never with `--ignore-platform-req` (matrix #57).
+3. **Tooling set** — `phpstan/phpstan` and the PHPStan extensions the project has,
+   `spryker-sdk/evaluator`, `spryker/code-sniffer`, `codeception/*`, `phpunit/phpunit` — to the
+   reference's constraints, updated alone, in the container, as its own commit.
+4. **Re-take the PHPStan, sniffer and evaluator baselines** right after that commit with
+   `php $UP/run-tools.php post-tooling phpstan sniffer evaluator` (add `codecept-build tests
+   --tests-args=--no-exit` when codeception or phpunit moved), then re-run `check-baselines.php`.
+   From here on a tool's baseline is its `*-post-tooling.txt` file, so new tool rules are not
+   upgrade damage.
+
 ## 1. Fetch the reference demo shop at the target release
 
 Use the demo shop the project was created from (B2B, B2C, marketplace B2B, marketplace B2C — read it
