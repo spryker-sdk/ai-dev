@@ -108,4 +108,3 @@ The user tells the assistant when the sections are ready.
 - **Real names:** Read the `*Interface.php` file (or the class file) of each existing Facade, Client, Service or plugin before you write its method name. Do not write a method name that you did not see in the code or define in section 2.8.
 - **Release types:** Show the expected release type (major, minor or patch) of each new or changed module in the module dependency graph.
 - **Test coverage:** Write a test coverage outline in section 2.9. Put the functional tests of the public API first.
-- **Last section:** Risks and Open Questions is always the last section.

@@ -9,6 +9,8 @@ This document provides the detailed phase-by-phase breakdown of the interactive 
 
 **CRITICAL:** This is an INTERACTIVE process. You MUST involve the user at each checkpoint before proceeding. Never write a complete PRD in one go.
 
+## Research (Phase 0)
+
 ### Phase 0: Research FIRST 🔬 REQUIRED (before any requirement)
 
 Ground everything in real Spryker before drafting — **code first, then docs**: the codebase facts are cheap inline calls that settle most questions and target the expensive docs research. Codebase facts (Step 0.1) are always gathered; docs research (Step 0.2) and running-app validation (Step 0.3) are **opt-in — ask the user a structured multiple-choice question before running each** (use your harness's question tool if it has one, otherwise ask in chat and wait for the answer).
@@ -34,6 +36,8 @@ If the feature modifies or extends an existing flow, ask the user: *"This extend
 Keep what you gathered: real module/transfer names always; documented behavior (if researched) and observed behavior (if validated) when applicable. They feed Phases 3–5 directly. Do not invent any of these later.
 
 **CHECKPOINT:** Do not draft requirements until codebase facts (incl. the capability-map search and the project-overlap sweep) are gathered, the opt-in questions (docs / running-app validation) have been asked, and any tool gaps are surfaced to the user.
+
+## Requirements, stories and endpoints (Phases 1–5)
 
 ### Phase 1: Initial Requirements Gathering 🔄 INTERACTIVE
 
@@ -354,6 +358,8 @@ Endpoint hosts are configurable. Read `deploy.dev.yml` (`groups.<region>.applica
 - If the story has no endpoint (pure config/data), write "No endpoint affected."
 
 > **No code references in the body.** This holds for every section. FQCNs, transfer fields, configuration keys, plugin names, and file paths discovered during research are recorded in the sibling `{feature-name}.refs.md` attachment (see [refs-attachment.md](refs-attachment.md)), which the PRD header links.
+
+## Quality, scope and save (Phases 6–8)
 
 ### Phase 6: Non-functional Requirements 🔄 INTERACTIVE
 

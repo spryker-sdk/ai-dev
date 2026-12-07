@@ -9,6 +9,7 @@ when a checkout address form is involved, or before reporting a UI fix as verifi
 - Suppressing a form field / hiding a block / checkout address-step forms
 - Builds, stylesheets and caches
 - Verifying a UI fix
+- Troubleshooting: style not applied, component not initializing
 
 ## Twig traps
 
@@ -109,3 +110,11 @@ Rules:
 
 A glossary value carrying `%d` / `%s` that its consuming template never interpolates (the `header.cart.items` example above — the template prepends the count itself) is a silent defect: it renders, nothing errors, no gate flags it. Grep the project glossary for `%[sd]` and confirm each consumer passes the parameter.
 
+## Troubleshooting
+
+- **Style not applied:** the `.scss` defines a mixin but never `@include`s it (single-file convention);
+  no `index.ts` imports it; a project `index.ts` replaced the core entry and dropped its style import;
+  the selector targets a `js-` class; stale build or browser cache — rebuild, hard-reload.
+- **Component not initializing:** the Twig lacks `config.tag` (renders a `div`) or it differs from the
+  `register()` tag; `index.ts` is missing or nested deeper than `{tier}/{name}/`; setup is in the
+  constructor instead of `init()`; markup injected by AJAX needs `await mount()` from `ShopUi/app`.
