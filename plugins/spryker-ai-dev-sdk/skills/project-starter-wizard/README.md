@@ -115,9 +115,15 @@ flowchart TD
 | [`scripts/pitfalls.php`](scripts/pitfalls.php) | The Known-traps lookup: error text or a log file in, the matching `pitfalls.md` entries out; `--section`, `--sections`. |
 | `tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/` (repository, not shipped) | The tests of the three scripts and their fixtures (no Docker, no network); run in CI. |
 | [`references/preflight.md`](references/preflight.md) | How to act on the pre-flight findings — attribution, the volume collision and its ranked fixes, the SDK pin exception, the permission allowlist, `/etc/hosts`. |
-| [`references/steps.md`](references/steps.md) | Detail behind steps 1 and 7 — the robot/acceptance lane decision, a dropped suite's footprint, cypress-migration's ordering and gating. |
-| [`references/hard-stops.md`](references/hard-stops.md) | Detail behind hard-stop (b) and standing approval — the three recoverability preconditions, batching deletions into one gate, the proof a decision-log entry carries. |
-| [`references/autonomous-runs.md`](references/autonomous-runs.md) | Read before the first autonomous turn — how a stop is judged, denied sub-agent calls, what every sub-agent prompt must carry, what "done" requires. |
+| [`references/steps.md`](references/steps.md) | Detail behind steps 1, 6, 7 and 8 — the CI plan and its deletions, the robot/acceptance lane decision, a dropped suite's footprint, the project-data checks before `done`, cypress-migration's ordering and gating, the boot-and-verify post-boot passes. |
+| [`references/hard-stops.md`](references/hard-stops.md) | Detail behind hard-stop (b) and standing approval — what returns control and what proceeds, the three recoverability preconditions, batching deletions into one gate, the proof a decision-log entry carries. |
+| [`references/autonomous-runs.md`](references/autonomous-runs.md) | Read before the first autonomous turn — how a stop is judged, denied sub-agent calls, what every sub-agent prompt must carry, what "done" requires, the autonomous cadence between steps and the close-out of an autonomous turn. |
+| [`references/answer-collection.md`](references/answer-collection.md) | Questionnaire or interview, the demo route, the confirmation precondition and the consistency refusals at state-write time, what hands-off means. |
+| [`references/decision-log.md`](references/decision-log.md) | What a `.ai-dev/decision-log.md` entry holds, and which questionnaire blanks get one. |
+| [`references/developer-questions.md`](references/developer-questions.md) | Communication rule 5 — a developer question is answered, not acted on. |
+| [`references/resume.md`](references/resume.md) | Resume from an existing `.ai-dev/project-setup.md`. |
+| [`references/recovery.md`](references/recovery.md) | Abort, change an answer before or after boot, return to fresh. |
+| [`references/skill-feedback.md`](references/skill-feedback.md) | The `.ai-dev/skill-improvement-log.md` feedback channel and its two rules. |
 | [`references/run-logging.md`](references/run-logging.md) | The `.ai-dev/run.log` contract — line format and every line type. |
 | [`references/tooling-discipline.md`](references/tooling-discipline.md) | The full tooling rules — self-contained tree, one simple command per call, interpreters as a last resort, `script` as the one pty, bounded wait loops. |
 | [`references/pitfalls.md`](references/pitfalls.md) | The Known-traps catalog — every known failure signature across the whole run as *signature → cause → fix*, grouped by area (cross-cutting, boot aborts, post-boot false greens, per-step), with `sig:` markers for the lookup. Skills match a failure through `scripts/pitfalls.php`, not by reading the file. |
