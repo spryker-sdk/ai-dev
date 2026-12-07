@@ -99,7 +99,13 @@ foreach ($expect as $error => $sectionStart) {
 check('CLI text: exit 0, the section, the entry without its marker', $code === 0 && str_contains($out, '[Boot aborts]') && str_contains($out, 'the developer stops it') && !str_contains($out, 'sig:'));
 check('CLI text: a table row is printed under its header row', str_contains($out, "| Signature | Cause | Fix |\n| `port is already allocated`"));
 check('table rows: no marker holds a `|` (it would split the cell)', preg_match('/^\|.*<!--\s*sig:[^>]*\|[^>]*-->/m', (string) file_get_contents(PF_FILE)) === 0);
-file_put_contents($tmp . '/boot.log', "a\r\nIn Process.php line 1\r\nexceeded the timeout\r\nOverall Import status: Failed\r\nCall to x() on null\r\n");
+$bootLog = "a\r\nIn Process.php line 1\r\nexceeded the timeout\r\nOverall Import status: Failed\r\nCall to x() on null\r\n";
+mkdir($tmp . '/no-project');
+file_put_contents($tmp . '/no-project/boot.log', $bootLog);
+[$code, $out] = pitfalls($tmp . '/no-project', ['--file', $catalog, '--log', 'boot.log', '--limit', '1']);
+check('CLI outside a project root (no composer.json): every match printed, no detail file', $code === 0 && str_contains($out, '3 entries match in pitfalls.md:') && !str_contains($out, 'the first') && substr_count($out, "\n[") + (str_starts_with($out, '[') ? 1 : 0) === 3 && !file_exists($tmp . '/no-project/.ai-dev'));
+file_put_contents($tmp . '/composer.json', "{}\n");
+file_put_contents($tmp . '/boot.log', $bootLog);
 [$code, $out] = pitfalls($tmp, ['--file', $catalog, '--log', 'boot.log', '--limit', '1']);
 check('CLI --log: the earliest matching log line, one entry shown, the rest named', $code === 0 && str_contains($out, 'boot.log line 2') && str_contains($out, '3 entries match') && str_contains($out, '.ai-dev/pitfalls/match.md'));
 check('CLI --log: every match is written to .ai-dev/pitfalls/match.md', substr_count((string) @file_get_contents($tmp . '/.ai-dev/pitfalls/match.md'), "\n[") + (str_starts_with((string) @file_get_contents($tmp . '/.ai-dev/pitfalls/match.md'), '[') ? 1 : 0) >= 2);

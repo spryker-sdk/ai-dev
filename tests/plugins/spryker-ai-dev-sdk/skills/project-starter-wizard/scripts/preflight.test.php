@@ -46,10 +46,10 @@ function project(string $name): string
  * @param array<string, mixed> $probes
  * @return array{0: int, 1: string} exit code, combined output
  */
-function preflight(string $project, array $probes, array $args = []): array
+function preflight(string $project, array $probes, array $args = [], array $extraEnv = []): array
 {
     file_put_contents($project . '/../probes-' . basename($project) . '.json', json_encode($probes));
-    $env = ['PATH' => (string) getenv('PATH'), 'SPRYKER_PREFLIGHT_PROBES' => $project . '/../probes-' . basename($project) . '.json'];
+    $env = ['PATH' => (string) getenv('PATH'), 'SPRYKER_PREFLIGHT_PROBES' => $project . '/../probes-' . basename($project) . '.json'] + $extraEnv;
     $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/preflight.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -229,6 +229,12 @@ $u = project('capture');
 [$code, $out] = preflight($u, good_probes($u), ['baseline']);
 check('capture: validate.php gate --save runs, the saved file is checked', str_contains($out, 'gate --save .ai-dev/gate-baseline.json') && ($code === 0 || str_contains($out, 'gate baseline: ')));
 check('capture on a gate-clean fixture: never reported sound', $code === 1);
+
+// --- the report date is local time, as run-log.php writes it (TZ, else the system zone, else php.ini) ---
+$t = project('zone');
+preflight($t, good_probes($t), ['--only', 'flavor'], ['TZ' => 'Pacific/Kiritimati']);
+preg_match('/^Date: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)$/m', (string) @file_get_contents($t . '/.ai-dev/preflight-report.md'), $m);
+check('report date in the TZ zone', isset($m[1]) && abs((new DateTimeImmutable($m[1], new DateTimeZone('Pacific/Kiritimati')))->getTimestamp() - time()) < 300);
 
 // --- usage ---
 [$code] = preflight($tmp, good_probes($tmp));
