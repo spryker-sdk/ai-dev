@@ -188,22 +188,7 @@ skips `method`/`path` — the envelope above already shows them.)
 
 ### Beyond the I/O counters
 
-The I/O metrics answer "how much work", the rest answer "why" and "is this
-comparable". Reach for them when the counters alone do not explain the number:
-
-| Field | Reads | Use it when |
-|---|---|---|
-| `logs` | application log | A request is slow or wrong — errors and warnings often name the cause outright. `deprecations` surfaces upgrade debt nothing else reports. |
-| `audit_log` | Spryker audit log | Security/compliance events (logins, permission changes). A separate stream from `logs`, grouped by channel. |
-| `exception` | thrown exception | Explaining a 4xx/5xx. `thrown: true` carries the message and status code. |
-| `twig` | template rendering | Counts are fine but the page is slow — hundreds of templates points at the view layer, not storage. |
-| `events` | listeners + Spryker application events | Listeners run synchronously inside the request; a large `called_listeners` is unattributed cost. |
-| `http` | request + router | Tying a profile back to code: which controller and route ran. `redirect_to` explains a 3xx. |
-| `session` | session payload | A large session is re-written every request — cost that no query or storage counter shows. |
-| `runtime` | PHP config | **Check before comparing any timings.** `xdebug: true` inflates wall-clock several-fold; `debug: true` disables caches. Only true flags print — no `runtime` block means both were off. |
-
-`--verbose` adds the top repeated SQL statements plus the top repeated log and audit messages,
-ranked by frequency. It does **not** add per-template Twig detail.
+When the I/O counters alone do not explain the number, and before you compare timings (`runtime`), read [references/output-fields.md](references/output-fields.md): the `logs`, `audit_log`, `exception`, `twig`, `events`, `http`, `session` and `runtime` fields, and what `--verbose` adds.
 
 Three fields protect you from the most common ways this analysis goes wrong:
 
@@ -287,120 +272,19 @@ Paths are container paths (`/data/...`) because the script runs inside the conta
    is genuinely slow, the cost is in userland CPU and you need an actual profiler
    (Xdebug `profile` mode) — this script cannot see function-level cost.
 
-### Pages behind a login record the redirect, not the page
+### Situations that need more steps
 
-Zed, Back Office, and Merchant Portal redirect unauthenticated requests to the login
-form — and that 302 is itself profiled. Its handful of queries looks like a plausible
-answer for the page and is completely wrong. Reproduce with an authenticated session
-(browser, or curl with a cookie jar and the CSRF token):
+Read the section of [references/situations.md](references/situations.md) that matches:
 
-```bash
-JAR=$(mktemp)
-CSRF=$(curl -s -c $JAR http://backoffice.eu.spryker.local/security-gui/login \
-  | grep -o 'name="auth\[_token\]" value="[^"]*"' | sed 's/.*value="//;s/"$//')
-curl -s -b $JAR -c $JAR -o /dev/null \
-  -d "auth[username]=admin@spryker.com" -d "auth[password]=change123" -d "auth[_token]=$CSRF" \
-  http://backoffice.eu.spryker.local/login_check
-curl -s -b $JAR -o /dev/null http://backoffice.eu.spryker.local/sales
-```
-
-Then check `status` in the profile you read: a 302 where you expected 200 means you
-profiled the redirect, not the page.
-
-### Back Office list screens are two requests
-
-BO tables render an empty grid shell and fetch their rows through a separate AJAX call
-at `<route>/table` (e.g. `/sales` → `/sales/index/table`). The shell is usually cheap;
-the table request holds the real cost — order grids, product lists, customer lists all
-follow this pattern. Profile both and report them together, or a "fast" shell hides a
-heavy grid.
-
-### Finding a problem you cannot name
-
-When someone reports "the shop feels slow" without a specific page, rank instead of
-guess, then compare the winner against its neighbours:
-
-```bash
-docker/sdk cli php $SCRIPT --worst=queries --scan=300 --limit=10
-docker/sdk cli php $SCRIPT --token=<worst> --verbose
-```
-
-A big number means nothing alone. What makes it a finding is the gap: if the suspect
-runs 200 queries while every other screen in the same application runs under 25, that
-contrast is the evidence. The ranking output gives you both for free.
-
-### Attributing queries to a code path
-
-A count says the request runs 261 queries; it does not say which part is responsible.
-When several code paths could own the cost, wrap them in segments and re-run:
-
-```php
-use Spryker\Shared\Propel\Logger\PropelInMemoryLogger;
-
-PropelInMemoryLogger::startSegment('order-validation');
-try {
-    $this->validateOrder($orderTransfer);
-} finally {
-    PropelInMemoryLogger::endSegment();
-}
-```
-
-The reader reports these under `database.segments`, each with its own counts. Always
-pair the calls in `try`/`finally` — the logger is static, so a segment left open
-attributes every later query in the request to it. Treat segments as temporary
-debugging scaffolding and remove them once the culprit is found.
-
-`references/setup.md` covers the mechanics and the gotchas.
-
-### Separating fixed waste from a real N+1
-
-`duplicates` counts the same statement running repeatedly. That catches redundant
-re-loads, but it systematically misses the more damaging pattern — per-item queries
-that differ only by parameter, which are all "unique" and never register as duplicates.
-
-So do not stop at the duplicate count. Profile the same page for a small entity and a
-large one (a product with one variant and one with six, say) and compare:
-
-- **Total grows with item count** — a real N+1. This is what degrades as the catalog
-  grows, and it is the important finding.
-- **Total stays flat while duplicates are high** — fixed redundant work. Cheaper to fix
-  and still worth fixing, but it will not get worse with scale.
-
-Both are usually present at once, and they need different fixes. Expressing the result
-as a shape (`queries ≈ fixed + n × items`) tells whoever fixes it which half to attack.
+- the page is behind a login (Zed, Back Office, Merchant Portal) → § Pages behind a login record the redirect, not the page;
+- a Back Office list screen → § Back Office list screens are two requests;
+- a slow shop without a named page → § Finding a problem you cannot name;
+- several code paths could own the query count → § Attributing queries to a code path;
+- many queries, and the question is whether they grow with the item count → § Separating fixed waste from a real N+1.
 
 ## The script is a starting point, not a boundary
 
-`profiler-read.php` surfaces the metrics that answer most questions, but a stored profile
-holds far more than it prints — full SQL text with timestamps, request and response
-headers, routing, events, Twig render data, logger entries, and every collector the
-application registered. If the question needs something the script does not expose,
-change the script. That is expected, not a workaround.
-
-Reach for an edit when you find yourself wanting to:
-
-- group or normalise SQL (strip literals so `IN (1)` and `IN (2)` collapse to one shape,
-  which turns "22 similar queries" into a countable pattern)
-- sort or filter on a field there is no flag for
-- pull a collector the script ignores, or a field inside one it already reads
-- correlate across profiles — the same URL over time, or a request against its
-  sub-requests
-
-How to do it without wasting the run:
-
-- **Look at the data first.** `$profile->getCollector('<name>')` exposes the collector's
-  own methods; check what is actually there before writing code against an assumed shape.
-- **Prefer a throwaway script for one-off questions.** Copy the loading logic
-  (`readProfileWithoutTree()`) into a scratch file rather than growing the shared tool
-  with single-use flags.
-- **Fold it back in when it generalises.** If an addition would help the next
-  investigation too, add it properly — with the same care about distinguishing "absent"
-  from "zero".
-- **Do not hydrate the profile tree.** `FileProfilerStorage::read()` recursively loads
-  parents and children and exhausts memory across many profiles; that is why the script
-  decodes the stored payload directly.
-
-Say what you changed and why when you report findings, so the numbers can be reproduced.
+When the question needs data the script does not print, read [references/extending-the-script.md](references/extending-the-script.md) before you change the script or write a throwaway one.
 
 ## Presenting results
 
@@ -437,48 +321,7 @@ change did no harm, confirming a suspicion, gathering a number you needed anyway
 the handful of figures that matter and move on. A full report for a two-number answer
 buries the point and wastes the reader's time — but it still carries its links.
 
-**Write a report when it will actually be read.** Produce one when the user asks for a
-report, doc, summary or "something I can share"; when the finding is significant enough
-to deserve attention on its own (a page running hundreds of queries, a regression against
-a previous measurement); or when the investigation covered enough ground that the
-reasoning matters as much as the numbers.
-
-Ask which format they want if it is not obvious, and default to Markdown when there is no
-signal — it renders anywhere and diffs cleanly. Use standalone HTML when the user asks for
-HTML, or when the result is visual enough (comparison tables, before/after) that styling
-helps. Write it to `.ai-dev/local-trash/` unless the user names a location.
-
-### Link to the profiler, do not copy it
-
-The rendered profiler page already presents every query, header and timing, far better
-than a report can restate. Copying that content produces a document that is long, stale
-the moment it is written, and impossible to verify.
-
-So reference instead of reproduce. Every profile the script reports carries a
-`profiler_url`; use it, and deep-link to the relevant panel with `?panel=<collector>`
-(`propel`, `redis`, `elasticsearch`, `zed_request`, `external_http`, `time`, `memory`,
-`logger`, `audit_log`, `exception`, `twig`, `events`, `request`, `router`, `session`,
-`config`):
-
-```markdown
-Back Office product edit ran **261 queries** (44 duplicated) — [full SQL breakdown](http://backoffice.eu.spryker.local/_profiler/cf708c?panel=propel)
-```
-
-A good report contains the numbers, the comparison that makes them meaningful, the
-conclusion, and links out for the raw detail. Quote at most a line or two of SQL when a
-specific statement *is* the finding — never a dump of the panel.
-
-**Open every report with a "Profiles this report is based on" table** — one row per
-profile, with token, request, application, headline metric, and links to the relevant
-panel and the overview. Sourcing scattered through the prose reads as unsourced. For a
-traced action, that table *is* the request tree: list the entry request and every Zed
-call beneath it, so the reader sees the cross-application shape before the analysis.
-Add the per-application `/_profiler/latest` links so they can browse from there.
-
-Two caveats worth stating in any report: profiler links only work while the profile is on
-disk (Symfony prunes after two days), and they resolve only on the machine running the
-environment. If the report needs to outlive that, include the few numbers it depends on
-inline as well.
+When the user asks for a report, doc, summary or something to share, or the finding deserves attention on its own, read [references/report.md](references/report.md) before you write it.
 
 ## Interpreting findings
 
@@ -495,22 +338,4 @@ needing more evidence). Say which one you are making.
 
 ## When there is no data, or a metric is missing
 
-Three layers must all be in place for a number to appear, and they fail differently:
-
-1. **`IS_WEB_PROFILER_ENABLED`** — off by default, and set in the gitignored
-   `config/Shared/config_local.php`, so it is routinely missing on a fresh checkout or a
-   colleague's machine. Symptom: no profiles at all.
-2. **The application plugin** — registered per application, and Zed alone has four
-   separate stacks (Zed, Back Office, Backend Gateway, Backend API). Symptom: one
-   application records nothing while others work.
-3. **The data collector** — one plugin per metric. Symptom: profiles exist but a metric
-   reports `collector: "absent"`.
-
-**Read `references/setup.md` for the full picture**: how to enable each layer, which
-applications this project currently profiles and where each writes, the `class_exists()`
-guard that keeps `require-dev` plugins out of production, and the cache clear that must
-follow any change. It also links the official integration docs per application — fetch
-those when the installed module version disagrees with the reference.
-
-Console commands, queue workers, and cron jobs are never profiled — the WebProfiler is
-request-scoped. Use Xdebug profiling or explicit timing for those.
+When there are no profiles, one application records nothing, a metric reports `collector: "absent"`, or the question is about a console command, queue worker or cron job, read [references/no-data.md](references/no-data.md).

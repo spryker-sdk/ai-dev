@@ -313,6 +313,11 @@ request-scoped. Use Xdebug profiling or explicit timing for those.
 |---|---|
 | `SKILL.md` | Instructions the coding agent follows — workflow, interpretation, pitfalls |
 | `references/setup.md` | Enabling and configuring the profiler per application |
+| `references/output-fields.md` | The output fields beyond the I/O counters |
+| `references/situations.md` | Login-gated pages, Back Office list screens, unnamed problems, query segments, N+1 versus fixed waste |
+| `references/extending-the-script.md` | Changing the reader when a question needs more data |
+| `references/report.md` | When and how to write a profiling report |
+| `references/no-data.md` | The three layers that must be in place for a number to appear |
 | `scripts/profiler-read.php` | The reader — reduces stored profiles to JSON metrics |
 | `evals/evals.json` | Test prompts used to validate the skill |
 | `README.md` | This file — the human-facing overview |
