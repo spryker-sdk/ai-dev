@@ -76,3 +76,15 @@ a change.
   configuration rather than inventing one.
 - No explanatory comments in the tests either. A test method name states the behaviour
   (`testCartTotalExcludesGiftCardItemsFromDiscount`), which is what the comment would have said.
+
+## Phase 0.5 — the rules
+
+Read [references/testing.md](references/testing.md) before writing the first test, and hand the
+writing to `codecept-functional`. The rules:
+
+- Business behaviour is tested through the **Facade** (Zed) or the public **Client/Service**, as
+  functional tests run in the booted Docker environment.
+- **One test per behaviour an override changes** — not per method, not per class.
+- **Never** a test for a `*Factory`, `*Config` or `*DependencyProvider` class, and no getter or wiring
+  test (which class or value a method returns). They stay green whatever the upgrade does.
+- No mocked host-PHP unit tests of models as the default.

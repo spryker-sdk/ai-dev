@@ -63,20 +63,7 @@ Phase 6.2 performance guideline fixes are part of the deliverable: the developer
 - **Damage is the project's existing behaviour changing or disappearing.** A feature the project
   never had is outside that definition.
 
-Example: `spryker/container` 1.11.0 ships `ContainerDelegator`, whose presence flips `Kernel::boot()`
-onto a Symfony-DI code path; a project without `config/bundles.php` stops booting its application
-plugins, and the Back Office login breaks. **Wrong:** "adopt the Symfony container — add
-`config/bundles.php` and service config" — a new architecture nobody asked for. **Right:** restore the
-behaviour the project had with the minimal change, and if the new version offers no such path, report
-a vendor BC break as a blocker with evidence and let the developer decide.
-
-**Restoring behaviour usually means a narrowly-guarded project-side shim** — override the project's
-own bootstrap/factory and call what the vendor stopped calling. **Guard on the exact broken
-condition**, not on the version, so the shim disables itself once upstream is fixed (a shim that always
-fires becomes a double-execution bug), and **check idempotence** — if the vendor never sets its
-`$booted` flag, an unguarded re-boot registers event subscribers again on every request. Mark it with
-an `upgrade-debt:` docblock (removal condition, vendor issue). When the only apparent fix is
-"integrate the new thing", stop and say so; offer it as separate, explicitly-scoped work.
+When a vendor change breaks existing behaviour and the only visible fix adopts something new, read [references/scope.md](references/scope.md): a worked example, and the rules for a project-side shim.
 
 **Use the siblings rather than reinvent:** `spryker-docs-research` (Lane 0 guides),
 `codecept-functional` (Phase 0.5 tests), `cypress-migration` (storefront E2E), `static-validation`
@@ -107,6 +94,8 @@ those steps.
 **Coverage matrix.** Every known failure mode, what detects it and which phase resolves it is in
 [references/coverage-matrix.md](references/coverage-matrix.md). Read it when something turns up that
 you cannot place, and before the Phase 7 report; a new failure mode gets a row and a check.
+When something turns up, read the section for its area (the headings name the area and the rows); a
+`matrix #N` reference names the row. Before the Phase 7 report, read all sections.
 
 ## Phase 0 — Preflight and baselines (abort on failure)
 
@@ -184,15 +173,7 @@ test — and ask the user a structured question (use your harness's question too
 - **Cover a chosen subset** — typically checkout, pricing, cart, order flow; the developer knows which.
 - **Proceed without new tests** — then the report states which lanes were verified statically only.
 
-Read [references/testing.md](references/testing.md) before writing the first test, and hand the
-writing to `codecept-functional`. The rules:
-
-- Business behaviour is tested through the **Facade** (Zed) or the public **Client/Service**, as
-  functional tests run in the booted Docker environment.
-- **One test per behaviour an override changes** — not per method, not per class.
-- **Never** a test for a `*Factory`, `*Config` or `*DependencyProvider` class, and no getter or wiring
-  test (which class or value a method returns). They stay green whatever the upgrade does.
-- No mocked host-PHP unit tests of models as the default.
+When the developer chose to write tests, read [references/testing.md](references/testing.md) § Phase 0.5 — the rules before the first test, and hand the writing to `codecept-functional`.
 
 Commit the tests on their own branch, green against the current version — that branch becomes **the
 tests pull request**, and the upgrade branch starts from it. With no new tests there is no tests pull
@@ -238,24 +219,7 @@ with; the Spryker composer update touches none of them. Align them with the **re
 the target release**, each as its own commit, following
 [references/tooling-and-docker-sdk.md](references/tooling-and-docker-sdk.md) step by step:
 
-1. Clone the reference demo shop at the release tag into `.spryker-upgrade/state/reference/` (`git
-   clone --depth 1 --branch <tag> …`), then run `php $UP/check-tooling-alignment.php --reference
-   .spryker-upgrade/state/reference` (`project-only` and `missing-in-project` rows are informational).
-2. **Docker SDK together with the deploy files.** Take the Docker SDK version from the reference,
-   update `.git.docker` and the `docker/` submodule pointer, read the Docker SDK release notes between
-   the two versions, and update every `deploy.*.yml` (image tag, service versions, new and renamed
-   keys), keeping the project's own topology. Validate with `docker/sdk boot`; show the developer the
-   deploy diff. Then rebuild with `script -q /dev/null docker/sdk up -t --build`: steps 3–4 run in the
-   container, which runs the old image until that rebuild. Composer always runs in the container,
-   never with `--ignore-platform-req` (matrix #57).
-3. **Tooling set** — `phpstan/phpstan` and the PHPStan extensions the project has,
-   `spryker-sdk/evaluator`, `spryker/code-sniffer`, `codeception/*`, `phpunit/phpunit` — to the
-   reference's constraints, updated alone, in the container, as its own commit.
-4. **Re-take the PHPStan, sniffer and evaluator baselines** right after that commit with
-   `php $UP/run-tools.php post-tooling phpstan sniffer evaluator` (add `codecept-build tests
-   --tests-args=--no-exit` when codeception or phpunit moved), then re-run `check-baselines.php`.
-   From here on a tool's baseline is its `*-post-tooling.txt` file, so new tool rules are not
-   upgrade damage.
+Its § Phase 1.2 — the steps in order lists the four steps; its numbered sections hold the detail.
 
 If the new tools cannot resolve against the pre-upgrade modules, the tooling step and the image tag
 defer until right after Phase 2 (the reference's § When the new tools cannot resolve against the old code).
@@ -294,13 +258,7 @@ advisory blocking, and never drop a package to make the tree resolve (Lane 5).
 3. On resolution failure read `composer why-not`, adjust the blocking constraint, retry. Never
    `--ignore-platform-reqs`. Record every constraint the resolver changed — the diff is reviewed.
 4. A tooling step Phase 1.2 deferred runs now, as its own commit, re-baselined before Phase 3.
-5. **Check `security-fixes.md` against `composer.lock`.** Do each extra step that changes project
-   code or configuration, in its own commit. Put each step for the environments (a variable, a
-   command) into the release-steps log. A module below its fixed version: set its constraint to
-   `^<fixed version>` and run `script -q /dev/null docker/sdk cli composer update <module>
-   --with-dependencies`, as its own commit. When that does not resolve, it goes to the developer with
-   the `composer why-not` output. Set the status: `fixed`, `fixed, release step`, `not fixed: <why>`, or `not affected:
-   <why>` (for example, the project does not install the module).
+5. When `security-fixes.md` has rows, do [references/security-fixes.md](references/security-fixes.md) § Phase 2 — check against composer.lock.
 
 ## Phase 3 — Detection (run all, collect before resolving)
 
@@ -315,36 +273,11 @@ With composer-merge-plugin, add `--typed-members-dir vendor/<vendor>/<pkg>/Bundl
 summary: packages moved (majors highlighted), conflicts per lane, NEW packages, deprecated items.
 PHPStan errors only a database, a search backend or the bootstrap explain are environment gaps (matrix #50).
 
-**Security fixes in project overrides.** For each `fixed` row in `security-fixes.md`, find the
-vendor files that the fix changed (the module's tag diff between the old and the new version). Find
-the project files that replace or extend them: classes in `src/Pyz` and the Twig overrides that
-`twig-shadow-map.php` lists. A vendor update does not reach these files. Do not change them: the fix
-can change the project's behavior. Set the status to `not fixed: project override <file>` and write
-the recommended fix next to it. Lanes 1 and 2 do not port these changes either.
+**Security fixes in project overrides.** When `security-fixes.md` has a `fixed` row, do [references/security-fixes.md](references/security-fixes.md) § Phase 3 — project overrides.
 
 ## Lane 0 — Migration guides (mandatory for every major bump)
 
-For each package in the MAJOR list of `.spryker-upgrade/state/lock-diff-report.json`:
-1. Locate the guide — the `spryker-docs-research` skill, or a web search for
-   `site:docs.spryker.com upgrade the <Module> module` ("Upgrade the <Module> module" pages under
-   `docs.spryker.com/docs/pbc/all/<pbc>/<version>/…/upgrade-modules/`).
-2. Fetch it with your harness's web fetch tool and extract the sections for the crossed major boundary only (e.g. 10.x → 11.0).
-3. **Sort the steps into two piles before executing any of them** — guides freely mix them, and the
-   distinction is the Scope rule applied:
-   - **Required to keep working** — interface swaps, constant→config-method moves, plugin rewiring,
-     schema/transfer adjustments, console commands. Execute these; they restore existing behaviour.
-   - **New capability the guide offers** — "to use the new X, register Y". Do not execute these; they
-     are Phase 6 material, even when the guide numbers them alongside the mandatory ones.
-
-   Ambiguous? Ask what breaks if it is skipped — "nothing the project currently does" means new.
-   Cross-check the "required" pile against the Phase 3 detectors' findings: a guide step no detector
-   corroborates and no existing behaviour needs is a strong candidate for the "new capability" pile.
-4. No guide → the module's CHANGELOG.md and the GitHub compare URL from the report; extract the
-   `[BC]`/breaking notes for the crossed majors. A guide contradicting the tag diff loses (matrix #37).
-5. If neither yields clarity, stop for that module and ask the developer — never invent steps.
-6. Record per module: guide URL (or "none published"), steps applied, steps deliberately not applied
-   as new capabilities (with what they would have added), steps skipped for other reasons + why. The
-   table goes into the final report verbatim.
+For each package in the MAJOR list of `.spryker-upgrade/state/lock-diff-report.json`, follow [references/lanes.md](references/lanes.md) § Lane 0.
 
 ## Lanes 1–4 — Conflict resolution
 
@@ -357,39 +290,12 @@ other detectors, no PHPStan regression, `php $UP/check-added-comments.php` exits
 section of [references/lanes.md](references/lanes.md) when you enter it.
 `constant-overrides-report.json` entries name their lane: 3 DependencyProvider, 4 Config/Constants, 1 other.
 
-- **Lane 1 — Dead overrides and broken classes** (`dead-overrides-report.json`, `typed-members-report.json`,
-  PHPStan). Order: typed members (the console will not start until they are gone), constructor arity,
-  signature changes, dead overrides. Every touched behaviour gets a test through the Facade/Client.
-- **Lane 2 — Shadowed frontend/presentation files** (`twig-conflicts-report.json`, `PRODUCT_GROUP_WIDGET_REMOVED`).
-  `merge-shadowed-files.php --dry-run`, then `--apply`; resolve the CONFLICTED rest semantically
-  (vendor structure wins, project business content wins); never commit `*.merge-conflict` files;
-  drop comments copied verbatim from the vendor counterpart (an `upgrade-debt:` marker stays);
-  finish with a clean `npm run yves` (and `npm run zed` / `npm run mp:build` for Zed/MP entries) in the
-  container, then render the merged pages — the Yves build does no type-checking.
+- **Lane 1 — Dead overrides and broken classes**, **Lane 2 — Shadowed frontend/presentation files**, **Lane 4 — Config constants and transfer definitions**: the inputs and the order of work are at the top of the lane's section in [references/lanes.md](references/lanes.md).
 - **Lane 3 — Plugin stacks and deprecations** (`plugin-usage-report.json`) — below.
-- **Lane 4 — Config constants and transfer definitions** (`config-constants-report.json`,
-  `transfer:generate`). Constants move to config methods per the guide; transfer `strict` attributes
-  match core at both transfer and property level.
 
 ### Lane 3 — Plugin stacks and deprecations (developer gate #3)
 
-**MISSING is the only category that is upgrade damage**, and it is fixed without asking: rewire to the
-replacement the Lane 0 guide or the old class's `@deprecated` note names, in the guide's order, and
-carry over the extension points a removed module wired. Project plugins on a removed interface are
-ported, behaviour-tested first.
-
-**Deprecated items are neither left alone nor swapped blindly.** Collect every deprecated plugin
-(`check-plugin-usage.php` DEPRECATED, and PORTING on a deprecated interface) and every other deprecated
-vendor API the project uses where detectable (PHPStan deprecation rules, `@deprecated` on vendor
-parents and instantiated classes). Per item, analyse the old item and its replacement; the difference
-(inputs, outputs, when it runs); the possible consequences (logic change, other extension point, new
-config or data needed, position in the stack); and a recommendation (swap, swap plus config, port, or
-keep for now).
-
-Present the table ([references/lanes.md](references/lanes.md) has the format) with a structured question
-(multiSelect: apply now / defer / keep) and apply only what the developer chose, one item at a time,
-linting every touched file and running the covering test — a chosen replacement is not a Scope
-violation. Deferred and kept items go into the report with their analysis.
+When you enter this lane, read [references/lanes.md](references/lanes.md) § Lane 3: the gate #3 rules (MISSING without asking, deprecated items to the developer) are at its top.
 
 ### Lane 5 — A dependency with no compatible release (developer decision)
 
@@ -426,17 +332,7 @@ php $UP/check-tooling-alignment.php --reference .spryker-upgrade/state/reference
 
 Read [references/verification.md](references/verification.md) before the first of these. The rules:
 
-- **Check `git status` after every command** — regeneration deletes tracked migration files and writes
-  generated config into unignored paths (matrix #61/#62). Command names differ; read `console list`.
-- A non-empty migration diff goes to the developer before anything touches a database. Record each
-  migration for the handover report: what it changes, its data-loss risk, and what its down migration
-  drops or narrows.
-- **Sniffer:** auto-fix the PHP files the upgrade changed first (`-f`), then compare with the sniffer
-  baseline. A new violation blocks, like a PHPStan or evaluator regression.
-- Tests: compare per suite with the test baseline, with the pinned invocation.
-- A tool's baseline is its Phase 1.2 re-take (`*-post-tooling.txt`), else its Phase 0 file. After a deferred tooling step the baseline is the
-  Phase 0 findings plus the findings from rules new in the tool version: compare with
-  `--baseline phase0` and take those tool findings out of its list.
+- [references/verification.md](references/verification.md) § Phase 5 — the rules.
 
 ## Phase 5.5 — The full suite against the final code, in the real environment
 
@@ -471,19 +367,7 @@ own branch (it includes the optional storefront placement step). REMOVED package
 
 ## Phase 6.1 — Storefront placement (optional, suggested)
 
-Lane 2 merges vendor changes into templates the project shadows, but only into files whose vendor
-version changed. Integration guides never place widgets in Twig. So after the lanes and Phase 6, the
-storefront can still miss widgets the upgrade added: a vendor template gained a widget call in a block
-the project replaced, or a newly registered widget is called only in vendor templates the project
-overrides. Skip this phase when the project has no Yves storefront.
-
-1. `php $YI/yves-integration-scan.php diff` (against the Phase 0 snapshot). It lists only the gaps that
-   are new since Phase 0; the omissions the project lived with before stay out.
-2. Present its suggestion table to the developer: place now / defer / never, per item. This is a
-   suggestion, not damage: a project may leave a new widget out on purpose.
-3. For the picked items, follow the `yves-twig-integration` skill (vendor reference for what and where,
-   the project's design for how), in its own commit; render each changed page.
-4. Unpicked and deferred items go to the handover report (3.5), with their vendor reference.
+Skip this phase when the project has no Yves storefront. Otherwise read [references/storefront-placement.md](references/storefront-placement.md) after the lanes and Phase 6, and follow its steps.
 
 `$YI` is `<skill-dir>/../yves-twig-integration/scripts/` (the sibling skill shipped in the same plugin),
 substituted inline like `$UP`; it writes to `<project>/.ai-dev/yves-integration/`.
@@ -495,36 +379,11 @@ little change to project code, needs an outside service, or changes project code
 
 ## Phase 6.2 — Performance fixes
 
-Per [references/performance.md](references/performance.md): fetch Spryker's performance guidelines as
-published today into `.spryker-upgrade/state/spryker-docs` (offline: `--unreachable`); `--init` lists every
-page; read-only sub-agents per page group record its fixes, never from memory, each sized (`S` config value
-or flag, `M` package update or a few files, `L` refactor, schema change or many files) with its files and
-expected gain, or the page's `--no-fix` reason. `S` fixes apply without asking; the `M`/`L` fixes
-(`--decisions`) take one structured question — apply now / defer / skip each, recorded with `--decide`. Keep
-visible behaviour (else `not-applied`); one fix at a time, own commit, checks and a before/after comparison
-per customer type, reverted on failure. `php $UP/check-performance.php --verify` exits 0 before Phase 6.5.
+Read [references/performance.md](references/performance.md) on entry: § Phase 6.2 — in short, then § Phase 6.2 step by step. `php $UP/check-performance.php --verify` exits 0 before Phase 6.5.
 
 ## Phase 6.5 — Back Office crawl and browser verification gate
 
-A page list derived from what the upgrade touched never visits the pages a vendor-to-vendor conflict
-breaks. So this phase has two parts, in order:
-
-1. **The deterministic crawl of the whole Back Office** — every navigation page and every table data
-   endpoint — against the final code:
-   ```bash
-   SPRYKER_BACKOFFICE_USER=<user> SPRYKER_BACKOFFICE_PASSWORD=<password> php $UP/backoffice-smoke.php --url <zed base url>
-   ```
-   `backoffice-smoke-report.json` marks each problem `inBaseline`. **Any page or endpoint that is not
-   in the baseline is upgrade damage**, however unrelated it looks (matrix #72). Fix and re-run until
-   there is no new failure. The crawl requests table endpoints as a plain GET without DataTables
-   parameters, so an endpoint failing only in the crawl is confirmed in the browser (step 2) first.
-2. **The visual and manual checks go to the `spryker-verifier` agent**, not the main agent. Spawn it
-   with acceptance criteria built from what the upgrade touched (merged templates, table overrides, CSS
-   framework majors, layout and login templates, the asset build, the storefront if `yves` exists) —
-   the criteria table is in [references/verification.md](references/verification.md). It returns
-   PASS / FAIL / BLOCKED per page with a screenshot and the browser console. One at a time.
-
-Console errors, 500s and missing styling are upgrade damage; an unvisited page counts as unverified.
+Read [references/verification.md](references/verification.md) § Phase 6.5 — the two parts on entry, and do both parts in order: the crawl of the whole Back Office, then the `spryker-verifier` agent.
 
 ## Phase 6.8 — Release steps verification
 
