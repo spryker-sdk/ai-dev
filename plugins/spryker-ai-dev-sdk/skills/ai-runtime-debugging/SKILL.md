@@ -43,32 +43,3 @@ Whatever technique you used, sweep before the next stage of your workflow.
 3. Stop Spryker with `-x` and restart without it (step-debug.md) — Xdebug is slow/breaks workers.
 
 Any hit → remove that change (or `git checkout --` the file if every change in it was instrumentation), then run the check again until it prints `clean`. For each file under TO CHECK, check whether the trait and its log lines are part of the feature: if they were added for debugging, remove them and run the check again; if they are part of the feature, run it again with `--keep <file>`. Treat leftover instrumentation as a blocker: it must not reach a commit, a code review, or production.
-
-## How to verify this skill in a fresh session
-
-Sanity-check before trusting the detail files:
-
-```bash
-# 1. LoggerTrait still exists in the documented location?
-test -f vendor/spryker/log/src/Spryker/Shared/Log/LoggerTrait.php && echo OK
-
-# 2. File-path constants still wired the same way?
-grep -n 'LOG_FILE_PATH' config/Shared/common/config_logs-files.php
-
-# 3. FPM container still routes to stderr? (substitute a real container name from `docker ps`)
-docker exec <yves-container-name> sh -c 'env | grep SPRYKER_LOG'
-# Expect: SPRYKER_LOG_STDERR=php://stderr
-
-# 4. docker/sdk -x flag still documented?
-docker/sdk --help 2>&1 | grep -i xdebug
-```
-
-If any of these fails, the skill is stale — update the relevant detail file before continuing.
-
-## Sources (verified against this codebase at 2026-05-11)
-
-- Trait: `vendor/spryker/log/src/Spryker/Shared/Log/LoggerTrait.php`
-- Factory + channel loaders: `vendor/spryker/log/src/Spryker/Shared/Log/LoggerFactory.php`, `LoggerConfig/LoggerConfigLoader{Default,Glue,Yves,Zed,ZedCli}.php`
-- Constants: `vendor/spryker/log/src/Spryker/Shared/Log/LogConstants.php`
-- File paths: `config/Shared/common/config_logs-files.php`
-- Log level & channel plugins: `config/Shared/config_default.php` (search `LOGGER_CONFIG_`), `config/Shared/config_default-docker.dev.php` (line ~113)

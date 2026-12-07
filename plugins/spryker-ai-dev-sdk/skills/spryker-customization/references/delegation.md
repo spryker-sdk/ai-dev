@@ -40,3 +40,7 @@ These are **skills** (loaded into the main session), not subagents. Invoke each 
 | `yves-atomic-frontend` | Step 4 — before the first write to any `.scss` / `.ts` / atomic-component file under `Theme/default/components/`. |
 | `yves-twig-integration` | Step 4 - when the work relies on a core widget or component that the storefront does not render, or after `spryker-feature-install`: suggests where the vendor templates place it in templates the project overrides, and places the picked ones in the project's design. |
 | `static-validation` | Step 7b — lint / phpcs / phpstan over the final diff before commit. |
+
+## Browser stays with the agents
+
+- **Do not drive the browser from the main loop.** Verification UI work belongs to `spryker-verifier`; demo capture belongs to `spryker-screenshot-collector`. When a screenshot or verification result looks wrong, the answer is to **re-invoke the agent with sharper instructions** — never to load browser-automation tools into the main session and *"just check it yourself"*. Self-correction signal: if you're about to pull in any of the tools listed in the `spryker-runtime` skill's Browser tool map from the main loop, **stop** — that is main-loop bleed. The agents own the browser; the orchestrator delegates. This rule applies equally to *"just one quick screenshot to verify the agent's output"* — that quick check is still the agent's job.

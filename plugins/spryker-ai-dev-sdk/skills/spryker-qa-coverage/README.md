@@ -73,7 +73,9 @@ flowchart TD
 
 | File | Role |
 |------|------|
-| [`SKILL.md`](SKILL.md) | The workflow — the two modes, the four test-case buckets, the mode/layer table, Steps 1–4, the report format, and the red flags. |
+| [`SKILL.md`](SKILL.md) | The workflow — the two modes, the four test-case buckets, the mode/layer table, Steps 1–4, and the red flags. |
+| [`references/smoke-test.md`](references/smoke-test.md) | The smoke test mode. |
+| [`references/report-format.md`](references/report-format.md) | The structure of the final QA report. |
 | [`test-case-template.md`](test-case-template.md) | The per-case structure (checklist line + full case), a worked example, the field guide, and a corner-case idea bank to brainstorm against. |
 
 ## Modes

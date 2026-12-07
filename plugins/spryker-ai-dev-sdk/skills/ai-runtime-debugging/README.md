@@ -110,3 +110,32 @@ is independent — useful whenever you run tests, debugging or not.
 This skill ships in the `spryker-ai-dev-sdk` plugin under `vendor/spryker-sdk/ai-dev/…`, which is
 Composer-managed — `composer update spryker-sdk/ai-dev` may overwrite it. The durable home for edits
 is the plugin's own repository (`github.com/spryker-sdk/ai-dev`).
+
+## How to verify this skill in a fresh session
+
+Sanity-check before trusting the detail files:
+
+```bash
+# 1. LoggerTrait still exists in the documented location?
+test -f vendor/spryker/log/src/Spryker/Shared/Log/LoggerTrait.php && echo OK
+
+# 2. File-path constants still wired the same way?
+grep -n 'LOG_FILE_PATH' config/Shared/common/config_logs-files.php
+
+# 3. FPM container still routes to stderr? (substitute a real container name from `docker ps`)
+docker exec <yves-container-name> sh -c 'env | grep SPRYKER_LOG'
+# Expect: SPRYKER_LOG_STDERR=php://stderr
+
+# 4. docker/sdk -x flag still documented?
+docker/sdk --help 2>&1 | grep -i xdebug
+```
+
+If any of these fails, the skill is stale — update the relevant detail file before continuing.
+
+## Sources (verified against this codebase at 2026-05-11)
+
+- Trait: `vendor/spryker/log/src/Spryker/Shared/Log/LoggerTrait.php`
+- Factory + channel loaders: `vendor/spryker/log/src/Spryker/Shared/Log/LoggerFactory.php`, `LoggerConfig/LoggerConfigLoader{Default,Glue,Yves,Zed,ZedCli}.php`
+- Constants: `vendor/spryker/log/src/Spryker/Shared/Log/LogConstants.php`
+- File paths: `config/Shared/common/config_logs-files.php`
+- Log level & channel plugins: `config/Shared/config_default.php` (search `LOGGER_CONFIG_`), `config/Shared/config_default-docker.dev.php` (line ~113)
