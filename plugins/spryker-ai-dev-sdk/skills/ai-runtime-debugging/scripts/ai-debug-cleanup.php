@@ -5,7 +5,7 @@
  * to the project and prints each hit with file and line, or "clean". Read-only: it deletes nothing.
  *
  * Usage (from the project root):
- *   php ai-debug-cleanup.php [--paths src,tests] [--base <ref>] [--limit <n>]
+ *   php ai-debug-cleanup.php [--paths src,tests] [--base <ref>] [--keep <file>,…] [--limit <n>]
  *
  * Hits:
  *   tag             a line with `[AI-DEBUG]`
@@ -13,9 +13,11 @@
  *   fallback-write  a line with `ai-debug.log` (the file_put_contents fallback; the path can be on
  *                   a line after `file_put_contents(`)
  *   logger-trait    a `LoggerTrait` line added since <base> (the diff, and new untracked files),
- *                   in a file where every logger call carries `[AI-DEBUG]` or there is none.
- *                   A file that also logs without the tag keeps its LoggerTrait; the detail file
- *                   lists it as kept.
+ *                   in a file where every logger call carries `[AI-DEBUG]` in its statement, or
+ *                   there is none.
+ * To check: a file with an added LoggerTrait line that also logs without the tag. The script prints
+ *   the added LoggerTrait lines and the untagged logger calls with file:line; the model decides
+ *   whether they are part of the feature. --keep <file> records that decision for the file.
  * Not checked (no script can see them): breakpoints set through an XDebug MCP bridge, and
  * containers started with `docker/sdk -x`.
  *
@@ -23,7 +25,8 @@
  * git it reads the files under the paths and skips the logger-trait check.
  * The detail goes to .ai-dev/ai-debug-cleanup.md; the script writes nothing else.
  *
- * Exit codes: 0 clean; 1 hits; 2 usage, not the project root, or none of the paths exists.
+ * Exit codes: 0 clean (every file to check is named in --keep); 1 hits, or a file to check not named
+ * in --keep; 2 usage, not the project root, or none of the paths exists.
  */
 
 declare(strict_types=1);
@@ -32,13 +35,14 @@ const DC_DETAIL = '.ai-dev/ai-debug-cleanup.md';
 const DC_DEFAULT_PATHS = ['src', 'tests'];
 const DC_DEFAULT_LIMIT = 20;
 const DC_SKIP_DIRS = ['vendor', 'node_modules', 'Generated', 'Orm', '.git'];
+const DC_CHECK_HEADING = 'LoggerTrait added in a file that also logs without [AI-DEBUG]. Remove the trait and its log lines if they were added for debugging; if they are part of the feature, name the file in --keep.';
 
 /** The literal markers: marker => hit kind. */
 const DC_MARKERS = ['[AI-DEBUG]' => 'tag', '@group AITestCase' => 'test-group', 'ai-debug.log' => 'fallback-write'];
 
 const DC_HELP = <<<'HELP'
 Usage (from the project root):
-  php ai-debug-cleanup.php [--paths src,tests] [--base <ref>] [--limit <n>]
+  php ai-debug-cleanup.php [--paths src,tests] [--base <ref>] [--keep <file>,…] [--limit <n>]
 
 Finds the debug instrumentation of ai-runtime-debugging in the paths (default src, tests) and
 prints each hit with file:line, or "clean". Read-only: it deletes nothing.
@@ -49,16 +53,23 @@ Hits:
   fallback-write  a line with ai-debug.log (the file_put_contents fallback)
   logger-trait    a LoggerTrait line added since --base (default HEAD: the uncommitted changes and
                   the new untracked files), in a file where every logger call carries [AI-DEBUG]
-                  or there is none. A file that also logs without the tag keeps its LoggerTrait.
+                  or there is none.
+To check: a file with an added LoggerTrait line that also logs without the tag. The added
+LoggerTrait lines and the untagged logger calls are printed with file:line. Remove them when they
+were added for debugging; when they are part of the feature, name the file in --keep.
 Not checked: breakpoints set through an XDebug MCP bridge; containers started with docker/sdk -x.
 
 --base <ref>   the diff base of the logger-trait check, for example the branch point when the
                branch has commits.
---limit <n>    hits printed (default 20, 0 = all); every hit is in .ai-dev/ai-debug-cleanup.md.
+--keep <file>  a file to check whose LoggerTrait and log lines are part of the feature (repeat the
+               option, or separate the files with commas). It does not hide the hits of the file.
+--limit <n>    lines printed for hits and files to check (default 20, 0 = all); every line is in
+               .ai-dev/ai-debug-cleanup.md.
 
 Uses git grep and git diff; without git it reads the files and skips the logger-trait check.
 
-Exit codes: 0 clean; 1 hits; 2 usage, not the project root, or none of the paths exists.
+Exit codes: 0 clean (every file to check is named in --keep); 1 hits, or a file to check that is
+not named in --keep; 2 usage, not the project root, or none of the paths exists.
 
 HELP;
 
@@ -213,17 +224,17 @@ function dc_grep_files(string $root, array $paths): array
  *
  * @param list<string> $paths
  *
- * @return array{hits: list<array{file: string, line: int, kind: string, text: string}>, kept: list<string>, error: ?string}
+ * @return array{hits: list<array{file: string, line: int, kind: string, text: string}>, check: list<array{file: string, line: int, kind: string, text: string}>, error: ?string}
  */
 function dc_logger_trait(string $root, array $paths, string $base): array
 {
     [$exit] = dc_run(['git', 'rev-parse', '--verify', '--quiet', $base . '^{commit}'], $root);
     if ($exit !== 0) {
-        return ['hits' => [], 'kept' => [], 'error' => "base `{$base}` is not a commit"];
+        return ['hits' => [], 'check' => [], 'error' => "base `{$base}` is not a commit"];
     }
     [$exit, $diff] = dc_run(array_merge(['git', 'diff', $base, '--relative', '--unified=0', '--no-color', '--no-ext-diff', '--no-renames', '--'], $paths), $root);
     if ($exit !== 0) {
-        return ['hits' => [], 'kept' => [], 'error' => 'git diff could not run'];
+        return ['hits' => [], 'check' => [], 'error' => 'git diff could not run'];
     }
     $candidates = [];
     $file = null;
@@ -252,48 +263,68 @@ function dc_logger_trait(string $root, array $paths, string $base): array
         }
     }
     $hits = [];
-    $kept = [];
+    $check = [];
+    $calls = [];
     foreach ($candidates as $candidate) {
-        if (dc_logs_without_tag($root . '/' . $candidate['file'])) {
-            $kept[$candidate['file']] = $candidate['file'];
-        } else {
+        $file = $candidate['file'];
+        $calls[$file] ??= dc_untagged_logger_calls($root . '/' . $file, $file);
+        if ($calls[$file] === []) {
             $hits[] = $candidate;
+        } else {
+            $check[] = $candidate;
         }
     }
+    foreach (array_unique(array_column($check, 'file')) as $file) {
+        $check = array_merge($check, $calls[$file]);
+    }
+    usort($check, static fn (array $a, array $b): int => [$a['file'], $a['line']] <=> [$b['file'], $b['line']]);
 
-    return ['hits' => $hits, 'kept' => array_values($kept), 'error' => null];
+    return ['hits' => $hits, 'check' => $check, 'error' => null];
 }
 
 /**
- * True when the file has a logger call without `[AI-DEBUG]` on its line or the two lines after it.
+ * The logger calls without `[AI-DEBUG]` in their statement: from the getLogger( line to the line
+ * that ends with `;`, at most three lines.
+ *
+ * @return list<array{file: string, line: int, kind: string, text: string}>
  */
-function dc_logs_without_tag(string $path): bool
+function dc_untagged_logger_calls(string $path, string $file): array
 {
     $lines = preg_split('/\R/', (string) @file_get_contents($path)) ?: [];
+    $calls = [];
     foreach ($lines as $index => $line) {
         if (!preg_match('/getLogger\s*\(/', $line)) {
             continue;
         }
-        $window = implode("\n", array_slice($lines, $index, 3));
+        $window = '';
+        for ($i = $index; $i < min($index + 3, count($lines)); $i++) {
+            $window .= $lines[$i] . "\n";
+            if (str_ends_with(rtrim($lines[$i]), ';')) {
+                break;
+            }
+        }
         if (stripos($window, '[AI-DEBUG]') === false) {
-            return true;
+            $calls[] = ['file' => $file, 'line' => $index + 1, 'kind' => 'logger-call', 'text' => $line];
         }
     }
 
-    return false;
+    return $calls;
 }
 
 /**
  * @param list<array{file: string, line: int, kind: string, text: string}> $hits
  * @param list<string> $paths
- * @param list<string> $kept
+ * @param list<array{file: string, line: int, kind: string, text: string}> $check files to check, not named in --keep
+ * @param list<string> $kept files to check named in --keep
  * @param list<string> $notChecked
  */
-function dc_write_detail(string $root, array $hits, array $paths, string $scan, array $kept, array $notChecked): bool
+function dc_write_detail(string $root, array $hits, array $paths, string $scan, array $check, array $kept, array $notChecked): bool
 {
     $lines = ['# ai-debug-cleanup — ' . date('Y-m-d H:i:s'), '', 'Paths: ' . implode(', ', $paths) . '. Scan: ' . $scan . '.', ''];
-    if ($hits === []) {
+    if ($hits === [] && $check === []) {
         $lines[] = 'Result: clean — no debug instrumentation found.';
+    } elseif ($hits === []) {
+        $lines[] = 'Result: no hit; ' . count(array_unique(array_column($check, 'file'))) . ' file(s) to check.';
     } else {
         $files = count(array_unique(array_column($hits, 'file')));
         $lines[] = 'Result: ' . count($hits) . " hit(s) in {$files} file(s). Remove each line, or `git checkout -- <file>` when every change in the file is instrumentation.";
@@ -305,9 +336,20 @@ function dc_write_detail(string $root, array $hits, array $paths, string $scan, 
             $lines[] = "| `{$hit['file']}:{$hit['line']}` | {$hit['kind']} | `" . str_replace('`', "'", $text) . '` |';
         }
     }
+    if ($check !== []) {
+        $lines[] = '';
+        $lines[] = '## To check: ' . DC_CHECK_HEADING;
+        $lines[] = '';
+        $lines[] = '| File:line | Kind | Line |';
+        $lines[] = '|---|---|---|';
+        foreach ($check as $entry) {
+            $text = str_replace('|', '\|', dc_cut(dc_redact($entry['text']), 200));
+            $lines[] = "| `{$entry['file']}:{$entry['line']}` | {$entry['kind']} | `" . str_replace('`', "'", $text) . '` |';
+        }
+    }
     if ($kept !== []) {
         $lines[] = '';
-        $lines[] = 'LoggerTrait added and kept (the file also logs without the tag): ' . implode(', ', array_map(static fn (string $f): string => "`{$f}`", $kept)) . '.';
+        $lines[] = 'Named in --keep (LoggerTrait and log lines are part of the feature): ' . implode(', ', array_map(static fn (string $f): string => "`{$f}`", $kept)) . '.';
     }
     $lines[] = '';
     $lines[] = 'Not checked: ' . implode('; ', $notChecked) . '.';
@@ -328,6 +370,7 @@ function dc_main(array $argv): int
     $paths = DC_DEFAULT_PATHS;
     $base = 'HEAD';
     $limit = DC_DEFAULT_LIMIT;
+    $keep = [];
     for ($i = 0, $n = count($args); $i < $n; $i++) {
         $arg = $args[$i];
         if (in_array($arg, ['--help', '-h', 'help'], true)) {
@@ -335,7 +378,7 @@ function dc_main(array $argv): int
 
             return 0;
         }
-        if (!in_array($arg, ['--paths', '--base', '--limit'], true)) {
+        if (!in_array($arg, ['--paths', '--base', '--keep', '--limit'], true)) {
             fwrite(STDERR, "Unknown argument {$arg}. Run: php ai-debug-cleanup.php --help\n");
 
             return 2;
@@ -350,6 +393,13 @@ function dc_main(array $argv): int
             $paths = array_values(array_filter(array_map(static fn (string $p): string => trim(trim($p), '/'), explode(',', $value)), static fn (string $p): bool => $p !== ''));
         } elseif ($arg === '--base') {
             $base = $value;
+        } elseif ($arg === '--keep') {
+            foreach (explode(',', $value) as $file) {
+                $file = (string) preg_replace('#^\./#', '', trim($file));
+                if ($file !== '') {
+                    $keep[$file] = true;
+                }
+            }
         } elseif (ctype_digit($value)) {
             $limit = (int) $value;
         } else {
@@ -380,7 +430,7 @@ function dc_main(array $argv): int
     $notChecked = ['breakpoints set through an XDebug MCP bridge', 'containers started with docker/sdk -x'];
     [$gitExit] = dc_run(['git', 'rev-parse', '--is-inside-work-tree'], $root);
     $hits = $gitExit === 0 ? dc_grep_git($root, $existing) : null;
-    $kept = [];
+    $check = [];
     if ($hits === null) {
         $scan = 'the files (no git)';
         $hits = dc_grep_files($root, $existing);
@@ -392,31 +442,49 @@ function dc_main(array $argv): int
             $notChecked[] = "LoggerTrait lines added ({$logger['error']})";
         }
         $hits = array_merge($hits, $logger['hits']);
-        $kept = $logger['kept'];
+        $check = $logger['check'];
     }
     usort($hits, static fn (array $a, array $b): int => [$a['file'], $a['line']] <=> [$b['file'], $b['line']]);
-    $written = dc_write_detail($root, $hits, $existing, $scan, $kept, $notChecked);
+    $kept = array_values(array_unique(array_filter(array_column($check, 'file'), static fn (string $f): bool => isset($keep[$f]))));
+    $check = array_values(array_filter($check, static fn (array $e): bool => !isset($keep[$e['file']])));
+    $written = dc_write_detail($root, $hits, $existing, $scan, $check, $kept, $notChecked);
     $where = $written ? ' — detail ' . DC_DETAIL : ' — the detail file could not be written';
     $scope = implode(', ', array_map(static fn (string $p): string => $p . '/', $existing));
-    if ($hits === []) {
-        echo "ai-debug-cleanup: clean — no debug instrumentation in {$scope}{$where}\n";
+    $hitFiles = count(array_unique(array_column($hits, 'file')));
+    $checkFiles = count(array_unique(array_column($check, 'file')));
+    $keptNote = $kept === [] ? '' : '; ' . count($kept) . ' file(s) named in --keep';
+    if ($hits === [] && $check === []) {
+        echo "ai-debug-cleanup: clean — no debug instrumentation in {$scope}{$keptNote}{$where}\n";
+    } elseif ($hits === []) {
+        echo "ai-debug-cleanup: no hit, {$checkFiles} file(s) to check{$keptNote}{$where}\n";
     } else {
-        $files = count(array_unique(array_column($hits, 'file')));
-        echo 'ai-debug-cleanup: ' . count($hits) . " hit(s) in {$files} file(s){$where}\n";
-        $shown = $limit === 0 ? $hits : array_slice($hits, 0, $limit);
-        foreach ($shown as $hit) {
+        echo 'ai-debug-cleanup: ' . count($hits) . " hit(s) in {$hitFiles} file(s)" . ($checkFiles > 0 ? ", {$checkFiles} file(s) to check" : '') . "{$keptNote}{$where}\n";
+    }
+    $budget = $limit === 0 ? PHP_INT_MAX : $limit;
+    $hidden = 0;
+    foreach ($hits as $hit) {
+        if ($budget-- > 0) {
             echo "  {$hit['file']}:{$hit['line']}  {$hit['kind']}  " . dc_cut(dc_redact($hit['text'])) . "\n";
-        }
-        if (count($hits) > count($shown)) {
-            echo '  … ' . (count($hits) - count($shown)) . ' more in ' . DC_DETAIL . "\n";
+        } else {
+            $hidden++;
         }
     }
-    if ($kept !== []) {
-        echo 'kept: LoggerTrait in ' . count($kept) . " file(s) that also log without the tag\n";
+    if ($check !== []) {
+        echo 'TO CHECK — ' . DC_CHECK_HEADING . "\n";
+        foreach ($check as $entry) {
+            if ($budget-- > 0) {
+                echo "  {$entry['file']}:{$entry['line']}  {$entry['kind']}  " . dc_cut(dc_redact($entry['text'])) . "\n";
+            } else {
+                $hidden++;
+            }
+        }
+    }
+    if ($hidden > 0) {
+        echo "  … {$hidden} more in " . DC_DETAIL . "\n";
     }
     echo 'not checked: ' . implode('; ', $notChecked) . "\n";
 
-    return $hits === [] ? 0 : 1;
+    return $hits === [] && $check === [] ? 0 : 1;
 }
 
 if (realpath($argv[0] ?? '') === __FILE__) {
