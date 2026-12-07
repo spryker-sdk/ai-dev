@@ -27,8 +27,9 @@ plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/README.md|claude mcp add|2
 # --- spryker-runtime: owns the Browser tool map ------------------------------
 # The table's own column header is "Claude in Chrome", and one line names ToolSearch as the
 # Claude Code way to load deferred MCP tools.
-plugins/spryker-ai-dev-sdk/skills/spryker-runtime/SKILL.md|Claude|4
-plugins/spryker-ai-dev-sdk/skills/spryker-runtime/SKILL.md|ToolSearch|1
+plugins/spryker-ai-dev-sdk/skills/spryker-runtime/references/browser.md|Claude|3
+plugins/spryker-ai-dev-sdk/skills/spryker-runtime/references/browser.md|ToolSearch|1
+plugins/spryker-ai-dev-sdk/skills/spryker-runtime/references/browser-modes.md|Claude|1
 
 # --- The rules folder named for both harnesses -------------------------------
 plugins/spryker-ai-dev-sdk/skills/code-review/SKILL.md|.claude/|1

@@ -71,7 +71,7 @@ flowchart TD
 |------|-----------|------|
 | **1 · Console (CLI)** | Does the data/command exist, run a console command, inspect DB / Redis / queues. `console list` prints the full catalogue — find the real command name instead of guessing. | Cheapest |
 | **2 · HTTP / API** | Exactly what an endpoint returns. `runtime.php login` leaves a cookie jar for Yves/Back Office/Merchant Portal or a token file for Glue; curl reuses it. | Cheap |
-| **3 · Browser** | Rendered UI, client JS, establishing a login session. Needs a browser-automation MCP server; see the Browser tool map in SKILL.md. | Expensive |
+| **3 · Browser** | Rendered UI, client JS, establishing a login session. Needs a browser-automation MCP server; see the Browser tool map in references/browser.md. | Expensive |
 | **4 · Browser-seeded curl** | Multi-step, CSRF-protected, or repeated scenarios. Log in **once**, perform the action once and read the request it *actually* sent, then replay scriptably. | Fast after setup |
 | **5 · Page-context fetch** | A CSRF/session endpoint whose token the harness won't let you read, or proving the server when a UI control is dead. Runs the page's own `fetch` — the cookie attaches implicitly, the secret is never printed. | Fallback |
 
