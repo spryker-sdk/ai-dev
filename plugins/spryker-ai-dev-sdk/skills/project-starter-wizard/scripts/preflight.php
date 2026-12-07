@@ -34,6 +34,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../../spryker-runtime/scripts/deploy-file.php';
+require_once __DIR__ . '/local-time.php';
 
 const PC_REPORT = '.ai-dev/preflight-report.md';
 const PC_BASELINE = '.ai-dev/gate-baseline.json';
@@ -805,6 +806,7 @@ function pc_baseline_mode(string $root): int
  */
 function pc_main(array $argv): int
 {
+    lt_use_local_timezone();
     $args = array_slice($argv, 1);
     if (array_intersect($args, ['--help', '-h', 'help']) !== []) {
         echo PC_HELP;
