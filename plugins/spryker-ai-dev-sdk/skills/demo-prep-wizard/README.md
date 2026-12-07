@@ -94,7 +94,10 @@ and the source of the handover report's demo points, and its `key: value` shape 
 
 | file | holds |
 |---|---|
-| `SKILL.md` | the phases and their owners, the needs list, run modes, the final review, skip-ahead and resume, delegation discipline, the closing checklist |
+| `SKILL.md` | the phases and their owners, the needs list, delegation discipline, the closing checklist |
+| `references/run-modes.md` | the one sitting, the autonomous and collaborative modes, the final review |
+| `references/skip-ahead.md` | entry at a later phase, and the resume rule |
+| `references/consumer-rows.md` | phase 5 for the two consumer rows (guest checkout, hidden business screens) |
 | `references/state-file.md` | the `.ai-dev/demo-prep.md` template (frontmatter, Steps table, decision log) and the rules the file follows |
 
 It reads, without restating: [work-classes.md](../demo-intake/references/work-classes.md) for
