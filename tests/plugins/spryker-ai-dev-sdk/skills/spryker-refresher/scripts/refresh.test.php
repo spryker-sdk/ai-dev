@@ -308,6 +308,22 @@ check('run: an importer missing from console list does not run', $listCode === 1
 
 [$tableCode, $tableOut] = refresh($project, ['table']);
 check('table: every row of the mapping, and the run order', $tableCode === 0 && substr_count($tableOut, "\n| ") === count(RF_ROWS) && str_contains($tableOut, '6 class resolver build (cache:class-resolver:build)'));
+
+// full refresh: printed, never run; --data is not offered
+@unlink($stub . '/calls.log');
+@unlink($project . '/.ai-dev/refresher/plan.json');
+[$fullCode, $fullOut] = refresh($project, ['full'], $env);
+check('full: writes no plan', !is_file($project . '/.ai-dev/refresher/plan.json'));
+check('full: prints the background command with its log, runs nothing', $fullCode === 0 && str_contains($fullOut, 'docker/sdk up --build --assets') && str_contains($fullOut, '.ai-dev/refresher/logs/full-refresh.log') && str_contains($fullOut, 'in the background') && !is_file($stub . '/calls.log'));
+check('full: --data is named as destructive and not part of the command', str_contains($fullOut, 'Not offered: --data') && str_contains($fullOut, 'propel:tables:drop') && !str_contains($fullOut, '--assets --data'));
+check('full: names what it does not cover', str_contains($fullOut, 'Not covered: data imports of changed CSVs') && str_contains($fullOut, 'phpstan result cache'));
+check('full --data -> exit 2, nothing printed as a command', ($fullData = refresh($project, ['full', '--data'], $env))[0] === 2 && !str_contains($fullData[1], 'docker/sdk up'));
+check('full: the command for Linux and for macOS', rf_full_command('Linux') === "script -q -e -c 'docker/sdk up --build --assets' .ai-dev/refresher/logs/full-refresh.log" && rf_full_command('Darwin') === 'script -q .ai-dev/refresher/logs/full-refresh.log docker/sdk up --build --assets');
+[, $unmatchedOut] = refresh($project, ['plan', 'M:docs/page1.md', '--print-only'], $env);
+check('plan: "No row matches" points to the install recipes and to `refresh.php full`', str_contains($unmatchedOut, "No row matches:\n  - docs/page1.md\n  The table does not know project-specific steps.") && str_contains($unmatchedOut, '`refresh.php full` prints it'));
+[, $matchedOut] = refresh($project, ['plan', 'M:config/Zed/navigation.xml', '--print-only'], $env);
+check('plan: every file matched -> no pointer to the full refresh', !str_contains($matchedOut, 'refresh.php full'));
+
 check('plan: no file and nothing changed -> exit 2', refresh($tmp, ['plan'], $env)[0] === 2);
 check('plan: unknown option -> exit 2', refresh($project, ['plan', '--everything'], $env)[0] === 2);
 

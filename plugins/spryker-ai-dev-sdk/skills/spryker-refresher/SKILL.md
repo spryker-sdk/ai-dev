@@ -30,12 +30,18 @@ This skill doesn't edit code. It doesn't decide whether changes are *correct*. I
 
 Follow the decision lines of the plan and the error and closing lines of the run: each names its flag or next command.
 
+**Full refresh (opt-in).** `php $RF/refresh.php full` prints the command; the script never runs it.
+- Use it when a file needs a project step that the table does not have (see **No row matches**), or when the caller asks for it.
+- Command: `docker/sdk up --build --assets`, inside `script`, in the background. It rebuilds the images, runs `composer install` and the `build`, `build-development` and `build-static*` sections of `config/install/docker.yml`, and starts the containers again. It takes much longer than the targeted plan.
+- Data: without `--data` it does not load data when the database has tables. `--data` drops every table and imports the demo data again: it is destructive, so this skill never adds it. It is a decision for the caller under the destructive-command gate of `boot-and-verify`.
+- It does not run CSV imports, the DMS queue drain, a queue worker restart or the phpstan cache clear: the plan's steps of those kinds still apply.
+
 ## Reading the plan
 
 - **Needs a decision** — the plan holds these steps back until a flag gives the fact. Plan again with the flag the line names. For the stores of a DMS project, ask the caller when the store or region is not given — a store-less queue or publish command in DMS is a silent no-op (banner, exit 0, nothing processed), not a default.
 - **Manual** — the skill never runs these. Put each into the report's caveats.
 - **Skipped** — a recipe step for a Glue application the project does not have: report it as `skipped (no such Glue application)`.
-- **No row matches** — the file needs no command. If a command not in the table seems needed, confirm it exists in `docker/sdk console list` first, and run it by hand as `docker/sdk console <command>` (Glue: `docker/sdk cli "vendor/bin/glue <command>"`; on macOS wrap a non-interactive call in `script -q /dev/null …`).
+- **No row matches** — the table has no command for the file. If the file needs a command, look for it in `config/install/*.yml`, confirm it exists in `docker/sdk console list`, and run it by hand as `docker/sdk console <command>` (Glue: `docker/sdk cli "vendor/bin/glue <command>"`; on macOS wrap a non-interactive call in `script -q /dev/null …`).
 
 ## What needs judgement
 
@@ -56,7 +62,7 @@ Follow the decision lines of the plan and the error and closing lines of the run
 
 - Read source files only — never edit them.
 - Destructive commands (anything from `destructive*.yml`, anything that drops, deletes, truncates or wipes data, schemas, indices, queues or storage, `docker/sdk reset`) are out of scope.
-- Run only the commands the plan holds for the actual file list — never the full install chain.
+- Run only the commands the plan holds for the actual file list — never the full install chain. The one exception is the full refresh printed by `refresh.php full`, without `--data`.
 - Use relative paths from the project root, and do not prepend `cd /absolute/path && …` to a command: the harness already runs in the project root, and a `cd` shifts the command to another allowlist pattern and causes permission prompts.
 
 ## Report to the caller

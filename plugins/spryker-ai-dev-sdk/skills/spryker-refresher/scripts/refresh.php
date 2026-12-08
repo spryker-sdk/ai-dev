@@ -9,6 +9,7 @@
  *                        [--symptom yves-twig-stale|zed-twig-stale]... [--deploy-file <file>] [--print-only]
  *   php refresh.php run [--from <step>] [--only <step>[,<step>]] [--skip <step>[,<step>]] [--force]
  *   php refresh.php table
+ *   php refresh.php full
  *
  * plan: the changed files come from the arguments, or from git (the working tree and untracked files
  *   against HEAD, or against --base); with --symptom and no file, git is not read. An argument is a
@@ -32,11 +33,14 @@
  *   that exited 0 is recorded in plan.json and does not run again: a plan runs one time, and a run
  *   that selects a step that already ran exits 2 (plan again, or select the steps that did not run).
  * table: prints the mapping for a reader.
+ * full: prints the full refresh (docker/sdk up --build --assets) for the caller to run in the
+ *   background, what it runs, what it does to data and what it does not cover. It runs nothing and
+ *   writes nothing: the command restarts containers and can outlast the timeout of a shell call.
  *
  * Exit codes. plan: 0 written (also with open decisions), 2 usage error or no file. run: 0 every
  * step exited 0 and no decision is open, 1 a step failed, 2 no plan, a step that already ran or a
  * step outside the mapping, 3 every step exited 0 and the plan has open decisions (the refresh is not
- * complete). table: 0.
+ * complete). table: 0. full: 0, 2 an option given.
  */
 
 declare(strict_types=1);
@@ -939,6 +943,9 @@ function rf_print_plan(array $plan, int $fileCount, string $planFile): void
             foreach (in_array($key, ['unmatched', 'notFound'], true) ? rf_cap($plan[$key]) : $plan[$key] as $line) {
                 echo '  - ' . $line . "\n";
             }
+            if ($key === 'unmatched') {
+                echo "  The table does not know project-specific steps. When a file above needs a step of config/install/*.yml, run that step by hand, or use the full refresh: `refresh.php full` prints it.\n";
+            }
         }
     }
     echo 'Plan: ' . $planFile . "\n";
@@ -1163,6 +1170,30 @@ function rf_print_table(): void
     echo implode('; ', $parts) . "\n";
 }
 
+/**
+ * The full refresh command, inside `script` for the pseudo-terminal docker/sdk up needs, with its log.
+ */
+function rf_full_command(string $osFamily): string
+{
+    $log = RF_STATE . '/logs/full-refresh.log';
+    if ($osFamily === 'Linux') {
+        return sprintf("script -q -e -c 'docker/sdk up --build --assets' %s", $log);
+    }
+
+    return sprintf('script -q %s docker/sdk up --build --assets', $log);
+}
+
+function rf_print_full(string $osFamily): void
+{
+    echo "Full refresh (opt-in; the targeted plan stays the default). This script does not run it.\n";
+    echo 'Command: mkdir -p ' . RF_STATE . '/logs, then ' . rf_full_command($osFamily) . "\n";
+    echo "Run it in the background (it can outlast the 10-minute timeout of a shell call), then read the log.\n";
+    echo "It runs: the application images; composer install and dump-autoload; the build and build-development sections of config/install/<pipeline>.yml (pipeline docker by default); the build-static and build-static-<mode> sections; docker compose up -d (a container with a changed image or config is created again) and a restart of frontend and gateway. A project step in these sections runs too.\n";
+    echo "Data: without --data the data load is skipped when the database has tables. Not offered: --data. It runs init-storages-per-region and demodata again: the stock recipe drops every table (propel:tables:drop) and imports the demo data. That is destructive and outside this skill (boot-and-verify, destructive-command gate).\n";
+    echo "Not covered: data imports of changed CSVs, the per-store queue drain (DMS), a queue worker restart (scheduler jobs are set up again only with --jobs), the phpstan result cache, a project step in any other section (for example demodata), and, in the stock recipe, cache:empty-all and cache:class-resolver:build (build-production only).\n";
+    echo "After it: confirm the mutagen sync is connected (`mutagen sync list`), then verify the change.\n";
+}
+
 function rf_main(array $argv): int
 {
     $mode = $argv[1] ?? '';
@@ -1170,6 +1201,16 @@ function rf_main(array $argv): int
     $root = (string)realpath((string)getcwd());
     if ($mode === 'table') {
         rf_print_table();
+
+        return 0;
+    }
+    if ($mode === 'full') {
+        if ($args !== []) {
+            fwrite(STDERR, "Usage: php refresh.php full (no options: --data is not offered)\n");
+
+            return 2;
+        }
+        rf_print_full(PHP_OS_FAMILY);
 
         return 0;
     }
@@ -1249,7 +1290,7 @@ function rf_main(array $argv): int
         return $code;
     }
     fwrite(STDERR, "Usage: php refresh.php plan [<file>...] [--base <ref>] [--store <STORE>]... [--router <app>[,<app>]] [--symptom yves-twig-stale|zed-twig-stale]... [--deploy-file <file>] [--print-only]\n"
-            . "       php refresh.php run [--from <step>] [--only <step>[,<step>]] [--skip <step>[,<step>]] [--force]\n       php refresh.php table\n");
+            . "       php refresh.php run [--from <step>] [--only <step>[,<step>]] [--skip <step>[,<step>]] [--force]\n       php refresh.php table\n       php refresh.php full\n");
 
     return 2;
 }
