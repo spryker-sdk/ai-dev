@@ -58,6 +58,7 @@ const WS_NEEDS_DESIGN = ['boot-and-verify', 'build', 'rehearsal'];
 const WS_VERIFIER_REPORT = '.ai-dev/verifier-report.md';
 const WS_DESIGN_ACCEPTANCE = '.ai-dev/design-acceptance.md';
 const WS_REHEARSAL = '.ai-dev/rehearsal.md';
+const WS_REHEARSAL_REPORT = '.ai-dev/rehearsal-verifier-report.md';
 const WS_DEMO_PREP = '.ai-dev/demo-prep.md';
 const WS_HANDOVER = ['.ai-dev/demo-handover-report.html', '.ai-dev/demo-handover-report.md'];
 const WS_REBUILD_LOGS = ['.ai-dev/boot.log', '.ai-dev/reset.log'];
@@ -475,6 +476,9 @@ function ws_file_checks(string $root, string $key, string $deviations = ''): arr
             foreach (ws_beat_problems($root, (string) file_get_contents($path)) as $problem) {
                 $left[] = $problem;
             }
+            foreach (ws_verdict_problems($root, (string) file_get_contents($path)) as $problem) {
+                $left[] = $problem;
+            }
         }
     }
     if ($key === 'demo-run-sheet') {
@@ -554,6 +558,41 @@ function ws_beat_problems(string $root, string $rehearsal): array
     }
 
     return $problems;
+}
+
+/**
+ * Each beat result comes from a verifier verdict. The verifier reports a beat as `VERDICT <beat id>: PASS|FAIL|BLOCKED`
+ * in WS_REHEARSAL_REPORT (the format and parser of verdict.php). A `pass` needs PASS; a `gap:` or `blocked:` beat needs
+ * FAIL or BLOCKED as its evidence; a `pending` beat is reported by the pending check.
+ *
+ * @return list<string>
+ */
+function ws_verdict_problems(string $root, string $rehearsal): array
+{
+    $path = $root . '/' . WS_REHEARSAL_REPORT;
+    $verdicts = is_file($path) ? vd_parse((string) file_get_contents($path)) : [];
+    $problems = [];
+    if ($verdicts === []) {
+        $problems[] = WS_REHEARSAL_REPORT . ' has no `VERDICT <beat id>: PASS|FAIL|BLOCKED` line (spryker-verifier runs every beat)';
+    }
+    foreach (hc_beats_with_ids($rehearsal) as [$id, , $result]) {
+        $verdict = $verdicts[$id][0] ?? null;
+        if ($result === 'pass') {
+            if ($verdict === null) {
+                $problems[] = "beat {$id}: result pass has no verifier verdict";
+            } elseif ($verdict !== 'PASS') {
+                $problems[] = "beat {$id}: result pass, but the verifier verdict is {$verdict}";
+            }
+        } elseif (preg_match('/^(gap|blocked):/', $result)) {
+            if ($verdict === null) {
+                $problems[] = "beat {$id}: result `" . mb_substr($result, 0, 30) . '` has no verifier verdict (FAIL or BLOCKED expected)';
+            } elseif ($verdict === 'PASS') {
+                $problems[] = "beat {$id}: result is a gap or blocked, but the verifier verdict is PASS";
+            }
+        }
+    }
+
+    return $verdicts === [] ? array_slice($problems, 0, 1) : $problems;
 }
 
 /**

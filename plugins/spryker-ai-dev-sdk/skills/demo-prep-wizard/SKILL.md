@@ -84,7 +84,7 @@ it lives in its `brief:` line, so a resume hours later does not have to ask agai
 | 3 | Design reference | **`match-reference-design`** | the composition spec (`spec.md`) | the spec is recorded; in an autonomous run your recommended version is taken, logged, and shown at the final review (that skill's §1.4) |
 | 4 | Harvest | **`harvest-source-materials`** | the gathered material, its coverage record, the gap list | coverage recorded against phase 2; every gap named |
 | 5 | Build | **the project track** — `project-data`, `define-stores`, `translate-content`, `match-reference-design`, `boot-and-verify` | a booted shop carrying the harvested material | `boot-and-verify`'s verdict (`.ai-dev/verifier-report.md`) |
-| 6 | Rehearsal | **this skill** (+ `spryker-verifier` for anything behind a login) | `.ai-dev/rehearsal.md` — pass/gap per beat | every beat passes or is a named, accepted gap |
+| 6 | Rehearsal | **this skill** (+ `spryker-verifier` for every beat) | `.ai-dev/rehearsal.md` — pass/gap per beat | every beat passes or is a named, accepted gap |
 | 7 | Handover report | **`demo-run-sheet`** | the report the presenter works from and the team takes over | the preparer has the report |
 
 **Locations.** `$WZ` is `<skill-dir>/../project-starter-wizard/scripts` (`preflight.php`,
@@ -270,8 +270,9 @@ It proves the data exists, not that the story reads well, so the walk follows:
 
 - Walk each beat in the browser. A `curl | grep` does not count as evidence for a beat: markup shows
   that a string is present, not that the beat looks or works right.
-- **Anything behind a login is delegated to the `spryker-verifier` agent** with the AC written out; this
-  skill does not log in.
+- **Every beat is run by the `spryker-verifier` agent**, not only paths behind a login: pass it the beat as the
+  AC and use the beat id as the AC id. Its report is `.ai-dev/rehearsal-verifier-report.md`, one
+  `VERDICT <beat id>: PASS|FAIL|BLOCKED` line per beat. `done rehearsal` refuses a `pass` without a PASS verdict.
 
 **Gate:** every beat either passes or is a **named, accepted gap** — named to the preparer, accepted
 by the preparer (in an autonomous run, at the final review; the step is `done` once the walk is
