@@ -276,7 +276,7 @@ It proves the data exists, not that the story reads well, so the walk follows:
 **Gate:** every beat either passes or is a **named, accepted gap** — named to the preparer, accepted
 by the preparer (in an autonomous run, at the final review; the step is `done` once the walk is
 recorded). Close it with `php $WZ/wizard-step.php done rehearsal`: it runs `gate --strict` and refuses
-`done` while a beat is `pending`, while `.ai-dev/rehearsal.md` is older than the last rebuild, or while
+`done` while a beat is `pending`, while a need has no beat row, a result is not one of the four forms, while `.ai-dev/rehearsal.md` is older than the last rebuild, or while
 the design acceptance is out of date. A gap stays recorded as a gap; it is never reworded
 into something the demo happens to do well.
 

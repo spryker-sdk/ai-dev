@@ -43,6 +43,8 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/local-time.php';
+require_once __DIR__ . '/../../spryker-customization/scripts/verdict.php';
+require_once __DIR__ . '/../../demo-run-sheet/scripts/handover-check.php';
 
 const WS_STATE_FILES = ['.ai-dev/project-setup.md', '.ai-dev/demo-prep.md'];
 const WS_RUN_LOG = '.ai-dev/run.log';
@@ -56,6 +58,7 @@ const WS_NEEDS_DESIGN = ['boot-and-verify', 'build', 'rehearsal'];
 const WS_VERIFIER_REPORT = '.ai-dev/verifier-report.md';
 const WS_DESIGN_ACCEPTANCE = '.ai-dev/design-acceptance.md';
 const WS_REHEARSAL = '.ai-dev/rehearsal.md';
+const WS_DEMO_PREP = '.ai-dev/demo-prep.md';
 const WS_HANDOVER = ['.ai-dev/demo-handover-report.html', '.ai-dev/demo-handover-report.md'];
 const WS_REBUILD_LOGS = ['.ai-dev/boot.log', '.ai-dev/reset.log'];
 const WS_HOSTS_DECLINED = 'done (browser ACs BLOCKED — /etc/hosts declined)';
@@ -402,7 +405,7 @@ function ws_frontend_changes(string $root): ?array
  *
  * @return array{lines: list<string>, left: list<string>}
  */
-function ws_file_checks(string $root, string $key): array
+function ws_file_checks(string $root, string $key, string $deviations = ''): array
 {
     $lines = [];
     $left = [];
@@ -410,7 +413,15 @@ function ws_file_checks(string $root, string $key): array
     if (in_array($key, WS_NEEDS_VERIFIER, true)) {
         $path = $root . '/' . WS_VERIFIER_REPORT;
         if (is_file($path) && filesize($path) > 0) {
-            $lines[] = WS_VERIFIER_REPORT . ': present (' . filesize($path) . ' bytes); its verdict per AC is read from the file';
+            $verdicts = vd_parse((string) file_get_contents($path));
+            $red = array_keys(array_filter($verdicts, static fn (array $v): bool => $v[0] !== 'PASS'));
+            $unlisted = array_filter($red, static fn (string $ac): bool => !preg_match('/\bAC\s*' . preg_quote($ac, '/') . '\b/i', $deviations));
+            $lines[] = WS_VERIFIER_REPORT . ': ' . count($verdicts) . ' verdict line(s), ' . count($red) . ' FAIL or BLOCKED' . ($red !== [] ? ' (AC ' . implode(', ', $red) . ')' : '');
+            if ($verdicts === []) {
+                $left[] = 'verifier report has no `VERDICT <ac>: PASS|FAIL|BLOCKED` line';
+            } elseif ($unlisted !== []) {
+                $left[] = 'verifier verdict FAIL or BLOCKED for AC ' . implode(', ', $unlisted) . ' (name each as `AC <id>` in --deviations to accept it)';
+            }
         } else {
             $lines[] = WS_VERIFIER_REPORT . ': missing';
             $left[] = 'verifier report missing';
@@ -461,6 +472,9 @@ function ws_file_checks(string $root, string $key): array
                 $summary .= '; older than the last rebuild';
             }
             $lines[] = WS_REHEARSAL . ": {$summary}";
+            foreach (ws_beat_problems($root, (string) file_get_contents($path)) as $problem) {
+                $left[] = $problem;
+            }
         }
     }
     if ($key === 'demo-run-sheet') {
@@ -468,10 +482,110 @@ function ws_file_checks(string $root, string $key): array
         $lines[] = $present === [] ? 'handover report: missing (' . implode(' or ', WS_HANDOVER) . ')' : 'handover report: ' . $present[0];
         if ($present === []) {
             $left[] = 'handover report missing';
+        } else {
+            $hc = hc_run($root, 'all', $present[0], null);
+            $lines[] = 'handover-check: ' . trim((string) strtok($hc[1], "\n"));
+            if ($hc[0] !== 0) {
+                $left[] = 'handover report check failed (' . trim((string) strtok($hc[1], "\n")) . '; .ai-dev/handover-check.txt)';
+            }
+            foreach (ws_gap_problems($root) as $problem) {
+                $left[] = $problem;
+            }
         }
     }
 
     return ['lines' => $lines, 'left' => $left];
+}
+
+/**
+ * The beat ids of the needs list: the `### <id> — <title>` headings under `## Needs` of demo-prep.md.
+ *
+ * @return list<string>|null null when the file or the section is missing
+ */
+function ws_needs_ids(string $root): ?array
+{
+    $path = $root . '/' . WS_DEMO_PREP;
+    if (!is_file($path)) {
+        return null;
+    }
+    $ids = [];
+    $in = false;
+    $found = false;
+    foreach (preg_split('/\R/', (string) file_get_contents($path)) ?: [] as $line) {
+        if (preg_match('/^## (.+)$/', $line, $m)) {
+            $in = strcasecmp(trim($m[1]), 'Needs') === 0;
+            $found = $found || $in;
+        } elseif ($in && preg_match('/^### (\S+?)(?:\s+[—-]|\s*$)/u', $line, $m)) {
+            $ids[] = $m[1];
+        }
+    }
+
+    return $found ? $ids : null;
+}
+
+/**
+ * The beats of rehearsal.md against the needs list: one row per need, no other row, a result word
+ * from the fixed list.
+ *
+ * @return list<string>
+ */
+function ws_beat_problems(string $root, string $rehearsal): array
+{
+    $needs = ws_needs_ids($root);
+    if ($needs === null) {
+        return [];
+    }
+    $problems = [];
+    $seen = [];
+    foreach (hc_beats_with_ids($rehearsal) as [$id, , $result]) {
+        $seen[] = $id;
+        if (!preg_match('/^(pass|pending|gap: \S.*|blocked: \S.*)$/', $result)) {
+            $problems[] = "beat {$id}: result `" . mb_substr($result, 0, 30) . '` is not pass, pending, gap: <text> or blocked: <text>';
+        }
+    }
+    foreach (array_diff($needs, $seen) as $id) {
+        $problems[] = "need {$id} has no beat row";
+    }
+    foreach (array_diff($seen, $needs) as $id) {
+        $problems[] = "beat {$id} is not in the needs list";
+    }
+    foreach (array_keys(array_filter(array_count_values($seen), static fn (int $n): bool => $n > 1)) as $id) {
+        $problems[] = "beat {$id} has more than one row";
+    }
+
+    return $problems;
+}
+
+/**
+ * Every gap: or blocked: beat must be in `gaps_accepted` of the state file (an entry starts with the beat id).
+ *
+ * @return list<string>
+ */
+function ws_gap_problems(string $root): array
+{
+    $path = $root . '/' . WS_DEMO_PREP;
+    $rehearsal = $root . '/' . WS_REHEARSAL;
+    if (!is_file($path) || !is_file($rehearsal)) {
+        return [];
+    }
+    $text = (string) file_get_contents($path);
+    $accepted = [];
+    if (preg_match('/^gaps_accepted:[ \t]*(.*?)(?:\s+#.*)?$((?:\n[ \t]+-.*)*)/m', $text, $m)) {
+        $items = trim($m[1], " []") !== '' ? explode(',', trim($m[1], ' []')) : [];
+        foreach (array_merge($items, preg_split('/\n[ \t]+-\s*/', $m[2]) ?: []) as $item) {
+            if (preg_match('/^["\']?\s*([^\s:"\']+)/', trim($item), $id)) {
+                $accepted[] = $id[1];
+            }
+        }
+    }
+    $problems = [];
+    foreach (hc_beats_with_ids((string) file_get_contents($rehearsal)) as [$id, , $result]) {
+        if (preg_match('/^(gap|blocked):/', $result) && !in_array($id, $accepted, true)) {
+            $problems[] = "beat {$id} ({$result}) is not in gaps_accepted of " . WS_DEMO_PREP;
+        }
+    }
+
+    return $problems;
 }
 
 /**
@@ -549,7 +663,7 @@ function ws_done(string $root, string $step, array $options): int
             $left[] = $gate['left'];
         }
     }
-    $files = ws_file_checks($root, $key);
+    $files = ws_file_checks($root, $key, is_string($options['deviations'] ?? null) ? $options['deviations'] : '');
     $left = array_merge($left, $files['left']);
     if ($files['lines'] !== []) {
         $evidence[] = "Files:\n" . implode("\n", array_map(static fn (string $l): string => '- ' . $l, $files['lines']));
