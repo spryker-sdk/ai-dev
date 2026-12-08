@@ -1,0 +1,153 @@
+<?php
+
+/**
+ * The gate #3 deprecation table and the developer's decisions.
+ *
+ * Usage:
+ *   php $UP/deprecations.php table                                    rows from plugin-usage-report.json -> deprecations.json, deprecation-table.md
+ *   php $UP/deprecations.php decide <item> apply|defer|keep --reason <text>
+ *   php $UP/deprecations.php verify                                   each decision against the code
+ *
+ * table: the replacement is the first class name of the `@deprecated` note. Flags per row:
+ * "registered" (the replacement is already named in a file of the old item), "shared" (another
+ * item names the same replacement), "interface" (the vendor files of both classes list different
+ * interfaces). Decisions of an earlier run stay.
+ * verify: `apply` needs the old item gone from its files; `defer` and `keep` need it still there;
+ * an item without a decision is a problem.
+ *
+ * Exit codes: 0 ok, 1 verify found problems or an item has no decision, 2 usage error or no input.
+ */
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/bootstrap.php';
+
+const DEP_FILE = 'deprecations.json';
+
+function dep_short(string $fqcn): string
+{
+    return ltrim(substr($fqcn, (int)strrpos('\\' . $fqcn, '\\')), '\\');
+}
+
+/** @return list<string> the interface short names of the vendor file of a class, or [] when not installed */
+function dep_interfaces(string $root, string $fqcn): array
+{
+    $files = glob($root . '/vendor/*/*/src/' . str_replace('\\', '/', ltrim($fqcn, '\\')) . '.php') ?: [];
+    if ($files === [] || !preg_match('/\bimplements\s+([^{]+)\{/', (string)file_get_contents($files[0]), $m)) {
+        return [];
+    }
+    $names = array_map(static fn (string $n): string => dep_short(trim($n)), explode(',', $m[1]));
+    sort($names);
+
+    return $names;
+}
+
+function dep_load(string $stateDir): array
+{
+    $data = is_file($stateDir . '/' . DEP_FILE) ? json_decode((string)file_get_contents($stateDir . '/' . DEP_FILE), true) : null;
+
+    return is_array($data) ? $data : ['items' => []];
+}
+
+function dep_save(string $stateDir, array $data): void
+{
+    file_put_contents($stateDir . '/' . DEP_FILE, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+}
+
+function dep_text(string $root, string $file): string
+{
+    return is_file($root . '/' . $file) ? (string)file_get_contents($root . '/' . $file) : '';
+}
+
+if (!(PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__)) {
+    return;
+}
+
+$mode = $argv[1] ?? '';
+if ($mode === '--help' || $mode === '-h' || !in_array($mode, ['table', 'decide', 'verify'], true)) {
+    fwrite($mode === '--help' ? STDOUT : STDERR, "Usage: deprecations.php table | decide <item> apply|defer|keep --reason <text> | verify\n");
+    exit($mode === '--help' ? 0 : 2);
+}
+$root = spryker_upgrade_project_root();
+$stateDir = spryker_upgrade_state_dir($root);
+$data = dep_load($stateDir);
+
+if ($mode === 'table') {
+    $report = is_file($stateDir . '/plugin-usage-report.json') ? json_decode((string)file_get_contents($stateDir . '/plugin-usage-report.json'), true) : null;
+    if (!is_array($report)) {
+        fwrite(STDERR, "plugin-usage-report.json not found. Run check-plugin-usage.php first.\n");
+        exit(2);
+    }
+    $items = [];
+    foreach ((array)($report['deprecated'] ?? []) as $d) {
+        $replacement = preg_match('/\\\\?[A-Z][A-Za-z0-9]*(?:\\\\[A-Z][A-Za-z0-9]*)+/', (string)$d['note'], $m) ? ltrim($m[0], '\\') : '';
+        $items[$d['plugin']] = ['replacement' => $replacement, 'usedIn' => $d['usedIn'], 'note' => $d['note']];
+    }
+    foreach ((array)($report['projectPluginsNeedingPorting'] ?? []) as $p) {
+        $items[$p['projectPlugin']] = ['replacement' => '', 'usedIn' => [], 'note' => $p['reason']];
+    }
+    $successors = array_count_values(array_filter(array_column($items, 'replacement')));
+    $lines = ['| Item | Where it is used | Replacement | Flags | Difference | Possible consequences | Recommendation |', '|---|---|---|---|---|---|---|'];
+    foreach ($items as $name => &$item) {
+        $flags = [];
+        $text = implode("\n", array_map(static fn (string $f): string => dep_text($root, $f), $item['usedIn']));
+        if ($item['replacement'] !== '' && str_contains($text, dep_short($item['replacement']))) {
+            $flags[] = 'registered';
+        }
+        if ($item['replacement'] !== '' && $successors[$item['replacement']] > 1) {
+            $flags[] = 'shared';
+        }
+        if ($item['replacement'] !== '' && dep_interfaces($root, $name) !== dep_interfaces($root, $item['replacement'])) {
+            $flags[] = 'interface';
+        }
+        $item['flags'] = $flags;
+        $item['decision'] = $data['items'][$name]['decision'] ?? null;
+        $item['reason'] = $data['items'][$name]['reason'] ?? null;
+        $lines[] = '| `' . $name . '` | ' . implode(', ', $item['usedIn']) . ' | ' . ($item['replacement'] !== '' ? '`' . $item['replacement'] . '`' : 'none named')
+            . ' | ' . implode(', ', $flags) . ' | | | |';
+    }
+    unset($item);
+    $data['items'] = $items;
+    dep_save($stateDir, $data);
+    file_put_contents($stateDir . '/deprecation-table.md', implode("\n", $lines) . "\n");
+    echo 'Deprecation table: ' . count($items) . " item(s)\nFlags: registered = replacement already used, shared = one successor for several items, interface = different interfaces\n";
+    echo 'Detail: ' . spryker_upgrade_rel($stateDir . '/deprecation-table.md', $root) . ' and ' . DEP_FILE . "\n";
+    exit(0);
+}
+
+if ($mode === 'decide') {
+    $item = $argv[2] ?? '';
+    $decision = $argv[3] ?? '';
+    $reasonAt = array_search('--reason', $argv, true);
+    $reason = $reasonAt === false ? '' : (string)($argv[$reasonAt + 1] ?? '');
+    if (!isset($data['items'][$item]) || !in_array($decision, ['apply', 'defer', 'keep'], true) || $reason === '') {
+        fwrite(STDERR, "Usage: deprecations.php decide <item from the table> apply|defer|keep --reason <text>\n");
+        exit(2);
+    }
+    $data['items'][$item]['decision'] = $decision;
+    $data['items'][$item]['reason'] = $reason;
+    dep_save($stateDir, $data);
+    echo "Recorded: $item $decision\n";
+    exit(0);
+}
+
+$problems = [];
+foreach ($data['items'] as $name => $item) {
+    $text = implode("\n", array_map(static fn (string $f): string => dep_text($root, $f), (array)($item['usedIn'] ?? [])));
+    $wired = $item['usedIn'] !== [] && str_contains($text, dep_short($name));
+    switch ($item['decision'] ?? null) {
+        case null:
+            $problems[] = "$name has no decision";
+            break;
+        case 'apply':
+            if ($wired) {
+                $problems[] = "$name is applied but still in " . implode(', ', $item['usedIn']);
+            }
+            break;
+        default:
+            if (!$wired && $item['usedIn'] !== []) {
+                $problems[] = "$name is {$item['decision']} but no longer in " . implode(', ', $item['usedIn']);
+            }
+    }
+}
+exit(spryker_upgrade_verdict('Deprecation decisions', $problems, $stateDir . '/deprecations-verify.txt', $root, count($data['items'])));

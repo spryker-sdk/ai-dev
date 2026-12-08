@@ -221,6 +221,12 @@ How to fill the consequences column:
   the stack.
 - **No replacement named** → whether the behaviour is still wanted is the developer's question.
 
+`php $UP/deprecations.php table` pre-fills the first columns (replacement, flags registered, shared,
+interface) from `plugin-usage-report.json` into `deprecation-table.md`; fill the other columns by hand.
+Record each answer: `deprecations.php decide <item> apply|defer|keep --reason <text>`. After the
+changes, `deprecations.php verify` exits 0 when every item has a decision and the code agrees: an
+applied item is gone from its files, a deferred or kept item is still there.
+
 Present the table at gate #3. Apply what the developer chose, one item at a time, lint every touched
 file, and run the test that covers the behaviour. Items the developer deferred go into the report as
 the open deprecation list, with the table row.

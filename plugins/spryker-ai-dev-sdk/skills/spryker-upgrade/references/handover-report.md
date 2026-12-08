@@ -78,6 +78,10 @@ For the handover report, also:
 - **Leave out a section that has nothing to say.** Number the parts and subsections as rendered, and
   point each cross-reference ("Part 4") at the rendered number.
 
+`php $UP/check-upgrade-report.php handover <file>` checks that every security issue, every finding
+(its `<where>`) and every deferred performance fix is in the report, and that no release step is
+still `to verify`. Exit 0: no problem. Exit 1: a problem; detail in `report-check.txt`.
+
 ## The findings log
 
 `.spryker-upgrade/state/findings.md` collects every issue that **already exists on the starting

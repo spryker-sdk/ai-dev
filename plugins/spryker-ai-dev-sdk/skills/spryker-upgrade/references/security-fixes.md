@@ -10,7 +10,16 @@
    the `composer why-not` output. Set the status: `fixed`, `fixed, release step`, `not fixed: <why>`, or `not affected:
    <why>` (for example, the project does not install the module).
 
+`php $UP/check-security-fixes.php` compares each row with `composer.lock` and checks the row format
+and the status vocabulary. Exit 0: every status agrees with the lock. Exit 1: a row claims more than
+the lock proves; detail in `security-check.txt`.
+
 ## Phase 3 — project overrides
+
+`php $UP/check-security-fixes.php --overrides [--old-vendor <dir>]` finds the project classes and
+Twig files that replace a file the fix changed. `<dir>` holds the old version of each package
+(default `state/vendor-baseline`). Exit 0: no unrecorded override. Exit 1: an override without the
+status `not fixed: project override <file>`.
 
 **Security fixes in project overrides.** For each `fixed` row in `security-fixes.md`, find the
 vendor files that the fix changed (the module's tag diff between the old and the new version). Find

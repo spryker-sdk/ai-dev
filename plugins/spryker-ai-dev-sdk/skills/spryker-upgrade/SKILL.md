@@ -314,7 +314,7 @@ section of [references/lanes.md](references/lanes.md) when you enter it.
 
 ### Lane 3 — Plugin stacks and deprecations (developer gate #3)
 
-When you enter this lane, read [references/lanes.md](references/lanes.md) § Lane 3: the gate #3 rules (MISSING without asking, deprecated items to the developer) are at its top.
+Read [references/lanes.md](references/lanes.md) § Lane 3 on entry: gate #3 rules at its top; `deprecations.php table|decide|verify` records the decisions.
 
 ### Lane 5 — A dependency with no compatible release (developer decision)
 
@@ -417,14 +417,15 @@ write two reports:
 - **The developer report** — the sections [references/verification.md](references/verification.md)
   lists (shape: [EXAMPLE-UPGRADE-REPORT.md](EXAMPLE-UPGRADE-REPORT.md)), including **Tests already red
   before the upgrade** under its own heading, the gate #3 deprecation table and **Performance fixes**.
-  Separate what is proven from what merely has not failed yet, and name the damage class every
-  skipped check would have caught.
+  Separate what is proven from what has not failed yet: `check-upgrade-report.php unproven` lists the
+  checks that did not run; name each with its matrix rows.
 - **The handover report** for the development team — Markdown or HTML for a paste into Confluence;
   ask the person which one. [references/handover-report.md](references/handover-report.md) (shape:
   [EXAMPLE-HANDOVER-REPORT.md](EXAMPLE-HANDOVER-REPORT.md)).
 
 Write both reports by the writing rules in
-[references/handover-report.md](references/handover-report.md) § Writing rules.
+[references/handover-report.md](references/handover-report.md) § Writing rules. Then
+`php $UP/check-upgrade-report.php developer|handover <file>` must exit 0.
 
 Deliver two pull requests: the tests pull request first, the upgrade pull request built on it — or the
 upgrade pull request alone when there were no new tests. One upgrade pull request per release group.

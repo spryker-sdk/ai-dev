@@ -181,4 +181,48 @@ function spryker_upgrade_record_base_ref(string $projectRoot, string $stateDir, 
     return ['ref' => $ref, 'written' => true];
 }
 
+/**
+ * The rows of the markdown tables in a file, as lists of trimmed cells. Separator rows and rows
+ * whose first cell is a `<placeholder>` are left out.
+ *
+ * @return list<list<string>>
+ */
+function spryker_upgrade_md_rows(string $file): array
+{
+    $rows = [];
+    foreach (is_file($file) ? (file($file, FILE_IGNORE_NEW_LINES) ?: []) : [] as $line) {
+        $line = trim($line);
+        if ($line === '' || $line[0] !== '|' || preg_match('/^\|[\s:|-]+\|?$/', $line)) {
+            continue;
+        }
+        $cells = array_map('trim', explode('|', trim($line, '|')));
+        if (($cells[0] ?? '') === '' || $cells[0][0] === '<') {
+            continue;
+        }
+        $rows[] = $cells;
+    }
+
+    return $rows;
+}
+
+/**
+ * Print the verdict lines (at most 12), write the detail to a state file, and return the exit code.
+ *
+ * @param list<string> $problems
+ */
+function spryker_upgrade_verdict(string $title, array $problems, string $detailFile, string $root, int $okCount = 0): int
+{
+    file_put_contents($detailFile, $title . "\n\n" . ($problems === [] ? "no problems\n" : '- ' . implode("\n- ", $problems) . "\n"));
+    echo $title . ': ' . ($problems === [] ? 'OK' : count($problems) . ' problem(s)') . ($okCount > 0 ? " ($okCount checked)" : '') . "\n";
+    foreach (array_slice($problems, 0, 9) as $problem) {
+        echo '  - ' . spryker_upgrade_short($problem, 140) . "\n";
+    }
+    if (count($problems) > 9) {
+        echo '  ... ' . (count($problems) - 9) . " more\n";
+    }
+    echo 'Detail: ' . spryker_upgrade_rel($detailFile, $root) . "\n";
+
+    return $problems === [] ? 0 : 1;
+}
+
 require_once __DIR__ . '/detector-output.php';
