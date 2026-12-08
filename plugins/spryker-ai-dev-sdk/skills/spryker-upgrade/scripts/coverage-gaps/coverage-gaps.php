@@ -29,8 +29,8 @@
  *
  * Output: a verdict line with the counts, a scope line, then at most --limit findings per section (default 8).
  * A section with more findings ends with "(N more: <command>)": this script with the flags of this run,
- * --section=<name> and --limit=<total>. --section prints one section: not-analysed, core-extended, project,
- * entry-points, unused, skipped. A finding line holds at most 3 method, class or registration names, then
+ * --section=<name> and --limit=<total>. --section prints the sections it lists, comma-separated: not-analysed,
+ * core-extended, project, entry-points, unused, skipped. A finding line holds at most 3 method, class or registration names, then
  * "+N more", and at most 300 characters; a core parent that differs only in its namespace root prints as
  * "<Root>\…". --why=FQCN prints the full detail of one class. The full JSON report is written to
  * <state dir>/coverage-gaps-report.json and not printed; --json prints it to stdout instead.
@@ -2517,7 +2517,7 @@ if (isset($options['help'])) {
         . "  --why=FQCN       print the call paths from entry points to the untested methods of FQCN to stderr (use / instead of \\ when running via docker/sdk)\n"
         . "  --root=DIR       analyse another project dir (its src/<Org> dirs are autoloaded, vendor/ stays this project's)\n"
         . "  --limit=N        findings per section in the summary (default " . COVERAGE_GAPS_DEFAULT_LIMIT . ", 0 prints the counts only)\n"
-        . "  --section=NAME   print only one section: " . implode(', ', COVERAGE_GAPS_SECTIONS) . "\n"
+        . "  --section=NAME   print only these sections (comma-separated): " . implode(', ', COVERAGE_GAPS_SECTIONS) . "\n"
         . "  --json           print the full report as JSON instead of the summary\n"
         . "Exit codes: 0 OK, 1 core-extended classes without any test, 2 usage or requirements error, 3 classes or files could not be analysed.\n";
     exit(COVERAGE_GAPS_EXIT_OK);
@@ -2526,8 +2526,16 @@ if (isset($options['limit']) && !ctype_digit((string)$options['limit'])) {
     coverageGapsUsageError('--limit takes a number (0 prints the counts only)');
 }
 $limit = (int)($options['limit'] ?? COVERAGE_GAPS_DEFAULT_LIMIT);
-if (isset($options['section']) && !in_array($options['section'], COVERAGE_GAPS_SECTIONS, true)) {
-    coverageGapsUsageError("--section: unknown section '{$options['section']}', use " . implode(', ', COVERAGE_GAPS_SECTIONS));
+if (isset($options['section'])) {
+    $options['section'] = array_values(array_filter(array_map('trim', explode(',', (string)$options['section']))));
+    if ($options['section'] === []) {
+        coverageGapsUsageError('--section needs a value');
+    }
+    foreach ($options['section'] as $section) {
+        if (!in_array($section, COVERAGE_GAPS_SECTIONS, true)) {
+            coverageGapsUsageError("--section: unknown section '$section', use " . implode(', ', COVERAGE_GAPS_SECTIONS));
+        }
+    }
 }
 if (isset($options['hide-unused'])) {
     unset($options['no-unused']);
@@ -3132,12 +3140,12 @@ $rerunCommand = static function (string $section, int $total) use ($argv): strin
 };
 /**
  * One section of the summary: a title line, at most $limit lines, and the command for the lines left out. With
- * --section, only that section is printed.
+ * --section, only the listed sections are printed.
  *
  * @param list<string> $lines
  */
 $printSection = static function (string $section, string $title, array $lines) use ($limit, $options, $rerunCommand): void {
-    if (isset($options['section']) && $options['section'] !== $section) {
+    if (isset($options['section']) && !in_array($section, $options['section'], true)) {
         return;
     }
     echo "\n$title\n";

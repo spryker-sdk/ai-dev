@@ -75,7 +75,7 @@ All flags are optional and can be combined. An unknown flag, a flag without its 
 | `--why=FQCN` | Print to stderr the call paths from entry points to the untested methods of a class. Write `/` instead of `\`, because `docker/sdk` removes backslashes: `--why=Pyz/Zed/Cart/Business/Model/Foo`. A class that is not in the scope of the run stops the run with exit code 2 |
 | `--root=DIR` | Analyse another project directory. Its `src/<Org>` directories are autoloaded; `vendor/` stays the one of the project root |
 | `--limit=N` | Findings per section in the summary. Default 8; 0 prints the counts only |
-| `--section=NAME` | Print only one section of the summary: `not-analysed`, `core-extended`, `project`, `entry-points`, `unused` or `skipped` (with `--show-skipped`). Another name stops the run with exit code 2 and lists the names |
+| `--section=NAME` | Print only the listed sections of the summary, comma-separated: `not-analysed`, `core-extended`, `project`, `entry-points`, `unused` or `skipped` (with `--show-skipped`). Another name stops the run with exit code 2 and lists the names |
 | `--json` | Print the full report as JSON on stdout instead of the summary |
 | `--help` | Print the flags |
 

@@ -505,6 +505,8 @@ final class CoverageGapsTest extends TestCase
             'unknown class for --why' => [['--why=Example/Zed/Gizmo/Business/Model/Missing'], '--why: Example\Zed\Gizmo\Business\Model\Missing is not a project class'],
             '--why without entry points' => [['--why=Example/Zed/Gizmo/Business/Model/Formatter', '--no-entries'], '--why needs the entry-point lookup'],
             'unknown section' => [['--section=nope'], "--section: unknown section 'nope', use not-analysed, core-extended, project, entry-points, unused, skipped"],
+            'empty section' => [['--section='], '--section needs a value'],
+            'unknown section in a list' => [['--section=core-extended,nope'], "--section: unknown section 'nope', use not-analysed, core-extended, project, entry-points, unused, skipped"],
         ];
     }
 
@@ -683,6 +685,18 @@ final class CoverageGapsTest extends TestCase
             }
         }
         $this->assertStringNotContainsString('Fatal error', $result['stderr']);
+    }
+
+    public function testGivenSectionListWhenPrintingSummaryThenOnlyTheListedSectionsArePrintedAfterTheVerdict(): void
+    {
+        $result = $this->runScript(['--root=' . static::FIXTURE_UNLOADABLE, '--section=not-analysed,core-extended']);
+
+        $this->assertSame(3, $result['exitCode'], $result['stderr']);
+        $this->assertStringStartsWith('coverage-gaps: FOUND ', $result['stdout']);
+        $this->assertStringContainsString("\nCould not analyse: 3 classes, 1 test file", $result['stdout']);
+        $this->assertStringContainsString("\nCore-extended classes with untested methods: ", $result['stdout']);
+        $this->assertStringNotContainsString('Project classes with untested methods', $result['stdout']);
+        $this->assertStringNotContainsString('Unused code', $result['stdout']);
     }
 
     /**
