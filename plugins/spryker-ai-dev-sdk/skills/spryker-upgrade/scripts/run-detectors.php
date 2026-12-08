@@ -13,7 +13,7 @@
  *         check-plugin-usage --baseline, check-config-constants --baseline,
  *         check-typed-members --baseline, check-constraint-style,
  *         check-vendor-class-replacement, check-constant-overrides --snapshot.
- *         Phase 0.5 runs check-test-coverage. The --baseline detectors refuse (exit 2) to replace
+ *         Phase 0.5 runs coverage-gaps in the container. The --baseline detectors refuse (exit 2) to replace
  *         an existing Phase 0 result; --force goes to them and records it again.
  * phase3: check-typed-members (first: its fatals abort the console), list-major-bumps,
  *         check-dead-overrides verify, twig-shadow-map diff, check-plugin-usage,

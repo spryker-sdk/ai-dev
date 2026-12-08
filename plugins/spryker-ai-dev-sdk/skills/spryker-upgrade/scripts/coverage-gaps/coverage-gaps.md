@@ -4,8 +4,7 @@ Static analyser that finds project code without meaningful tests. It does not ru
 PCOV. It parses `src/` and each `tests/<Org>Test/` directory with `nikic/php-parser` and follows calls the way the
 Spryker kernel wires them.
 
-`check-test-coverage.php` stays the Phase 0.5 gate (`src/Pyz`, per module, no class load). Run `coverage-gaps.php`
-when a gate result needs detail per class and method.
+It is the Phase 0.5 gate of the `spryker-upgrade` skill: `SKILL.md` has the command of the gate.
 
 It answers these questions:
 
@@ -45,7 +44,9 @@ source or config tree. Set `SPRYKER_PROJECT_ROOT` to name it explicitly.
 ## Running
 
 Run from the project root. `$UP` is the `scripts/` directory of the `spryker-upgrade` skill. Use a PHP that can load
-the project classes: host PHP, or `docker/sdk cli php <path>` when the script is inside the project tree.
+the project classes: host PHP, or `docker/sdk cli php <path>` when the script is inside the project tree. A copy
+needs `bootstrap.php` in the parent directory of its `coverage-gaps/` directory, as in the Phase 0.5 command of
+`SKILL.md`.
 
 ```bash
 php $UP/coverage-gaps/coverage-gaps.php                  # summary of the whole project

@@ -1315,7 +1315,7 @@ write_file($keyState . '/plugin-usage-baseline.json', "{not json\n");
 check('baseline: a Phase 0 result that is not valid JSON -> a note', str_contains($keyBadOut, 'NOTE: plugin-usage-baseline.json is not valid JSON'));
 check('run-detectors: --force reaches the --baseline detectors only', rd_plan('phase0', [], true)[3] === ['check-plugin-usage.php', ['--baseline', '--force']] && rd_plan('phase0', [], true)[1] === ['check-dead-overrides.php', ['snapshot']]);
 
-check('run-detectors: Phase 0 order of the skill text, with --baseline on the detectors without a snapshot; Phase 0.5 runs check-test-coverage', array_map(static fn (array $c): string => $c[0] . ' ' . implode(' ', $c[1]), rd_plan('phase0', [])) === [
+check('run-detectors: Phase 0 order of the skill text, with --baseline on the detectors without a snapshot; coverage-gaps is not in it (Phase 0.5, container)', array_map(static fn (array $c): string => $c[0] . ' ' . implode(' ', $c[1]), rd_plan('phase0', [])) === [
     'check-platform-alignment.php ', 'check-dead-overrides.php snapshot', 'twig-shadow-map.php snapshot', 'check-plugin-usage.php --baseline',
     'check-config-constants.php --baseline', 'check-typed-members.php --baseline', 'check-constraint-style.php ',
     'check-vendor-class-replacement.php ', 'check-constant-overrides.php --snapshot',

@@ -2,7 +2,7 @@
 
 /**
  * Coverage gaps finder for the project code in src/ (every dir except Generated, Orm, SprykerConfig).
- * Static analysis, no test run needed. Gives per-method detail for a result of the Phase 0.5 gate check-test-coverage.php.
+ * Static analysis, no test run needed. The Phase 0.5 gate of the spryker-upgrade skill.
  * Running, flags, report and limits: coverage-gaps.md; the analysis rules: coverage-gaps-logic.md (both next to this file).
  * Requirements: PHP >= 8.1, Composer vendor/, nikic/php-parser ^5.0, a Spryker project (checked at startup).
  *

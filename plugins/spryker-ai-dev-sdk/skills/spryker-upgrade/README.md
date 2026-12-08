@@ -10,8 +10,9 @@ standalone CLI, usable in CI.
 
 All scripts run on host PHP (reflection or static parsing only, no Spryker bootstrap) and keep their
 snapshots and reports in `.spryker-upgrade/state/` inside the project, created self-gitignoring on
-first use. Two exceptions: `backoffice-smoke.php` needs the booted Back Office, and
-`storage-search-counts.php` runs inside the cli container from a copy in the state directory.
+first use. Three exceptions: `backoffice-smoke.php` needs the booted Back Office,
+`storage-search-counts.php` runs inside the cli container from a copy in the state directory, and
+`coverage-gaps/coverage-gaps.php` runs inside the cli container from a copy in `.spryker-upgrade/`.
 
 **Where they live and how to call them.** `$UP` in every example below is the scripts directory:
 `<skill-dir>/scripts`, where `<skill-dir>` is the path reported as `Base directory for this skill:`
@@ -36,7 +37,7 @@ SPRYKER_UPGRADE_STATE_DIR=/path/to/state     # move baselines/reports (e.g. a CI
 | `compare-tool-runs.php` | 1.2, 3, 5, 5.5 | which PHPStan errors, sniffer violations, evaluator findings and failing tests are new against the baselines? |
 | `backoffice-smoke.php` | 0 (`--baseline`), 4.9, 6.5 | does every Back Office navigation page and table data endpoint still answer? |
 | `check-platform-alignment.php` | 0, 1.2 | will a lock resolved on this host install on the project's image? |
-| `check-test-coverage.php` | 0.5 | which customised modules would not notice if the upgrade broke them? |
+| `coverage-gaps/coverage-gaps.php` | 0.5 | which classes that extend core have methods no test reaches, and through which entry point is each tested? |
 | `check-vendor-class-replacement.php` | 0 | does the project declare classes in a vendor's namespace? |
 | `check-tooling-alignment.php` | 1.2, 5 | do tooling, the Docker SDK pin and the deploy files match the target release's reference demo shop? |
 | `check-constraint-style.php` | 0, 1.5 | which root constraints are patch-locked, exact, or merged in from another repository? |
@@ -159,7 +160,7 @@ php $UP/run-detectors.php phase3 [--limit N] [--typed-members-dir vendor/<v>/<pk
 ```
 
 Runs the detectors of the phase in the order of SKILL.md, each as its own process, and prints their
-summaries. `phase0` does not run `check-test-coverage.php`: Phase 0.5 runs it. `--force` goes to the
+summaries. `phase0` does not run `coverage-gaps.php`: Phase 0.5 runs it in the container. `--force` goes to the
 `--baseline` detectors. A detector that exits with another code than 0 or 1, or that prints no
 verdict line, is reported as `DID NOT RUN` with its first error line; the others still run. The
 first stderr line of a detector that ran is printed under its output. Exit 0 nothing found,
@@ -435,33 +436,34 @@ broker, database, key-value, session and scheduler services. Rows only the proje
 failure, except a `.git.docker` the project lacks. Report: `tooling-alignment-report.json`. Exit 0
 aligned, 1 differs, 2 bad reference.
 
-## check-test-coverage.php — is the upgrade verifiable?
+## coverage-gaps/coverage-gaps.php — is the upgrade verifiable?
 
 Everything a Spryker project overrides fails *quietly* when core moves: a dead override still loads,
 a replaced plugin stack still boots, a stale template still renders. The question this script
 answers is therefore which customisations have a test that would notice if they stopped working.
 
+It loads project classes, so it runs in the cli container, from a copy in the project:
+
 ```bash
-php $UP/check-test-coverage.php            # gaps, highest risk first — exit 1 on HIGH+uncovered
-php $UP/check-test-coverage.php --all      # every customised module
-php $UP/check-test-coverage.php --top=50
+mkdir -p .spryker-upgrade/coverage-gaps
+cp $UP/bootstrap.php .spryker-upgrade/
+cp $UP/coverage-gaps/coverage-gaps.php .spryker-upgrade/coverage-gaps/
+script -q /dev/null docker/sdk cli php .spryker-upgrade/coverage-gaps/coverage-gaps.php --section=not-analysed,core-extended
 ```
 
-Per `<Layer>/<Module>` it measures the risk surface — methods overriding a vendor parent (split into
-**logic** overrides and **wiring** overrides in `*DependencyProvider`, `*Config` and `*Factory`),
-vendor plugins registered in dependency providers, and shadowed templates — then attributes coverage
-from `tests/*Test/<Layer>/<Module>/` directories containing real `*Cest.php`/`*Test.php` files, plus any
-test file referencing a `Pyz\<Layer>\<Module>\` class. Module test directories holding only `_support/`
-helpers are reported as `supportOnlyTestDirs` and counted as **uncovered** — they look like coverage
-and assert nothing.
+It follows the calls of each test method in `tests/<Org>Test/` through facades, factories, dependency
+providers, plugin stacks and Zed stubs, and lists, per class and method, what no test reaches. A path
+through a mocked factory or a mocked project class does not count. `*Factory`, `*Config` and
+`*DependencyProvider` classes are not analysed: they are wiring, and dependency-provider stacks are
+checked statically by `check-plugin-usage.php`. Shadowed templates are not analysed either:
+`twig-shadow-map.php` covers them.
 
-Logic overrides dominate the score. Wiring gets no test hint, and a module with only wiring overrides
-is LOW risk: a test that asserts which class or value a factory, config or dependency-provider method
-returns stays green whatever the upgrade does to behaviour, and dependency-provider stacks are checked
-statically by `check-plugin-usage.php`. The hint for a logic override is one test per business
-behaviour the override changes, called through `<Module>Facade` (Client and Service through their
-public API), run as a functional test in the booted environment. Report:
-`.spryker-upgrade/state/test-coverage-report.json`.
+For each gap it names the entry point to test through ("test via"), and lists methods that no
+production code calls as "delete instead of testing". Exit 0 no core-extended class without a test,
+1 core-extended classes without a test, 2 usage or requirements error, 3 classes or files could not
+be analysed. Report: `.spryker-upgrade/state/coverage-gaps-report.json`. Flags, output, requirements
+and limits: [scripts/coverage-gaps/coverage-gaps.md](scripts/coverage-gaps/coverage-gaps.md); the
+analysis rules: [scripts/coverage-gaps/coverage-gaps-logic.md](scripts/coverage-gaps/coverage-gaps-logic.md).
 
 Suites that cover API endpoints rather than the override surface are the normal starting point, which
 is why Phase 0.5 offers to write tests *before* the upgrade: written afterwards they pin the upgraded
@@ -772,9 +774,9 @@ vendor-to-vendor conflicts no static check sees.
 Note `check-constraint-style.php` exits 1 merely for *reporting* exactly-pinned third-party packages,
 which is informational — treat its output as a review item, not a gate.
 
-`check-test-coverage.php` is also cheap enough for CI, but gate it on a *ratchet* rather than on zero:
-record `totals.logicOverridesInUncoveredModules` from `.spryker-upgrade/state/test-coverage-report.json`
-and fail when a PR increases it. New customisation then arrives with a test, without requiring full
+`coverage-gaps.php` can run in CI where the job has the project's `vendor/`, but gate it on a
+*ratchet* rather than on zero: record `counts["core-extended without test"]` from
+`.spryker-upgrade/state/coverage-gaps-report.json` and fail when a PR increases it. New customisation then arrives with a test, without requiring full
 coverage before merging.
 
 ## Known limits
@@ -783,10 +785,10 @@ coverage before merging.
 - **`check-typed-members.php`** resolves the parent from source text; a parent reached through an
   unusual alias or a trait may be missed. It also only inspects classes that declare untyped members,
   so it says nothing about classes that are already fully typed.
-- **`check-test-coverage.php`** attributes coverage by module path and by class reference, so a test
-  that exercises a customised module only indirectly (through an API endpoint, or via a differently
-  named suite) counts as absent. It measures *presence* of tests over the risk surface, never their
-  quality or assertion depth — a covered module with one weak assertion still reads as covered.
+- **`coverage-gaps.php`** does not follow HTTP tests (Glue Cest, Yves acceptance, Cypress), so a
+  class reached only through an endpoint counts as untested. It measures whether a test *reaches* a
+  method, never the quality or assertion depth of the test. Its other limits are in
+  [scripts/coverage-gaps/coverage-gaps.md](scripts/coverage-gaps/coverage-gaps.md) § Limits.
 - **`backoffice-smoke.php`** requests table endpoints without DataTables parameters and follows only
   navigation links; pages reached only through a form or a row action are not visited.
 - **`check-tooling-alignment.php`** compares against the one reference demo shop it is given; a

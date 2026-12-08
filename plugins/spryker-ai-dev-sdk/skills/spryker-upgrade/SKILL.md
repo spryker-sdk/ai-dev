@@ -74,7 +74,7 @@ the `spryker-verifier` agent (Phase 6.5 visual and login-gated checks).
 looks exactly like an absent one: never call the environment unavailable before `git submodule
 status`, `git submodule update --init --depth 1 docker` and `docker info`. Run composer, PHPStan, the
 sniffer and the tests in the container (`script -q /dev/null docker/sdk cli <cmd>`); the detector
-scripts run on host PHP. Never modify `vendor/`. Read
+scripts run on host PHP, `coverage-gaps.php` (Phase 0.5) in the container. Never modify `vendor/`. Read
 [references/environment.md](references/environment.md) before the first boot in Phase 0, in Phase
 4.9, and when a command behaves differently in the container than on the host.
 Before the first `composer` command, run the shared environment preflight in
@@ -114,7 +114,7 @@ When something turns up, read the section for its area (the headings name the ar
    cp $UP/storage-search-counts.php .spryker-upgrade/state/   # publish baseline: drain the queues first
    script -q /dev/null docker/sdk cli php .spryker-upgrade/state/storage-search-counts.php --snapshot before
    ```
-   Phase 0.5 runs `check-test-coverage.php`. Exit 2 names a detector that did not run: run it alone,
+   Phase 0.5 runs `coverage-gaps.php`. Exit 2 names a detector that did not run: run it alone,
    fix the cause, run it again. A Phase 0 result is not replaced (exit 2): after a fix of a
    pre-existing break, run `run-detectors.php phase0 --force`.
 5. MISSING plugins, config problems or unloadable classes in these baselines are pre-existing breaks,
@@ -155,21 +155,40 @@ When something turns up, read the section for its area (the headings name the ar
 What breaks silently is what customises core: a dead override still loads, a replaced plugin stack
 still boots, a stale template still renders.
 
+`coverage-gaps.php` follows the calls of each test method and lists the project classes that extend
+core and have methods no test reaches. It loads project classes, so it runs in the container, before
+the first package change and never after it:
+
 ```bash
-php $UP/check-test-coverage.php              # gaps, highest risk first
-php $UP/check-test-coverage.php --all         # full per-module surface
+mkdir -p .spryker-upgrade/coverage-gaps
+cp $UP/bootstrap.php .spryker-upgrade/
+cp $UP/coverage-gaps/coverage-gaps.php .spryker-upgrade/coverage-gaps/
+script -q /dev/null docker/sdk cli php .spryker-upgrade/coverage-gaps/coverage-gaps.php --section=not-analysed,core-extended
 ```
 
-It intersects the risk surface (overridden vendor methods, wired vendor plugins, shadowed templates,
-per `<Layer>/<Module>`) with what the suite touches, and ranks the gaps. Wiring (`*DependencyProvider`,
-`*Config`, `*Factory`) gets no test recommendation — `check-plugin-usage.php` covers dependency
-providers. Exit 1 means at least one HIGH-risk module has no test at all.
+The first line is the verdict with the counts, then at most 8 lines per section. In a `more` line,
+`php $UP/coverage-gaps/coverage-gaps.php` stands for the container command above. Flags: `--help`.
+Exit 0: each core-extended class has a tested method. Exit 1: core-extended classes have no test.
+Exit 3: the classes under "Could not analyse" did not load; they are pre-existing breaks (Phase 0
+step 5) and the counts leave them out. Exit 2 or another code: it did not run; stderr names the
+cause (`nikic/php-parser` ^5: `scripts/coverage-gaps/coverage-gaps.md`); fix it, run it again.
 
-Report two numbers to the developer — business-logic overrides, and how many sit in modules with no
-test — and ask the user a structured question (use your harness's question tool if it has one, otherwise ask in chat and wait):
+A line is `✗` (no method tested) or `◐` (some tested). Its end says what to do:
 
-- **Write tests for the HIGH-risk gaps first (recommended)** — a test written after the upgrade pins
-  whatever the upgrade produced.
+- `test via <method>`: write the test through that entry point.
+- `unit test of <method>, create it with <factory method>` (Glue, Yves): a unit test of that method,
+  with the object from that factory method.
+- `delete instead of testing`: no production code calls these methods. Write no test; log the methods
+  as dead code in `findings.md`.
+- `test path: run again with --why=<class>`: run with `--why=<class>` (`/` for `\`) for the paths.
+
+Factories, `*Config` and `*DependencyProvider` are wiring and get no test. Shadowed templates are
+`twig-shadow-map.php`'s surface, wired vendor plugins `check-plugin-usage.php`'s (both in Phase 0).
+
+Report the counts `core-extended without test` and `core-extended partial` to the developer, and ask the user a structured question (use your harness's question tool if it has one, otherwise ask in chat and wait):
+
+- **Write tests for the core-extended classes without a test first (recommended)** — a test written
+  after the upgrade pins whatever the upgrade produced.
 - **Cover a chosen subset** — typically checkout, pricing, cart, order flow; the developer knows which.
 - **Proceed without new tests** — then the report states which lanes were verified statically only.
 

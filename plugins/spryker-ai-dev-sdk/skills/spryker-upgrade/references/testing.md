@@ -17,7 +17,7 @@ whatever else the upgrade touches.
   dependency provider's stack contains some plugin pins wiring, not behaviour — it stays green while
   the behaviour behind the wiring changes. Dependency-provider stacks are covered by
   `check-plugin-usage.php` (MISSING, DEPRECATED, PORTING), which runs in every lane, and
-  `check-test-coverage.php` rates a module with only wiring overrides as LOW risk with no test hint.
+  `coverage-gaps.php` leaves these classes out of its analysis.
 - **No getter or wiring tests** anywhere: nothing that only asserts which class or value a method
   returns.
 - **No mocked host-PHP unit tests of models as the default.** A unit test that mocks the model's
@@ -31,8 +31,8 @@ There is no separate cap on the number of tests; the exclusions above bound it.
 - **Business behaviour through the public API of its layer**: the Facade for Zed, the public Client
   or Service for Yves, Glue and shared code. Call the Facade method a shopper's or an operator's action
   reaches, with realistic transfers, and assert the output the override changes.
-- **One test per behaviour an override changes** — the hint `check-test-coverage.php` prints for a
-  logic override says the same ("called through `<Module>Facade`"). Read the override, name the observable difference
+- **One test per behaviour an override changes**, called through the entry point that the "test via"
+  of `coverage-gaps.php` names for the class. Read the override, name the observable difference
   it makes against core (a price rounded differently, an item filtered out, a field copied into the
   order), and assert exactly that difference. Two overrides serving one behaviour share one test.
 - **Functional tests, run in the booted Docker environment.** The collaborators are real, the database
@@ -55,9 +55,10 @@ array-typed transfer field yields `[]`, not `null`, and that is the behaviour to
 
 ## Order and commit
 
-1. Modules with HIGH risk and business-logic overrides, ranked by `check-test-coverage.php`.
+1. Core-extended classes without any test (`✗` lines of `coverage-gaps.php`), then those with
+   untested methods (`◐`).
 2. Modules the developer named as business-critical (checkout, pricing, cart, order flow) even if the
-   score ranks something else higher.
+   list names other classes first.
 3. Overridden templates, if the developer asked for them.
 
 Commit them on their own, before the upgrade branch diverges — they must be provably green against the
