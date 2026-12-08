@@ -131,6 +131,10 @@ Report in the unified `spryker-qa-coverage` format. Each row is one acceptance c
 
 **Caveats first, then verdicts.** The report opens with `## Environment caveats`: everything about *your* run that could explain a red verdict without a product defect — an inherited or stale tab and the URL it was on, a cert interstitial, JS that never bound, a login you did not perform yourself, a cache-bust you skipped, a tool budget you ran into. Write `none — checked` only after checking. The consumer reads this section before acting on any FAIL / BLOCKED, so every caveat goes here, not in a footnote.
 
+**Verdict lines.** After the table, write one line per AC at the line start: `VERDICT <ac>: PASS|FAIL|BLOCKED <one-line reason>`.
+Use `PASS` for `PASS (server only)` and `PASS (visual review pending)` too, and put the qualifier in the reason.
+A script reads these lines; a verdict only in prose does not count.
+
 **Save the report** to `.ai-dev/verifier-report.md` (overwrite per run; the one file you write) and return its path with the summary. `ls` it before claiming it saved.
 
 ```markdown

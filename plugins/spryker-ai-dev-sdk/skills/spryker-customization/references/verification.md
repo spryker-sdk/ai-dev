@@ -1,5 +1,8 @@
 # Step 6b — per-case verification in full
 
+After each verifier call, `php <skill-dir>/scripts/verdict.php [--expect <N>]` reads the `VERDICT <ac>: PASS|FAIL|BLOCKED` lines of
+`.ai-dev/verifier-report.md`. Exit 0: every AC is PASS. Exit 1: an AC is FAIL or BLOCKED, or has no verdict. Log each verdict as a `verify AC=<ac>` step ([run-logging.md](run-logging.md)).
+
 **If the QA-thorough phase is on** (default for MVP):
 
 1. Invoke the `spryker-qa-coverage` Skill (via the `Skill` tool) and pass it the AC list from Step 1 **and the Step 0d scale envelope** — without the envelope its Scale/NFR bucket reports "no envelope provided" and the whole NFR chain silently degrades.

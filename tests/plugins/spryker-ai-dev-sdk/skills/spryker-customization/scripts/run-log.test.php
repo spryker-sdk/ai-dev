@@ -140,6 +140,9 @@ rl($p, ['decision', $c, 'PoC shortcut: hardcoded threshold', '--open']);
 $d = decisions($p, $c);
 check('decision --open: bullets at the end of OPEN QUESTIONS / RISKS, an OPEN line', $code === 0 && str_ends_with($d, "## OPEN QUESTIONS / RISKS\n\n- Overruled the architect warning: the predicted failure is a 500 on checkout\n- PoC shortcut: hardcoded threshold\n")
     && lastLine($p, $c) === 'OPEN PoC shortcut: hardcoded threshold');
+[$code] = rl($p, ['status', $c, 'built']);
+check('status built without a refresh END with exit 0: exit 2', $code === 2);
+rl($p, ['step', $c, '5', 'refresh', 'end', 'exit 0']);
 [$code, $out] = rl($p, ['status', $c, 'built']);
 check('status built: the header line, a STATUS line', $code === 0 && str_contains(decisions($p, $c), "\nstatus: built\n") && lastLine($p, $c) === 'STATUS built' && str_contains($out, '(was in-progress)'));
 [$code] = rl($p, ['status', $c, 'partly: AC 3 still red']);
@@ -172,8 +175,8 @@ check('show on a hand-written log: STEP 7b open, AC 3 at iter=2', $code === 0 &&
 check('iter continues the hand-written count: iter=3', $code === 0 && lastLine($q, $c) === 'STEP 7 — self-correct iter=3 AC=3 | END green');
 [$code] = rl($q, ['decision', $c, 'Third decision']);
 check('decision in a file with section headings and no header: above OPEN QUESTIONS / RISKS', $code === 0 && str_contains(decisions($q, $c), "- **No PRD.** Build proceeds from the pasted requirements and ACs.\n- Third decision\n\n## OPEN QUESTIONS / RISKS"));
-[$code, $out] = rl($q, ['status', $c, 'checked']);
-check('status in a file without the header: the line is added at the top', $code === 0 && str_starts_with(decisions($q, $c), "status: checked\n# Decisions") && str_contains($out, 'header line added'));
+[$code, $out] = rl($q, ['status', $c, 'partly: AC 3 open']);
+check('status in a file without the header: the line is added at the top', $code === 0 && str_starts_with(decisions($q, $c), "status: partly: AC 3 open\n# Decisions") && str_contains($out, 'header line added'));
 [$code, $out] = rl($q, ['init', $c, '--title', 'unused']);
 check('init on a hand-written folder keeps both files', $code === 0 && str_contains($out, 'nothing — every file exists') && count(logLines($q, $c)) === 18);
 
@@ -231,6 +234,32 @@ check('an unknown option: exit 2', $code === 2);
 check('--help: exit 0, the modes and the exit codes', $code === 0 && str_contains($out, 'attempt') && str_contains($out, 'Exit codes'));
 [$code, $out] = rl($p, ['note', $c, '--', '--not-an-option']);
 check('`--` ends the options', $code === 0 && lastLine($p, $c) === 'NOTE --not-an-option');
+
+// --- report, check-report, status checked ---
+$g = project('report');
+$rid = 'spryker-customization/badge';
+rl($g, ['init', $rid, '--title', 'Badge']);
+rl($g, ['decision', $rid, 'PoC shortcut: hardcoded threshold value', '--open']);
+rl($g, ['step', $rid, '3b', 'solution design', 'skip', 'small change']);
+[$code, $out] = rl($g, ['status', $rid, 'checked']);
+check('status checked without ACs=<N>: exit 2', $code === 2 && str_contains($out, 'refused'));
+rl($g, ['step', $rid, '1', 'acceptance criteria', 'end', 'ACs=2']);
+rl($g, ['step', $rid, '6', 'verify AC=1', 'end', 'PASS screenshot ok']);
+rl($g, ['step', $rid, '6', 'verify AC=2', 'end', 'FAIL 500 on checkout']);
+[$code, $out] = rl($g, ['status', $rid, 'checked']);
+check('status checked with a red AC: exit 2, names the AC', $code === 2 && str_contains($out, '2'));
+[$code, $out] = rl($g, ['report', $rid]);
+check('report: rows, tally and caveats from the run files', $code === 0 && str_contains($out, '| 1 | <short summary> | ✅ green | screenshot ok |') && str_contains($out, '1 of 2 ACs green')
+    && str_contains($out, 'PoC shortcut: hardcoded threshold value') && str_contains($out, 'STEP 3b skipped') && is_file($g . '/.ai-dev/' . $rid . '/report.md'));
+file_put_contents($g . '/rep.md', $out);
+[$code] = rl($g, ['check-report', $rid, $g . '/rep.md']);
+check('check-report: the generated report passes', $code === 0);
+file_put_contents($g . '/bad.md', str_replace(['| 2 | <short summary> | ❌ failed-after-retries', '1 of 2 ACs green', '- PoC shortcut: hardcoded threshold value'], ['| 2 | <short summary> | ✅ green', '2 of 2 ACs green', '- nothing'], $out));
+[$code, $out2] = rl($g, ['check-report', $rid, $g . '/bad.md']);
+check('check-report: wrong AC status, tally and dropped OPEN item fail', $code === 1 && str_contains($out2, 'AC 2') && str_contains($out2, '2 of 2') && str_contains($out2, 'OPEN item'));
+rl($g, ['step', $rid, '6', 'verify AC=2', 'end', 'PASS fixed']);
+[$code] = rl($g, ['status', $rid, 'checked']);
+check('status checked with every AC PASS: exit 0', $code === 0 && str_contains(decisions($g, $rid), "\nstatus: checked\n"));
 
 // --- writes only under .ai-dev/ ---
 $outside = array_filter(scandir($p) ?: [], static fn (string $e): bool => !in_array($e, ['.', '..', 'composer.json', '.ai-dev'], true));

@@ -14,6 +14,14 @@
  *   php run-log.php note <run> "<text>"
  *   php run-log.php rename <run> <new-id>
  *   php run-log.php show <run> [--lines <n>]
+ *   php run-log.php report <run>
+ *   php run-log.php check-report <run> <report-file>
+ *
+ * Lines the report modes read (the skill text says when to write them):
+ *   step <run> 1 "acceptance criteria" end "ACs=<N>"         the AC count
+ *   step <run> 6 "verify AC=<ac>" end "PASS|FAIL|BLOCKED <evidence>"   a verdict; the last one of an AC counts
+ *   step <run> <n> "<phase>" skip "<reason>"                  a skipped phase
+ *   step <run> 5 "refresh" end "exit 0"                       the refresh that `status built` needs
  *
  * <run> is spryker-customization/<feature-slug> or spryker-bugfix/<bugfix-id>; the folder is
  * .ai-dev/<run>/ under the project root. The script writes only inside .ai-dev/.
@@ -49,6 +57,8 @@ Usage (from the project root):
   php run-log.php note <run> "<text>"
   php run-log.php rename <run> <new-id>
   php run-log.php show <run> [--lines <n>]
+  php run-log.php report <run>
+  php run-log.php check-report <run> <report-file>
 
 <run> is spryker-customization/<feature-slug> or spryker-bugfix/<bugfix-id>. The folder is
 .ai-dev/<run>/ under the project root. Every line starts with [YYYY-MM-DD HH:MM:SS] (local time).
@@ -70,6 +80,13 @@ decision  Appends `- <text>` to decisions.md and the first line to run.log as `D
           --open: the OPEN QUESTIONS / RISKS section and an `OPEN` line instead.
 status    spryker-customization only: sets the `status:` header line to one of in-progress, built,
           checked, `partly: <what is missing>`, `failed: <where it stopped>`; appends `STATUS <status>`.
+          `checked` is refused (exit 2) unless the run has `ACs=<N>` and each AC has a PASS verdict;
+          `built` is refused unless a `STEP 5 … | END … exit 0` line exists.
+report    Prints the Implementation Report from run.log, decisions.md and `git status --porcelain`
+          and writes it to <run>/report.md. The purpose of each file and the evidence stay to fill in.
+check-report  Checks a report file against run.log: one AC row per AC, each status equal to the last
+          verdict, `<X of N> ACs green` equal to the count, each OPEN bullet (first 25 characters) and
+          each skipped phase in the Caveats block. Exit 0 no finding, 1 findings, 2 cannot run.
 note      Appends `NOTE <text>`.
 rename    Renames the folder to <new-id> (same skill) and appends a NOTE line.
 show      Prints the folder, the status, the steps with a START and no END, the iterations per AC,
@@ -532,6 +549,21 @@ function rl_status(array $run, string $status): int
     if (!is_file($file)) {
         return rl_error("no {$run['rel']}/decisions.md — run init first");
     }
+    if ($status === 'checked') {
+        $facts = rl_facts($run);
+        $red = array_keys(array_filter($facts['verdicts'], static fn (string $v): bool => $v !== 'PASS'));
+        for ($ac = 1; $facts['acs'] !== null && $ac <= $facts['acs']; $ac++) {
+            if (!isset($facts['verdicts'][(string) $ac])) {
+                $red[] = $ac . ' (no verdict)';
+            }
+        }
+        if ($facts['acs'] === null || $red !== []) {
+            return rl_error('status checked refused: ' . ($facts['acs'] === null ? 'no `ACs=<N>` line in run.log' : 'AC without a PASS verdict: ' . implode(', ', $red)));
+        }
+    }
+    if ($status === 'built' && !preg_match('/STEP 5 — .*\| END .*exit[ =]0\b/u', implode("\n", rl_log_lines($run)))) {
+        return rl_error('status built refused: no `STEP 5 … | END … exit 0` line in run.log');
+    }
     $lines = preg_split('/\R/', (string) file_get_contents($file)) ?: [];
     $found = false;
     $old = '';
@@ -650,6 +682,156 @@ function rl_show(array $run, int $limit): int
 }
 
 /**
+ * The facts of a run that the report modes use.
+ *
+ * @param array{kind: string, id: string, rel: string, dir: string} $run
+ *
+ * @return array{acs: ?int, verdicts: array<string, string>, evidence: array<string, string>, skipped: array<string, string>}
+ */
+function rl_facts(array $run): array
+{
+    $facts = ['acs' => null, 'verdicts' => [], 'evidence' => [], 'skipped' => []];
+    foreach (rl_log_lines($run) as $line) {
+        if (preg_match('/ STEP 1 — .*\| END .*ACs=(\d+)/u', $line, $m)) {
+            $facts['acs'] = (int) $m[1];
+        } elseif (preg_match('/ STEP 6 — verify AC=(\S+) \| END (PASS|FAIL|BLOCKED)\b\s*(.*)$/u', $line, $m)) {
+            $facts['verdicts'][$m[1]] = $m[2];
+            $facts['evidence'][$m[1]] = trim($m[3]);
+        } elseif (preg_match('/ STEP (\d+[a-z]?) — (.+?) \| skip\b\s*(.*)$/u', $line, $m)) {
+            $facts['skipped'][$m[1]] = $m[2] . ($m[3] !== '' ? ': ' . $m[3] : '');
+        }
+    }
+
+    return $facts;
+}
+
+/**
+ * @param array{kind: string, id: string, rel: string, dir: string} $run
+ *
+ * @return list<string> the bullets of the OPEN QUESTIONS / RISKS section, without the `- `
+ */
+function rl_open_bullets(array $run): array
+{
+    $bullets = [];
+    $inSection = false;
+    foreach (preg_split('/\R/', (string) @file_get_contents($run['dir'] . '/decisions.md')) ?: [] as $line) {
+        if (str_starts_with($line, '## ')) {
+            $inSection = str_starts_with($line, RL_CUSTOMIZATION_OPEN);
+        } elseif ($inSection && str_starts_with($line, '- ')) {
+            $bullets[] = trim(substr($line, 2));
+        }
+    }
+
+    return $bullets;
+}
+
+/**
+ * @param array{kind: string, id: string, rel: string, dir: string} $run
+ */
+function rl_report(string $root, array $run): int
+{
+    $facts = rl_facts($run);
+    $acs = $facts['acs'] ?? count($facts['verdicts']);
+    $rows = [];
+    $green = 0;
+    for ($ac = 1; $ac <= $acs; $ac++) {
+        $verdict = $facts['verdicts'][(string) $ac] ?? null;
+        $green += $verdict === 'PASS' ? 1 : 0;
+        $status = $verdict === 'PASS' ? '✅ green' : ($verdict === 'BLOCKED' ? '❌ blocked' : ($verdict === 'FAIL' ? '❌ failed-after-retries' : '❌ no verdict'));
+        $rows[] = "| {$ac} | <short summary> | {$status} | " . ($facts['evidence'][(string) $ac] ?? '') . ' |';
+    }
+    $files = [];
+    $process = proc_open(['git', 'status', '--porcelain'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
+    if (is_resource($process)) {
+        foreach (explode("\n", (string) stream_get_contents($pipes[1])) as $line) {
+            if (strlen($line) > 3 && !str_contains($line, '.ai-dev/')) {
+                $files[] = '  - ' . substr($line, 3) . ' — <one-line purpose>';
+            }
+        }
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($process);
+    }
+    $caveats = [];
+    foreach ($facts['skipped'] as $number => $what) {
+        $caveats[] = "- STEP {$number} skipped — {$what}";
+    }
+    foreach (rl_open_bullets($run) as $bullet) {
+        $caveats[] = '- ' . $bullet;
+    }
+    $report = implode("\n", array_merge(
+        ["## Implementation Report — {$run['id']}", '', 'Quality bar: <PoC | MVP>', '', '### Acceptance Criteria', '| # | AC | Status | Evidence |', '|---|----|--------|----------|'],
+        $rows,
+        ['', '### Diff summary', '- Files touched: ' . count($files), '- Files:'],
+        $files,
+        ['', '### Caveats (skipped phases, accepted risks, PoC shortcuts)'],
+        $caveats === [] ? ['- none'] : $caveats,
+        ['', '### Run log', '- `' . $run['dir'] . '/run.log`', '', '### Stage and commit?', "Branch `ai-customize/{$run['id']}`. {$green} of {$acs} ACs green. Stage and commit these files?"]
+    )) . "\n";
+    file_put_contents($run['dir'] . '/report.md', $report);
+    echo $report;
+
+    return 0;
+}
+
+/**
+ * @param array{kind: string, id: string, rel: string, dir: string} $run
+ */
+function rl_check_report(array $run, string $reportFile): int
+{
+    if (!is_file($reportFile)) {
+        return rl_error("report file not found: {$reportFile}");
+    }
+    $text = (string) file_get_contents($reportFile);
+    $facts = rl_facts($run);
+    if ($facts['acs'] === null) {
+        return rl_error('no `ACs=<N>` line in run.log: log it with step <run> 1 "acceptance criteria" end "ACs=<N>"');
+    }
+    $problems = [];
+    $rows = [];
+    if (preg_match_all('/^\|\s*(\d+)\s*\|[^|]*\|\s*([^|]*?)\s*\|[^|]*\|\s*$/m', $text, $m, PREG_SET_ORDER)) {
+        foreach ($m as $row) {
+            $rows[$row[1]] = $row[2];
+        }
+    }
+    $green = 0;
+    for ($ac = 1; $ac <= $facts['acs']; $ac++) {
+        $verdict = $facts['verdicts'][(string) $ac] ?? 'none';
+        $green += $verdict === 'PASS' ? 1 : 0;
+        if (!isset($rows[(string) $ac])) {
+            $problems[] = "AC {$ac}: no row in the report";
+        } elseif (str_contains($rows[(string) $ac], '✅') !== ($verdict === 'PASS')) {
+            $problems[] = "AC {$ac}: the report says `{$rows[(string) $ac]}`, run.log says {$verdict}";
+        }
+    }
+    if (count($rows) !== $facts['acs']) {
+        $problems[] = 'the report has ' . count($rows) . " AC rows, run.log has {$facts['acs']} ACs";
+    }
+    if (!preg_match('/(\d+) of (\d+) ACs green/', $text, $t)) {
+        $problems[] = 'no `<X of N> ACs green` line';
+    } elseif ((int) $t[1] !== $green || (int) $t[2] !== $facts['acs']) {
+        $problems[] = "the report says {$t[1]} of {$t[2]} ACs green, run.log says {$green} of {$facts['acs']}";
+    }
+    $caveats = preg_match('/^###\s*Caveats[^\n]*\n(.*?)(?=^###|\z)/ms', $text, $c) ? strtolower($c[1]) : '';
+    foreach (rl_open_bullets($run) as $bullet) {
+        if (!str_contains($caveats, strtolower(mb_substr($bullet, 0, 25)))) {
+            $problems[] = 'OPEN item not in Caveats: ' . mb_substr($bullet, 0, 60);
+        }
+    }
+    foreach ($facts['skipped'] as $number => $what) {
+        if (!str_contains($caveats, 'step ' . $number) && !str_contains($caveats, strtolower((string) strtok($what, ':')))) {
+            $problems[] = "skipped STEP {$number} not in Caveats: {$what}";
+        }
+    }
+    echo 'Report check: ' . ($problems === [] ? 'OK' : count($problems) . ' finding(s)') . "\n";
+    foreach (array_slice($problems, 0, 10) as $problem) {
+        echo '  - ' . rl_cut($problem) . "\n";
+    }
+
+    return $problems === [] ? 0 : 1;
+}
+
+/**
  * @param list<string> $argv
  */
 function rl_main(array $argv): int
@@ -702,7 +884,7 @@ function rl_main(array $argv): int
         return $count === 2 ? rl_init($root, $run, $options['title'] ?? null) : rl_usage_error();
     }
     $missing = rl_require_run($run);
-    if ($missing !== null && in_array($mode, ['step', 'iter', 'attempt', 'decision', 'status', 'note', 'rename', 'show'], true)) {
+    if ($missing !== null && in_array($mode, ['step', 'iter', 'attempt', 'decision', 'status', 'note', 'rename', 'show', 'report', 'check-report'], true)) {
         return rl_error($missing);
     }
     $lines = $options['lines'] ?? '10';
@@ -719,6 +901,8 @@ function rl_main(array $argv): int
         $mode === 'note' && $count === 3 => rl_note($run, $positional[2]),
         $mode === 'rename' && $count === 3 => rl_rename($root, $run, $positional[2]),
         $mode === 'show' && $count === 2 => rl_show($run, (int) $lines),
+        $mode === 'report' && $count === 2 => rl_report($root, $run),
+        $mode === 'check-report' && $count === 3 => rl_check_report($run, $positional[2]),
         default => rl_usage_error(),
     };
 }

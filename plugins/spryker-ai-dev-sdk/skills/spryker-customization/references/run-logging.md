@@ -42,7 +42,21 @@ php <RUN-LOG> decision <run> "<text>" --open       # a bullet under OPEN QUESTIO
 php <RUN-LOG> status <run> built                   # the status: header line + a STATUS line
 php <RUN-LOG> note <run> "<text>"                  # [time] NOTE <text>
 php <RUN-LOG> show <run>                           # re-orient: steps with no END, iterations, last lines
+php <RUN-LOG> report <run>                         # Step 8: the Implementation Report from the run files
+php <RUN-LOG> check-report <run> <file>            # Step 8: exit 0 the report matches run.log, 1 it does not
 ```
+
+The report modes and `status` read these lines; write them with `step`:
+
+```
+php <RUN-LOG> step <run> 1 "acceptance criteria" end "ACs=<N>"      # end of Step 1: the AC count
+php <RUN-LOG> step <run> 5 refresh end "exit 0"                    # `status built` needs this exit 0
+php <RUN-LOG> step <run> 6 "verify AC=<ac>" end "PASS|FAIL|BLOCKED <evidence>"   # the last line of an AC counts
+php <RUN-LOG> step <run> <n> "<phase>" skip "<reason>"             # a skipped phase: it goes into Caveats
+```
+
+`status checked` exits 2 until each of the `ACs=<N>` ACs has a PASS line. `check-report` exits 1 when
+an AC row, the `<X of N> ACs green` count, an OPEN bullet or a skipped phase differs from the run files.
 
 The step number takes a letter (`0c`, `7b`). Each further line of a text becomes one `  - <line>` line.
 `iter` counts the iteration of each AC itself and exits 1 at iteration 10 — the hard failsafe of the

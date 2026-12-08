@@ -125,7 +125,7 @@ Target for ALL new/edited project files: src/<Ns>/
 Evidence: grep 'extends' src/<Ns>/** -> <n>/<m> are <Ns>\X extends Pyz\X
 ```
 
-Run the `grep` — it takes seconds and settles the question. Then **every path in the file list below must sit under that target**; a `src/Pyz/…` entry is a contradiction you must justify explicitly or fix. If the project has one namespace, say so in the block and move on.
+Run `php <skill-dir>/scripts/project-facts.php namespace` and use its block (exit 1: no list, target `Pyz`). Then **every path in the file list below must sit under that target**; a `src/Pyz/…` entry is a contradiction you must justify explicitly or fix. If the project has one namespace, say so in the block and move on.
 
 ### Code-convention resolution (mandatory for MVP — emit before the file list)
 
@@ -256,8 +256,8 @@ When the Demo artifact capture phase is on (Step 0b), read [references/demo-capt
 
 Present the **Implementation Report** in the exact shape of **[references/final-report.md](references/final-report.md)** — quality bar, the Acceptance Criteria table, NFR verdicts (MVP), diff summary, caveats, the run-log path, and the closing *"Stage and commit these files?"* line.
 
-Build the **Acceptance Criteria** table and the **Caveats** block from `run.log` and the OPEN QUESTIONS
-section of `decisions.md` — not from recollection. The report is the log, summarized.
+Generate the report with `php <RUN-LOG> report <run>` and fill the purpose of each file and the evidence. Then
+`php <RUN-LOG> check-report <run> <file>` must exit 0 (1: fix the report to match `run.log`).
 
 **List the changed files, then show the commit gate** (full procedure: [references/final-report.md](references/final-report.md)): leave the files unstaged, review `git diff -- <your files>` plus the new files, and run the final code review on that diff when that phase is on. Ask *"Stage and commit these files?"* On yes: stage only the listed files, by path (`git add <your files>`) — never `git add .` or `git add -A`, which also stage unrelated changes on the branch — and make one structured commit listing the ACs, never a push. When this run created or changed a tech spec, commit the tech spec file first, in its own commit, per the `technical-specification` skill. On no, or with an AC still red: leave the files unstaged and say how to review, stage and commit them.
 
