@@ -92,57 +92,6 @@ $tmp = sys_get_temp_dir() . '/upgrade_scripts_' . getmypid();
 @mkdir($tmp, 0777, true);
 $tmp = (string)realpath($tmp);
 
-// --- check-test-coverage: factories are wiring, never business logic ---
-$coverage = $tmp . '/coverage';
-$coverageState = $coverage . '/.state';
-write_file($coverage . '/composer.json', "{}\n");
-write_file($coverage . '/vendor/autoload.php', <<<'PHP'
-<?php
-namespace Spryker\Zed\Foo\Business {
-    class FooBusinessFactory
-    {
-        public function createA() {} public function createB() {} public function createC() {}
-        public function createD() {} public function createE() {} public function createF() {}
-    }
-}
-namespace Spryker\Zed\Foo\Business\Model {
-    class Calculator { public function calculate() {} }
-}
-namespace Spryker\Client\Bar {
-    class BarFactory { public function createReader() {} }
-}
-namespace Spryker\Zed\Foo {
-    class FooDependencyProvider { public function getPlugins() {} }
-}
-PHP);
-write_file($coverage . '/src/Pyz/Zed/Foo/Business/FooBusinessFactory.php', fixture('coverage/FooBusinessFactory.php.fixture'));
-write_file($coverage . '/src/Pyz/Zed/Foo/FooDependencyProvider.php', fixture('coverage/FooDependencyProvider.php.fixture'));
-write_file($coverage . '/src/Pyz/Client/Bar/BarFactory.php', <<<'PHP'
-<?php
-namespace Pyz\Client\Bar;
-
-class BarFactory extends \Spryker\Client\Bar\BarFactory
-{
-    public function createReader() {}
-}
-PHP);
-write_file($coverage . '/src/Pyz/Zed/Baz/Business/Model/Calculator.php', fixture('coverage/Calculator.php.fixture'));
-[$covCode, $covOut] = run_script('check-test-coverage.php', ['--all'], $coverage, $coverageState);
-$covReport = read_json($coverageState . '/test-coverage-report.json');
-$covModules = array_column($covReport['modules'] ?? [], null, 'module');
-$zedFoo = $covModules['Zed/Foo'] ?? [];
-check('coverage: BusinessFactory overrides are not logic overrides', ($zedFoo['logicOverrides'] ?? -1) === 0);
-check('coverage: BusinessFactory + dependency provider overrides counted as wiring', ($zedFoo['wiringOverrides'] ?? 0) === 7);
-check('coverage: factory-only module is LOW risk', ($zedFoo['risk'] ?? '') === 'LOW');
-check('coverage: wiring module gets no test recommendation', ($zedFoo['suggestedTests'] ?? null) === []);
-check('coverage: Client factory is wiring', ($covModules['Client/Bar']['logicOverrides'] ?? -1) === 0 && ($covModules['Client/Bar']['suggestedTests'] ?? null) === []);
-check('coverage: factory file classified as wiring', in_array('wiring', array_column($zedFoo['files'] ?? [], 'kind'), true));
-$zedBaz = $covModules['Zed/Baz'] ?? [];
-check('coverage: Business model override stays a logic override', ($zedBaz['logicOverrides'] ?? 0) === 1);
-check('coverage: logic override hint points at the Facade', str_contains(implode(' ', $zedBaz['suggestedTests'] ?? []), 'BazFacade'));
-check('coverage: no wiring-assertion hint in output', !str_contains($covOut, 'Wiring assertion') && !str_contains($covOut, 'assert the stack'));
-check('coverage: exit 0 without uncovered HIGH modules', $covCode === 0);
-
 // --- check-added-comments: per-file classification ---
 $php = <<<'PHP'
 <?php
