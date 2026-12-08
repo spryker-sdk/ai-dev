@@ -564,10 +564,16 @@ final class CoverageGapsTest extends TestCase
         $this->assertStringNotContainsString(' more: ', $section);
     }
 
-    public function testGivenSummaryWhenPrintingThenNoLineIsLongerThan300Characters(): void
+    /**
+     * A "more" line holds a command with the paths of the run, so its length depends on the checkout directory.
+     */
+    public function testGivenSummaryWhenPrintingThenNoFindingLineIsLongerThan300Characters(): void
     {
         foreach ([$this->runReport()['stdout'], $this->runScript(['--root=' . static::FIXTURE_UNLOADABLE])['stdout']] as $output) {
             foreach (explode("\n", $output) as $line) {
+                if (preg_match('/^  \(\d+ more: /', $line) === 1) {
+                    continue;
+                }
                 $this->assertLessThanOrEqual(300, mb_strlen($line), $line);
             }
         }
