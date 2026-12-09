@@ -4409,6 +4409,9 @@ function validate_cli(array $argv): int
                     return validate_report(2, $check, [], ["usage: validate.php {$check} [<import-config.yml>...] [--base dir] [--ref HEAD]" . ($check === 'parent-refs' ? ' [--all]' : '')]);
                 }
                 $ref = (string) ($opts['ref'] ?? 'HEAD');
+                if (($check === 'importer-hazard' || !isset($opts['all'])) && !validate_git_ref_exists($base, $ref)) {
+                    return validate_report(2, $check, [], ["{$check}: git cannot read the ref '{$ref}' in {$base} (no git repository, no commit, or no such ref) — nothing compared" . ($check === 'parent-refs' ? '; --all runs without git' : '')]);
+                }
                 $show = static fn (string $rel): ?string => validate_git_show($base, $ref, $rel);
                 $entries = [];
                 foreach ($manifests as $manifest) {
@@ -5103,7 +5106,10 @@ TXT,
 `importer-hazard [<yml>…] [--ref HEAD] [--base dir]` — compares the `cms-block` and `cms-slot-block` sources
 with their text at the git ref (default `HEAD`; a file not at the ref is new and clean). Findings: a changed
 `template*` value on an existing block key (the importer is insert-only), a block moved to another slot (the
-importer adds a second relation, the block renders twice), a deleted row. Exit 1 on a finding.
+importer adds a second relation, the block renders twice), a deleted row. Exit 1 on a finding. Exit 2 when git
+cannot read the ref (no repository, no such ref). The check sees only the difference to the ref: with the default
+`HEAD` it covers uncommitted changes. After a commit, pass `--ref <the commit that was last imported>` (for
+example the commit of the last green boot); a change committed since then is invisible with `HEAD`.
 TXT,
         'business-screens' => <<<'TXT'
 `business-screens [--base dir]` — scans `src/*/Yves/**/*.twig` for the business widgets and routes of
@@ -5486,6 +5492,24 @@ function validate_locale_present(array $files, string $locale): bool
     }
 
     return false;
+}
+
+/** Does `<ref>` name a commit in the git repository at $base? */
+function validate_git_ref_exists(string $base, string $ref): bool
+{
+    if ($ref === '' || str_starts_with($ref, '-')) {
+        return false;
+    }
+    $proc = @proc_open(['git', '-C', $base, 'rev-parse', '--verify', '--quiet', $ref . '^{commit}'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) {
+        return false;
+    }
+    stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return proc_close($proc) === 0;
 }
 
 /** `git show <ref>:<path>` in $base; null when the file is not at that ref. */
