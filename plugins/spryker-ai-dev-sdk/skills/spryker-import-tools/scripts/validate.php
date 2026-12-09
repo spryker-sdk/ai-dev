@@ -5133,7 +5133,8 @@ TXT,
 negated one. The template is read as Twig nodes (strings and comments skipped) with its `if`/`elseif`/`else` and
 `for`/`else` structure. No guard: `not`, `== false`, `!= true`, `is empty`, `is not defined`, `or` with another
 condition, a guard variable set to a constant. `|default(…)`, a ternary or a condition on a value read from the
-widget is a finding with the note "check by hand". A widget fetched with `set w = findWidget('X')` counts where
+widget is a finding with the note "check by hand". A macro counts where it is called; a guard variable set once
+(`set showBusiness = isCompanyUser`) is read as its value, one set more than once is "check by hand". A widget fetched with `set w = findWidget('X')` counts where
 `w` is printed or rendered. `set` tags and the widget's own templates are not a render. Also checks that
 `CustomerTransferCompanyUserExpanderPlugin` is registered (`new …(` or `::class`, not a comment) in
 `src/*/Zed/Customer/CustomerDependencyProvider.php`. Exit 1 on a finding, 2 when `--base` has no `src/`. A surface outside the list
@@ -5936,10 +5937,65 @@ function validate_business_screens(string $twigText, string $file): array
     }
     $path = str_replace('\\', '/', $file);
     $tokens = array_values(array_filter(validate_business_tokens(), static fn (string $t): bool => !(str_contains($path, '/' . $t . '/') || (str_starts_with($t, 'url(') && preg_match('~/Yves/\w+Widget/~', $path) === 1))));
+    $tokensIn = static function (string $t) use ($tokens): array {
+        $out = [];
+        foreach ($tokens as $token) {
+            $pos = 0;
+            while (($at = strpos($t, $token, $pos)) !== false) {
+                $pos = $at + strlen($token);
+                $before = substr($t, 0, $at);
+                if (str_ends_with($before, ':') || preg_match('/(?:molecule|atom|organism|template|view)\(\s*[\'"][^\'"]*[\'"]\s*,\s*[\'"]$/', $before) === 1 || preg_match('/findWidget\(\s*[\'"]$/', $before) === 1) {
+                    continue;
+                }
+                $out[] = $token;
+            }
+        }
+
+        return $out;
+    };
+    // Pre-pass: macros (a macro renders where it is called) and guard aliases (`set showBusiness = isCompanyUser`).
+    $macros = [];
+    $sets = [];
+    $macro = null;
+    foreach ($nodes as $node) {
+        if ($node['type'] === 'tag' && preg_match('/^macro\s+(\w+)/', $node['text'], $mm) === 1) {
+            $macro = $mm[1];
+            $macros[$macro] = [];
+            continue;
+        }
+        if ($node['type'] === 'tag' && str_starts_with($node['text'], 'endmacro')) {
+            $macro = null;
+            continue;
+        }
+        if ($macro !== null && !preg_match('/^(?:if|elseif|for|set)\b/', $node['text'])) {
+            $macros[$macro] = array_merge($macros[$macro], $tokensIn($node['text']));
+        }
+        if ($node['type'] === 'tag' && preg_match('/^set\s+(\w+)\s*=\s*(.+)$/s', $node['text'], $mm) === 1) {
+            $sets[$mm[1]][] = trim($mm[2]);
+        }
+    }
+    $macros = array_filter($macros);
+    $resolve = static function (string $cond) use ($sets): string {
+        foreach ($sets as $var => $values) {
+            if ($var === 'isCompanyUser' || preg_match('/(?<![.\w])' . preg_quote($var, '/') . '\b(?!\s*\()/', $cond) !== 1) {
+                continue;
+            }
+            $guardish = array_filter($values, static fn (string $v): bool => preg_match('/isCompanyUser|SeeCompanyMenuPermissionPlugin/', $v) === 1);
+            if ($guardish === []) {
+                continue;
+            }
+            // Set once: the alias is its value. Set more than once: undecided (check by hand).
+            $with = count($values) === 1 ? '(' . $values[0] . ')' : '(isCompanyUser in __set_more_than_once__)';
+            $cond = (string) preg_replace('/(?<![.\w])' . preg_quote($var, '/') . '\b(?!\s*\()/', $with, $cond);
+        }
+
+        return $cond;
+    };
     $findings = [];
     $stack = [];
     $vars = [];
     $derived = [];
+    $inMacro = false;
     // A condition on the widget itself or a value read from it may be its own access check: check by hand.
     $widgetCond = static function (string $cond, string $kind) use (&$vars, &$derived): string {
         $names = array_keys($vars + $derived);
@@ -5969,7 +6025,15 @@ function validate_business_screens(string $twigText, string $file): array
         $t = $node['text'];
         if ($node['type'] === 'tag' && preg_match('/^(\w+)\b\s*(.*)$/s', $t, $m) === 1) {
             [$name, $arg] = [$m[1], $m[2]];
+            if ($name === 'macro' || $name === 'endmacro') {
+                $inMacro = $name === 'macro';
+                continue;
+            }
+            if ($inMacro) {
+                continue; // a macro body is checked where the macro is called
+            }
             if ($name === 'if') {
+                $arg = $resolve($arg);
                 $k = $widgetCond($arg, validate_business_guard_kind($arg, $constant));
                 $stack[] = ['type' => 'if', 'kinds' => [$k], 'state' => $k === 'pos' ? 'pos' : ($k === 'unknown' ? 'unknown' : 'none')];
                 continue;
@@ -5990,6 +6054,7 @@ function validate_business_screens(string $twigText, string $file): array
                 $priorNeg = in_array('neg', $top['kinds'], true);
                 $priorUnknown = in_array('unknown', $top['kinds'], true);
                 if ($name === 'elseif') {
+                    $arg = $resolve($arg);
                     $k = $widgetCond($arg, validate_business_guard_kind($arg, $constant));
                     $top['kinds'][] = $k;
                     $top['state'] = $priorNeg || $k === 'pos' ? 'pos' : ($priorUnknown || $k === 'unknown' ? 'unknown' : 'none');
@@ -6020,20 +6085,22 @@ function validate_business_screens(string $twigText, string $file): array
                 continue;
             }
         }
+        if ($inMacro) {
+            continue;
+        }
+        foreach ($macros as $mName => $mTokens) {
+            if (preg_match('/(?<![\w])(?:\w+\.)?' . preg_quote($mName, '/') . '\s*\(/', $t) === 1) {
+                foreach (array_unique($mTokens) as $token) {
+                    $hit($token, $node['at']);
+                }
+            }
+        }
         if ($node['type'] === 'print' && preg_match('/^(\w+)\b/', $t, $mm) === 1 && isset($vars[$mm[1]]) && in_array($vars[$mm[1]], $tokens, true)) {
             $hit($vars[$mm[1]], $node['at']);
             continue;
         }
-        foreach ($tokens as $token) {
-            $pos = 0;
-            while (($at = strpos($t, $token, $pos)) !== false) {
-                $pos = $at + strlen($token);
-                $before = substr($t, 0, $at);
-                if (str_ends_with($before, ':') || preg_match('/(?:molecule|atom|organism|template|view)\(\s*[\'"][^\'"]*[\'"]\s*,\s*[\'"]$/', $before) === 1 || preg_match('/findWidget\(\s*[\'"]$/', $before) === 1) {
-                    continue;
-                }
-                $hit($token, $node['at']);
-            }
+        foreach ($tokensIn($t) as $token) {
+            $hit($token, $node['at']);
         }
     }
 

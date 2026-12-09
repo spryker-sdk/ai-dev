@@ -1635,6 +1635,13 @@ $w('te/content_banner.csv', $BH . "\nbr-1,B,D,T,Big sale,Saldi,S,Now,Ora,/i.jpg,
 $w('te/cms_page.csv', "url.it_IT,url.en_US,name.it_IT,name.en_US\n/it/t,/en/t,Termini,Terms\n");
 [$te, $tec] = $cli('translation-done --locale it_IT --from en_US te');
 check('translation-done: a source column whose cells are all empty is "not compared", exit 2', $tec === 2 && str_contains(json_encode($te['findings']), 'title.en_US') && str_contains(json_encode($te['findings']), 'not compared'));
+// recheck 2: R3 a macro called inside a guard, a guard through a variable set from isCompanyUser
+check('business-screens: a macro with the widget, called inside a guard → no consumer finding', array_filter(validate_business_screens("{% macro m() %}{% widget 'AddToShoppingListWidget' %}{% endwidget %}{% endmacro %}{% if isCompanyUser %}{{ _self.m() }}{% endif %}", 'g3.twig'), static fn (array $f): bool => !isset($f['note'])) === []);
+check('business-screens: a macro with the widget, called outside a guard → finding', count(validate_business_screens("{% macro m() %}{% widget 'AddToShoppingListWidget' %}{% endwidget %}{% endmacro %}{{ _self.m() }}", 'g3b.twig')) === 1);
+check('business-screens: `set showBusiness = isCompanyUser` then `if showBusiness` → no finding', validate_business_screens("{% set showBusiness = isCompanyUser %}{% if showBusiness %}{% widget 'AddToShoppingListWidget' %}{% endwidget %}{% endif %}", 'g6.twig') === []);
+check('business-screens: `set guard = not isCompanyUser` then `if guard` → finding', count(validate_business_screens("{% set guard = not isCompanyUser %}{% if guard %}{% widget 'AddToShoppingListWidget' %}{% endwidget %}{% endif %}", 'c4.twig')) === 1);
+check('business-screens: a guard variable set twice → check by hand', isset(validate_business_screens("{% set g = isCompanyUser %}{% set g = true %}{% if g %}{% widget 'AddToShoppingListWidget' %}{% endwidget %}{% endif %}", 'g7.twig')[0]['note']));
+
 $tmpIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($tmpIt as $entry) {
     $entry->isDir() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
