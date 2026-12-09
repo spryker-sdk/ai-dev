@@ -344,7 +344,7 @@ foreach (["gaps_accepted: [B2]", "gaps_accepted: ['B2: x, y', B3]", "gaps_accept
 }
 
 $b = project('hosts-declined');
-file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\nVERDICT 2: BLOCKED hosts\n");
+file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\nVERDICT 2: BLOCKED /etc/hosts declined, browser AC\n");
 [$code, $out] = step($b, ['done', 'boot-and-verify']);
 check('boot-and-verify with a BLOCKED AC and no flag: in-progress', $code === 1);
 [$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
@@ -384,6 +384,37 @@ copy(FIXTURES . '/demo-prep.md', $x . '/.ai-dev/demo-prep.md');
 check('no composer.json in the working folder: exit 2, nothing written', $code === 2 && !is_dir($x . '/.ai-dev/evidence'));
 [$code] = step($d, ['done', 'build', '--currancy', 'CHF']);
 check('an unknown option: exit 2', $code === 2);
+
+// --- recheck cases ---
+$b = project('hosts-other-blocked');
+file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\nVERDICT 2: BLOCKED /etc/hosts declined, browser AC\nVERDICT 3: BLOCKED queues not drained\n");
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
+check('--hosts-declined: a BLOCKED with another reason keeps the step in-progress, the AC named', $code === 1 && str_contains($out, 'for AC 3') && !str_contains($out, 'AC 2,'));
+foreach (['space before colon' => "VERDICT B1 : FAIL no order\n", 'lower-case word' => "VERDICT B1: Fail no order\n", 'lower-case verdict' => "verdict B1: FAIL no order\n"] as $name => $badLine) {
+    $x = demo('unreadable-' . md5($name), "| B1 | order below the limit | pass |\n| B2 | approval | gap: x |\n", $badLine . "VERDICT B1: PASS ok\nVERDICT B2: FAIL x\n");
+    file_put_contents($x . '/.ai-dev/demo-prep.md', str_replace('| pending |', '| done |', (string) file_get_contents($x . '/.ai-dev/demo-prep.md')));
+    [$code, $out] = step($x, ['close']);
+    check("close: an unreadable verdict line ({$name}) beside a PASS is a finding", $code === 1 && str_contains($out, 'verdict line of B1 is not readable'));
+}
+foreach (["gaps_accepted:\n  # accepted on 2026-12-01\n  - B2" => 'B2', 'gaps_accepted: ["B2, mail"]' => 'B2', 'gaps_accepted: [B2; mail]' => 'B2'] as $form => $want) {
+    check('gaps_accepted read: ' . str_replace("\n", ' / ', $form), ws_gaps_accepted("---\n{$form}\nrun_mode: x\n---\n") === [$want]);
+}
+$x = project('state-absolute', true);
+[$code, $out] = step($x, ['note', 'rehearsal', 'x', '--state', $x . '/.ai-dev/demo-prep.md']);
+check('--state with an absolute path to the own state file is accepted', $code === 0 && str_contains(row($x, 'rehearsal', '.ai-dev/demo-prep.md'), 'in-progress'));
+[$code] = step($x, ['note', 'rehearsal', 'x', '--state', $tmp . '/outside-ws/demo-prep.md']);
+check('--state with an absolute path outside the project: exit 2', $code === 2);
+@mkdir($tmp . '/outside-re', 0777, true);
+$x = project('evidence-link', true);
+symlink($tmp . '/outside-re', $x . '/.ai-dev/evidence');
+file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
+[$code] = step($x, ['done', 'build']);
+check('a symlinked .ai-dev/evidence: exit 2, nothing written there', $code === 2 && !is_file($tmp . '/outside-re/build.md'));
+$x = project('runlog-link', true);
+touch($tmp . '/outside-re/run.log');
+symlink($tmp . '/outside-re/run.log', $x . '/.ai-dev/run.log');
+[$code] = step($x, ['start', 'rehearsal']);
+check('a symlinked .ai-dev/run.log: exit 2, nothing written there', $code === 2 && filesize($tmp . '/outside-re/run.log') === 0);
 
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {

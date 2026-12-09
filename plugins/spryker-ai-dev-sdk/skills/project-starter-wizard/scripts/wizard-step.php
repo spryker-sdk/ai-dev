@@ -38,7 +38,9 @@
  *
  * A state file must resolve inside the project's .ai-dev/ folder; the working folder must hold composer.json.
  * A verifier report older than the last rebuild log is out of date. `close` runs the rehearsal checks of `done`
- * again. --hosts-declined accepts BLOCKED verdicts (not FAIL) of the verifier report.
+ * again. --hosts-declined accepts BLOCKED verdicts whose reason holds `/etc/hosts declined` (no other BLOCKED, no FAIL).
+ * A line that starts with VERDICT (any case) and does not parse is a finding. .ai-dev/evidence and .ai-dev/run.log
+ * must not be symlinks. An absolute --state inside the project is read as its relative path.
  *
  * Exit codes: 0 done, already done, or recorded; 1 a check failed (the row is in-progress), or resume
  * found no confirmed answer set; 2 usage, no state file, no such row, a skipped row, or validate.php not
@@ -68,6 +70,8 @@ const WS_DEMO_PREP = '.ai-dev/demo-prep.md';
 const WS_HANDOVER = ['.ai-dev/demo-handover-report.html', '.ai-dev/demo-handover-report.md'];
 const WS_REBUILD_LOGS = ['.ai-dev/boot.log', '.ai-dev/reset.log'];
 const WS_HOSTS_DECLINED = 'done (browser ACs BLOCKED — /etc/hosts declined)';
+/** The reason text of a verdict line for a browser AC that could not run because /etc/hosts was declined. */
+const WS_HOSTS_REASON = '/etc/hosts declined';
 
 /** A working-tree file whose change asks for a design acceptance: templates, styles, theming files. */
 const WS_FRONTEND_PATTERN = '#(\.(twig|scss|sass|css|less)$)|(^data/configuration/[^/]+\.ya?ml$)#';
@@ -101,7 +105,8 @@ done      In this order: runs validate.php gate (define-stores, demo-run-sheet) 
           --outcome: the one-line result for the note and the END line. --deviations: the
           Deviations text of the END line. --hosts-declined: the terminal state
           `done (browser ACs BLOCKED — /etc/hosts declined)`; the verifier report is still required,
-          and BLOCKED verdicts are accepted without --deviations (FAIL is not).
+          and a BLOCKED verdict whose reason holds `/etc/hosts declined` is accepted without
+          --deviations (any other BLOCKED, and FAIL, is not).
           A verifier report (.ai-dev/verifier-report.md, .ai-dev/rehearsal-verifier-report.md) older
           than the last rebuild log is out of date. Two verdict lines that disagree for one id, or a
           verdict word followed by other than a space or the line end (`PASS-ish`), are findings.
@@ -285,6 +290,14 @@ function ws_outside_ai_dev(string $root, string $rel): ?string
     return null;
 }
 
+/** True when the path exists (or is a link) and does not resolve to itself: a symlink on the way. */
+function ws_link_out(string $root, string $rel): bool
+{
+    $path = $root . '/' . $rel;
+
+    return (file_exists($path) || is_link($path)) && realpath($path) !== $path;
+}
+
 function ws_state_rel(string $option): string
 {
     return match ($option) {
@@ -461,12 +474,12 @@ function ws_file_checks(string $root, string $key, string $deviations = '', bool
         if (is_file($path) && filesize($path) > 0) {
             ['verdicts' => $verdicts, 'problems' => $problems] = ws_verdicts((string) file_get_contents($path), WS_VERIFIER_REPORT);
             $red = array_map('strval', array_keys(array_filter($verdicts, static fn (array $v): bool => $v[0] !== 'PASS')));
-            $unlisted = array_filter($red, static fn (string $ac): bool => !($hostsDeclined && $verdicts[$ac][0] === 'BLOCKED') && !preg_match('/\bAC\s*' . preg_quote($ac, '/') . '(?![\w.-])/i', $deviations));
+            $unlisted = array_filter($red, static fn (string $ac): bool => !($hostsDeclined && $verdicts[$ac][0] === 'BLOCKED' && str_contains($verdicts[$ac][1], WS_HOSTS_REASON)) && !preg_match('/\bAC\s*' . preg_quote($ac, '/') . '(?![\w.-])/i', $deviations));
             $lines[] = WS_VERIFIER_REPORT . ': ' . count($verdicts) . ' verdict line(s), ' . count($red) . ' FAIL or BLOCKED' . ($red !== [] ? ' (AC ' . implode(', ', $red) . ')' : '');
             if ($verdicts === []) {
                 $left[] = 'verifier report has no `VERDICT <ac>: PASS, FAIL or BLOCKED` line';
             } elseif ($unlisted !== []) {
-                $left[] = 'verifier verdict FAIL or BLOCKED for AC ' . implode(', ', $unlisted) . ' (name each as `AC <id>` in --deviations to accept it' . ($hostsDeclined ? '; --hosts-declined accepts BLOCKED only' : '') . ')';
+                $left[] = 'verifier verdict FAIL or BLOCKED for AC ' . implode(', ', $unlisted) . ' (name each as `AC <id>` in --deviations to accept it' . ($hostsDeclined ? '; --hosts-declined accepts only a BLOCKED whose reason holds `' . WS_HOSTS_REASON . '`' : '') . ')';
             }
             $left = array_merge($left, $problems);
             if ($rebuild > 0 && (int) filemtime($path) < $rebuild) {
@@ -591,6 +604,11 @@ function ws_verdicts(string $text, string $file): array
     foreach (preg_split('/\R/', $text) ?: [] as $line) {
         $parsed = vd_parse($line);
         if ($parsed === []) {
+            if (preg_match('/^[\s*_>`-]*verdict\b[\s*_`]*([^\s:*_`]+)?/i', $line, $raw)) {
+                $id = $raw[1] ?? '?';
+                $problems[] = "{$file}: the verdict line of {$id} is not readable (`" . mb_strimwidth(trim($line), 0, 50, '…') . '`; the form is `VERDICT <id>: PASS, FAIL or BLOCKED <reason>` at the line start)';
+                $words[$id][] = 'UNCLEAR';
+            }
             continue;
         }
         $id = (string) array_key_first($parsed);
@@ -777,15 +795,15 @@ function ws_gaps_accepted(string $text): array
             preg_match_all('/"[^"]*"|\'[^\']*\'|[^,]+/', $flow, $parts);
             $items = $parts[0];
         } elseif ($value === '' || str_starts_with($value, '#')) {
-            for ($j = $i + 1; $j < count($lines) && preg_match('/^[ \t]*-[ \t]*(.*)$/', $lines[$j], $item); $j++) {
-                $items[] = $item[1];
+            for ($j = $i + 1; $j < count($lines) && preg_match('/^[ \t]+(?:#.*|-[ \t]*(.*))$|^[ \t]*$/', $lines[$j], $item); $j++) {
+                ($item[1] ?? '') !== '' && $items[] = $item[1];
             }
         }
         break;
     }
     $ids = [];
     foreach ($items as $item) {
-        if (preg_match('/^["\']?\s*([^\s:"\']+)/', trim($item), $id)) {
+        if (preg_match('/^["\']?\s*([^\s:,;"\']+)/', trim($item), $id)) {
             $ids[] = $id[1];
         }
     }
@@ -884,7 +902,7 @@ function ws_done(string $root, string $step, array $options): int
     if (!is_dir($root . '/' . WS_EVIDENCE_DIR)) {
         @mkdir($root . '/' . WS_EVIDENCE_DIR, 0777, true);
     }
-    if (@file_put_contents($root . '/' . $evidenceRel, $block, FILE_APPEND) === false) {
+    if (ws_link_out($root, $evidenceRel) || @file_put_contents($root . '/' . $evidenceRel, $block, FILE_APPEND) === false) {
         fwrite(STDERR, "Cannot write {$evidenceRel}; the row is unchanged.\n");
 
         return 2;
@@ -961,7 +979,7 @@ function ws_close(string $root, array $options): int
         $out[] = sprintf('%d. %s: %s — %s', $i + 1, $title, $issues === [] ? 'OK' : 'NOT MET', $issues === [] ? $evidence : implode('; ', array_slice($issues, 0, 3)));
     }
     @mkdir($root . '/' . WS_EVIDENCE_DIR, 0777, true);
-    @file_put_contents($root . '/' . WS_EVIDENCE_DIR . '/close.md', sprintf("\n## %s — wizard-step close\n\n%s\n", date('Y-m-d H:i:s'), implode("\n", array_map(static fn (string $l): string => '- ' . $l, $out))), FILE_APPEND);
+    ws_link_out($root, WS_EVIDENCE_DIR . '/close.md') || @file_put_contents($root . '/' . WS_EVIDENCE_DIR . '/close.md', sprintf("\n## %s — wizard-step close\n\n%s\n", date('Y-m-d H:i:s'), implode("\n", array_map(static fn (string $l): string => '- ' . $l, $out))), FILE_APPEND);
     echo implode("\n", $out) . "\n" . ($failed ? 'NOT prepared: report what is left as it is.' : 'Prepared: all four lines hold.') . ' Evidence: ' . WS_EVIDENCE_DIR . "/close.md\n";
 
     return $failed ? 1 : 0;
@@ -1089,6 +1107,22 @@ function ws_main(array $argv): int
         fwrite(STDERR, "refused: .ai-dev is a symlink to " . realpath($root . '/.ai-dev') . ", outside the project; nothing written\n");
 
         return 2;
+    }
+    foreach (['.ai-dev/evidence', WS_RUN_LOG] as $target) {
+        if (ws_link_out($root, $target)) {
+            fwrite(STDERR, "refused: {$target} resolves to " . realpath($root . '/' . $target) . ", not to its place in the project; nothing written\n");
+
+            return 2;
+        }
+    }
+    if (isset($options['state']) && is_string($options['state']) && str_starts_with($options['state'], '/')) {
+        $dir = realpath(dirname($options['state']));
+        if ($dir === false || !str_starts_with($dir . '/', $root . '/')) {
+            fwrite(STDERR, "refused: --state {$options['state']} is outside the project; nothing written\n");
+
+            return 2;
+        }
+        $options['state'] = ltrim(substr($dir, strlen($root)) . '/' . basename($options['state']), '/');
     }
     $mode = $positional[0] ?? '';
     $step = $positional[1] ?? '';
