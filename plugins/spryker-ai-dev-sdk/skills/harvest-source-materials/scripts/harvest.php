@@ -87,11 +87,11 @@ verify  reads the needs list (`## Needs` of --needs, default .ai-dev/demo-prep.m
         such as 1600x900) equal to the what of a selected file (<what>_<W>x<H>), a selected folder
         (<NN>-<what>) or a manifest file. Else the item is on the gap list when it equals the name of
         a line of the README `## Gaps` section (any case): the text before the first `:` or dash, or
-        the item of `<id> needs <item> — …`. A `key:` line that is not read is named only when the key
-        looks like a read key (`product list:`, `categorie:`); other prose lines are ignored. Prints the
-        counts, the first uncovered items and each `key:` line of a beat that is not read; the full
-        list is out/coverage-check.txt. Exit 0 every item covered or on the gap list and every key
-        line read, 1 uncovered items or a key line not read, 2 no needs list, no items or no out/ folder.
+        the item of `<id> needs <item> — …`. Only these keys are read; every other line is prose. The
+        text in brackets after an item is dropped; a facet is `name: values` or `name (values)`. Prints
+        the counts and the first uncovered items; the full
+        list is out/coverage-check.txt. Exit 0 every item covered or on the gap list,
+         1 uncovered items, 2 no needs list, no items or no out/ folder.
 
 URLs in harvest.json: a full http(s) URL is used as it is; listing slugs, hero_urls and editorial pages
 are paths below source.base_url + source.storefront, brand URLs paths below source.base_url.
@@ -1291,23 +1291,22 @@ const HV_PRODUCT_FIELDS = ['name', 'title', 'key', 'sku', 'abstractSku', 'abstra
 /** Fields of a product record that hold facet values (plus sizes[].size). */
 const HV_FACET_FIELDS = ['colourname', 'colorname', 'colour', 'color', 'colourcode', 'size', 'details', 'brand', 'material', 'attributes'];
 
-/** Keys of a needs-list line that are read as items, singular forms included. */
-const HV_NEED_KINDS = ['products' => 'product', 'product' => 'product', 'categories' => 'category', 'category' => 'category', 'facets' => 'facet', 'facet' => 'facet', 'blocks' => 'block', 'block' => 'block', 'strings' => 'block', 'string' => 'block', 'imagery' => 'image', 'image' => 'image', 'images' => 'image'];
-
-/** Keys of a beat that hold no harvest item: read in silence. */
-const HV_NEED_OTHER_KEYS = ['story', 'actor', 'actors', 'persona', 'personas', 'title', 'note', 'notes', 'why', 'page', 'pages', 'outcome', 'flow', 'steps', 'status'];
+/** Keys of a needs-list line that are read as items; every other line of a beat is prose. */
+const HV_NEED_KINDS = ['products' => 'product', 'categories' => 'category', 'facets' => 'facet', 'blocks' => 'block', 'strings' => 'block', 'imagery' => 'image'];
 
 /**
- * The needs-list items: kind => list of [beat, item], and the `key:` lines under a beat that are not read.
- * A beat id is the first word after `###`, without a trailing `:` (as wizard-step.php reads it). A key may
- * be bold (`**products:**`, `**products**:`) or a list item (`- products:`).
+ * The needs-list items: kind => list of [beat, item]. A beat id is the first word after `###`, without a
+ * trailing `:` (as wizard-step.php reads it). Only the keys of HV_NEED_KINDS are read, also bold
+ * (`**products:**`, `**products**:`) or as a list item (`- products:`); every other line is prose.
+ * Items are split on `,` and `;` outside brackets; the text in brackets after an item is an attribute
+ * and is dropped (`Hero Jacket (navy, €249)` -> `Hero Jacket`). A facet group is `name: v1, v2` or
+ * `name (v1, v2)`, groups split on `;`: its values are the items.
  *
  * @return array{items: array<string, list<array{0: string, 1: string}>>, unread: list<string>}
  */
 function hv_needs_items(string $markdown): array
 {
     $items = [];
-    $unread = [];
     $in = false;
     $beat = '';
     foreach (preg_split('/\R/', $markdown) ?: [] as $line) {
@@ -1320,41 +1319,65 @@ function hv_needs_items(string $markdown): array
             $beat = rtrim($m[1], ':');
             continue;
         }
-        if (!$in || $beat === '' || !preg_match('/^\s*(?:[-*+]\s+)?[*_`]*([A-Za-z][A-Za-z_ ]*?)[*_`]*\s*:[*_`]*\s*(.*)$/', $line, $m)) {
+        if (!$in || $beat === '' || !preg_match('/^\s*(?:[-*+]\s+)?[*_`]*([A-Za-z]+)[*_`]*\s*:[*_`]*\s*(.*)$/', $line, $m)) {
             continue;
         }
-        $key = strtolower(trim($m[1]));
+        $key = strtolower($m[1]);
         if (!isset(HV_NEED_KINDS[$key])) {
-            if (hv_near_key($key)) {
-                $unread[] = "beat {$beat}: `{$key}:` is not read (keys read: products, categories, facets, blocks, strings, imagery)";
-            }
             continue;
         }
+        $kind = HV_NEED_KINDS[$key];
         $value = trim($m[2]);
-        $parts = preg_match_all('/["“]([^"”]+)["”]/u', $value, $q) > 0 ? $q[1] : preg_split('/[,;]/', $value);
+        if (preg_match_all('/["“]([^"”]+)["”]/u', $value, $q) > 0) {
+            $parts = $q[1];
+        } elseif ($kind === 'facet') {
+            $parts = [];
+            foreach (hv_split_top($value, ';') as $group) {
+                if (preg_match('/^[^:(]+:\s*(.+)$/u', $group, $g)) {
+                    $parts = array_merge($parts, hv_split_top($g[1], ','));
+                    continue;
+                }
+                foreach (hv_split_top($group, ',') as $piece) {
+                    $parts = array_merge($parts, preg_match('/^[^(]+\((.+)\)\s*$/u', $piece, $g) ? hv_split_top($g[1], ',') : [$piece]);
+                }
+            }
+        } else {
+            $parts = hv_split_top($value, ',;');
+        }
         foreach ($parts as $part) {
-            $part = trim((string) $part, " \t\"'`*_");
+            $part = trim((string) preg_replace('/\s*[(\[].*$/u', '', (string) $part), " \t\"'`*_");
             if ($part !== '') {
-                $items[HV_NEED_KINDS[$key]][] = [$beat, $part];
+                $items[$kind][] = [$beat, $part];
             }
         }
     }
 
-    return ['items' => $items, 'unread' => $unread];
+    return ['items' => $items, 'unread' => []];
 }
 
-/** A key that is not read but looks like a read key: a word of it is a read key or one or two letters from one. */
-function hv_near_key(string $key): bool
+/**
+ * The parts of a text split on the given characters outside round and square brackets.
+ *
+ * @return list<string>
+ */
+function hv_split_top(string $text, string $separators): array
 {
-    foreach (preg_split('/[\s_]+/', $key) ?: [] as $word) {
-        foreach (array_keys(HV_NEED_KINDS) as $kind) {
-            if ($word === $kind || (strlen($word) >= 4 && levenshtein($word, $kind) <= 2)) {
-                return true;
-            }
+    $parts = [];
+    $depth = 0;
+    $current = '';
+    foreach (mb_str_split($text) as $char) {
+        $depth += $char === '(' || $char === '[' ? 1 : ($char === ')' || $char === ']' ? -1 : 0);
+        if ($depth <= 0 && str_contains($separators, $char)) {
+            $parts[] = trim($current);
+            $current = '';
+            $depth = 0;
+            continue;
         }
+        $current .= $char;
     }
+    $parts[] = trim($current);
 
-    return false;
+    return array_values(array_filter($parts, static fn (string $p): bool => $p !== ''));
 }
 
 /**

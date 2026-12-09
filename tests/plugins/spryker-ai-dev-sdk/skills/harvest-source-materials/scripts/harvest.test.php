@@ -349,9 +349,6 @@ check('verify: a bold key `**categories:**` is read and its item checked', $code
 $needs("- **products**: Hiking boots");
 [$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
 check('verify: a bold list key `- **products**:` is read', $code === 1 && str_contains($out, 'uncovered product (beat B1): Hiking boots'));
-$needs("products: Trail Runner Kids\nprodcts: Hiking boots");
-[$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
-check('verify: a key line that is not read is named and fails', $code === 1 && str_contains($out, 'not read: beat B1: `prodcts:`'));
 file_put_contents($hv . '/README.md', "# Harvest\n\n## gaps\n- Hiking boots: not on the source site\n");
 $needs("products: Hiking boots");
 [$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
@@ -391,9 +388,23 @@ foreach (['facets: Lifestyle' => 'an image label as facet', 'facets: EUR' => 'th
     [$code] = run($vCwd, ['verify', '--root', $rh], null);
     check("verify: {$name} is not covered", $code === 1);
 }
-$needs("products: Hero Jacket\nproduct list: Hero Coat");
+$needs("products: Hero Jacket\nStock: 5 per size\nPage: the product page\nKey facts: warm\nProduct list: see above\nprodcts: x");
 [$code, $out] = run($vCwd, ['verify', '--root', $rh], null);
-check('verify: a near miss of a read key is named', $code === 1 && str_contains($out, '`product list:` is not read'));
+check('verify: lines with other keys are prose, read in silence', $code === 0 && str_contains($out, '1 need item(s)'));
+foreach ([
+    'products: Hero Jacket (navy and red, sizes S–M, €249)' => '1 covered',
+    "categories: Jackets (2 products), Women > Jackets" => '2 covered',
+    'facets: colour: Navy; size: S' => '2 covered',
+    'facets: Colour (Navy), Size (S)' => '2 covered',
+    'products: Hero Jacket (navy, red); J100-navy' => '2 covered',
+] as $body => $want) {
+    $needs($body);
+    [$code, $out] = run($vCwd, ['verify', '--root', $rh], null);
+    check("verify: an item with attributes in brackets or a facet with values: {$body}", $code === 0 && str_contains($out, $want));
+}
+$needs('facets: colour: Navy, Purple');
+[$code, $out] = run($vCwd, ['verify', '--root', $rh], null);
+check('verify: a facet value not harvested is uncovered, named by its value', $code === 1 && str_contains($out, 'uncovered facet (beat B1): Purple'));
 foreach (["- B1 needs Hiking boots — the source has none; options: …", "Hiking boots: the source has none", "- Hiking boots: none; 1. drop 2. change 3. state"] as $line) {
     file_put_contents($rh . '/README.md', "# Harvest\n\n## Gaps\n{$line}\n");
     $needs('products: Hiking boots');

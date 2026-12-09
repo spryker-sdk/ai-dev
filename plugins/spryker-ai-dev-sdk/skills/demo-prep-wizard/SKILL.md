@@ -171,7 +171,8 @@ line names the beat that demands it:
 
 **Write the list into `.ai-dev/demo-prep.md` under `## Needs`** — one `### <id> — <title>` section per
 beat, then `key: value` lines (`story`, `actor`, `products`, `categories`, `facets`, `blocks`,
-`strings`), with prose free around them. That shape is what
+`strings`), with prose free around them. Items are split on `,` or `;`; attributes go in brackets after
+the item (`products: Hero Jacket (navy, €249)`), and a facet is `facets: colour: Navy, Red; size: S, M`. That shape is what
 `validate.php demo-needs` parses at phase 6 — once phase 5 has built the import, rewrite each beat's
 `products`/`categories`/`blocks`/`actor` to the SKUs, keys and persona emails it produced — so the data
 gaps are found by a command instead of by hand. Fields the brief does not state are left out, never guessed. Before phase 3, give the preparer
