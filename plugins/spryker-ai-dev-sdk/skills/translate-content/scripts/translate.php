@@ -9,18 +9,19 @@ declare(strict_types=1);
  *   url-map  --locale <l> [--redirects <csv>] [--out <csv>]  old -> new category URL map from spy_url_redirect
  *   kv-check --resource translation --key <k> --locales a,b --db <N> [--glossary <dir>] [--container <name>]
  *
- * Writes only under .ai-dev/ of the project (the working folder): an --out or a locale that resolves
+ * Writes only .csv files under .ai-dev/translate/ of the project (the working folder), and overwrites only a
+ * file it wrote itself: an --out or a locale that resolves
  * anywhere else, also through a symlink, is refused with exit 2 before any write, so no project file is overwritten. Exit 0 good, 1 negative verdict,
  * 2 could not run. No mode applies, imports or publishes anything. Prints at most 12 lines.
  */
 
 const TRANSLATE_USAGE = <<<'TXT'
-usage: translate.php <harvest|url-map|kv-check> [flags]   (locale: xx_XX; --out under .ai-dev/)
+usage: translate.php <harvest|url-map|kv-check> [flags]   (locale: xx_XX; --out: .csv under .ai-dev/translate/)
   harvest  --locale <l> [--from en_US] [--out <csv>]   existing translations (work tree, other git branches,
-           vendor) as source,target,origin; default .ai-dev/translation-harvest.<l>.csv; the first source
+           vendor) as source,target,origin; default .ai-dev/translate/translation-harvest.<l>.csv; the first source
            wins, the rest go to <out>.conflicts.csv. Exit 0 map written, 1 nothing found, 2 not a project.
   url-map  --locale <l> [--redirects <csv>] [--db-name <name>] [--out <csv>]   old -> new URL map
-           (default .ai-dev/urlmap.<l>.csv) from spy_url_redirect, or a url,to_url CSV; chains resolved.
+           (default .ai-dev/translate/urlmap.<l>.csv) from spy_url_redirect, or a url,to_url CSV; chains resolved.
            Prints one apply-translations command per link column; does not run it. Exit 0, 1 no redirect.
   kv-check --resource translation --key <k> --locales a,b --db <N> [--glossary <dir>] [--container <name>]
            kv:translation:<locale>:<key> value and _timestamp per locale, compared with the glossary row of
@@ -412,6 +413,18 @@ function translate_link_columns(string $root, string $locale): array
     return $out;
 }
 
+/** Did translate.php write this file? Its first line is one of the headers it writes. */
+function translate_is_own_file(string $path): bool
+{
+    $h = @fopen($path, 'r');
+    $first = $h === false ? '' : trim((string) fgets($h));
+    if ($h !== false) {
+        fclose($h);
+    }
+
+    return in_array($first, ['source,target,origin', 'source,target', 'source,target,origin,kept'], true);
+}
+
 /** A path as one shell word: bare when it has only safe characters. */
 function translate_shell_word(string $w): string
 {
@@ -440,7 +453,7 @@ function translate_main(array $argv, string $cwd, array $probes = []): int
     $locale = (string) ($o['locale'] ?? '');
     $git = $probes['git'] ?? static fn (array $a): ?string => (($r = translate_run(array_merge(['git', '-C', $cwd], $a))) && $r['code'] === 0) ? $r['out'] : null;
     $run = $probes['run'] ?? 'translate_run';
-    $ai = '.ai-dev';
+    $ai = '.ai-dev/translate';
     if ($locale !== '' && preg_match('/^[a-z]{2,3}_[A-Z]{2}$/', $locale) !== 1) {
         fwrite(STDERR, "{$mode}: --locale must look like xx_XX\n");
 
@@ -448,9 +461,14 @@ function translate_main(array $argv, string $cwd, array $probes = []): int
     }
     $resolveOut = static function (string $out) use ($cwd, $mode): ?string {
         $path = translate_inside($cwd, $out);
-        $aiDev = (realpath($cwd) ?: $cwd) . '/.ai-dev/';
-        if ($path === null || !str_starts_with($path, $aiDev)) {
-            fwrite(STDERR, "{$mode}: refused to write {$out} — a report goes under .ai-dev/ of the project {$cwd}\n");
+        $own = (realpath($cwd) ?: $cwd) . '/.ai-dev/translate/';
+        if ($path === null || !str_starts_with($path, $own) || !str_ends_with(strtolower($path), '.csv')) {
+            fwrite(STDERR, "{$mode}: refused to write {$out} — its output is a .csv under .ai-dev/translate/ of the project {$cwd}\n");
+
+            return null;
+        }
+        if (is_file($path) && !translate_is_own_file($path)) {
+            fwrite(STDERR, "{$mode}: refused to overwrite {$out} — the file exists and translate.php did not write it\n");
 
             return null;
         }
