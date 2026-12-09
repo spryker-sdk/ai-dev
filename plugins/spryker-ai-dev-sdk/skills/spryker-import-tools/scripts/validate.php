@@ -5125,9 +5125,12 @@ TXT,
         'business-screens' => <<<'TXT'
 `business-screens [--base dir]` — scans `src/*/Yves/**/*.twig` for the business widgets and routes of
 `match-reference-design/references/business-screens.md`; each must sit inside an `if` that names
-`isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')` without negation (`not isCompanyUser`, `== false`,
-`is not defined` and a guard variable set to a constant are no guard), or in the `else` branch of a negated one.
-Twig comments, `set` tags and the widget's own templates are not a render. Also checks that
+`isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')` that a consumer cannot pass, or in the `else` of a
+negated one. The template is read as Twig nodes (strings and comments skipped) with its `if`/`elseif`/`else` and
+`for`/`else` structure. No guard: `not`, `== false`, `!= true`, `is empty`, `is not defined`, `or` with another
+condition, a guard variable set to a constant. `|default(…)`, a ternary or a condition on a value read from the
+widget is a finding with the note "check by hand". A widget fetched with `set w = findWidget('X')` counts where
+`w` is printed or rendered. `set` tags and the widget's own templates are not a render. Also checks that
 `CustomerTransferCompanyUserExpanderPlugin` is registered (`new …(` or `::class`, not a comment) in
 `src/*/Zed/Customer/CustomerDependencyProvider.php`. Exit 1 on a finding, 2 when `--base` has no `src/`. A surface outside the list
 needs a manual check.
@@ -5751,104 +5754,261 @@ function validate_business_tokens(): array
 }
 
 /**
- * How an `if` condition guards a business surface: 'pos' (a company user only), 'neg' (a negated
- * guard: the else branch is the company-user branch) or 'none'. A guard variable set to a constant in
- * the same file is no guard.
+ * Twig nodes of a template: tags and prints with their inner text and offset. Comments are dropped;
+ * a delimiter inside a string literal does not end a node.
+ *
+ * @return list<array{type: string, text: string, at: int}> type 'tag' or 'print'
  */
-function validate_business_guard_kind(string $cond, bool $constant): string
+function validate_twig_nodes(string $text): array
 {
-    $pos = false;
-    $neg = false;
-    if (preg_match_all('/(?:\b[\w.]+\.)?\bisCompanyUser\b/', $cond, $m, PREG_OFFSET_CAPTURE) > 0) {
-        foreach ($m[0] as [$hit, $at]) {
-            if ($constant && !str_contains($hit, '.')) {
+    $nodes = [];
+    $n = strlen($text);
+    $i = 0;
+    while ($i < $n && preg_match('/\{[%{#]/', $text, $m, PREG_OFFSET_CAPTURE, $i) === 1) {
+        $start = $m[0][1];
+        $kind = $text[$start + 1];
+        if ($kind === '#') {
+            $end = strpos($text, '#}', $start + 2);
+            $i = $end === false ? $n : $end + 2;
+            continue;
+        }
+        $close = $kind === '%' ? '%}' : '}}';
+        $j = $start + 2;
+        $quote = null;
+        for (; $j < $n; $j++) {
+            $c = $text[$j];
+            if ($quote !== null) {
+                if ($c === '\\') {
+                    $j++;
+                } elseif ($c === $quote) {
+                    $quote = null;
+                }
                 continue;
             }
-            $before = substr($cond, 0, $at);
-            $after = substr($cond, $at + strlen($hit));
-            $negated = preg_match('/(?:\bnot|!)\s*\(?\s*$/', $before) === 1
-                || preg_match('/^\s*(?:==\s*(?:false|0|null)\b|!=\s*(?:true|1)\b|is\s+not\b|is\s+empty\b|is\s+null\b|is\s+same\s+as\s*\(\s*false)/', $after) === 1;
-            $negated ? $neg = true : $pos = true;
+            if ($c === '"' || $c === "'") {
+                $quote = $c;
+            } elseif (substr($text, $j, 2) === $close) {
+                break;
+            }
         }
-    }
-    if (preg_match_all('/(\bnot\s*\(?\s*)?\bcan\(\s*[\'"]SeeCompanyMenuPermissionPlugin/', $cond, $m2, PREG_SET_ORDER) > 0) {
-        foreach ($m2 as $hit) {
-            ($hit[1] ?? '') !== '' ? $neg = true : $pos = true;
-        }
+        $inner = trim(substr($text, $start + 2, $j - $start - 2), " \t\r\n-~");
+        $nodes[] = ['type' => $kind === '%' ? 'tag' : 'print', 'text' => $inner, 'at' => $start];
+        $i = $j + 2;
     }
 
-    return $pos ? 'pos' : ($neg ? 'neg' : 'none');
+    return $nodes;
+}
+
+/** Split an expression at a top-level keyword (`or`, `and`), outside strings and brackets. @return list<string> */
+function validate_twig_split(string $expr, string $word): array
+{
+    $parts = [];
+    $depth = 0;
+    $quote = null;
+    $last = 0;
+    $n = strlen($expr);
+    for ($i = 0; $i < $n; $i++) {
+        $c = $expr[$i];
+        if ($quote !== null) {
+            if ($c === $quote) {
+                $quote = null;
+            }
+            continue;
+        }
+        if ($c === '"' || $c === "'") {
+            $quote = $c;
+        } elseif ($c === '(' || $c === '[' || $c === '{') {
+            $depth++;
+        } elseif ($c === ')' || $c === ']' || $c === '}') {
+            $depth--;
+        } elseif ($depth === 0 && preg_match('/\G\s' . $word . '\s/', $expr, $m, 0, $i) === 1) {
+            $parts[] = trim(substr($expr, $last, $i - $last));
+            $i += strlen($m[0]) - 1;
+            $last = $i + 1;
+        }
+    }
+    $parts[] = trim(substr($expr, $last));
+
+    return $parts;
 }
 
 /**
- * business-screens — each business widget or route in a Yves Twig file is inside an `if` whose
- * condition names `isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')` without negation, or in the
- * `else` branch of a negated one. Twig comments, `set` tags (a widget looked up for a later guard) and
- * template references of the widget itself (`@SprykerShop:X`, `molecule('…', 'X')`, files of the widget
- * module) are not a render.
+ * Does an `if` condition require the company user? 'pos' (only a company user reaches the branch),
+ * 'neg' (only a consumer reaches it: the `else` requires the company user), 'none' (no guard) or
+ * 'unknown' (names the guard in a shape this check cannot decide: check by hand).
+ */
+function validate_business_guard_kind(string $cond, bool $constant): string
+{
+    $cond = trim($cond);
+    if (preg_match('/isCompanyUser|SeeCompanyMenuPermissionPlugin/', $cond) !== 1) {
+        return 'none';
+    }
+    $or = validate_twig_split($cond, 'or');
+    if (count($or) > 1) {
+        $kinds = array_map(static fn (string $p): string => validate_business_guard_kind($p, $constant), $or);
+        if (in_array('neg', $kinds, true)) {
+            return 'neg';
+        }
+        if (in_array('unknown', $kinds, true)) {
+            return 'unknown';
+        }
+
+        return array_unique($kinds) === ['pos'] ? 'pos' : 'none'; // `or` with another condition is no guard
+    }
+    $and = validate_twig_split($cond, 'and');
+    if (count($and) > 1) {
+        $kinds = array_map(static fn (string $p): string => validate_business_guard_kind($p, $constant), $and);
+        if (in_array('pos', $kinds, true)) {
+            return 'pos';
+        }
+
+        return in_array('unknown', $kinds, true) ? 'unknown' : 'none';
+    }
+    while (preg_match('/^\((.*)\)$/s', $cond, $m) === 1 && validate_twig_split($m[1], 'or') !== [] && substr_count($m[1], '(') === substr_count($m[1], ')')) {
+        $cond = trim($m[1]);
+    }
+    if (preg_match('/^not\b\s*(.*)$/s', $cond, $m) === 1) {
+        return ['pos' => 'neg', 'neg' => 'pos'][validate_business_guard_kind($m[1], $constant)] ?? validate_business_guard_kind($m[1], $constant);
+    }
+    if (preg_match('/^can\(\s*[\'"]SeeCompanyMenuPermissionPlugin[\'"]\s*\)$/', $cond) === 1) {
+        return 'pos';
+    }
+    if (preg_match('/^((?:[\w]+\.)*)isCompanyUser\s*(.*)$/s', $cond, $m) !== 1) {
+        return 'unknown';
+    }
+    if ($constant && $m[1] === '') {
+        return 'none'; // a guard variable set to a constant in the same file
+    }
+    $rest = trim($m[2]);
+    if ($rest === '' || preg_match('/^(?:==\s*(?:true|1)|!=\s*(?:false|0|null)|is\s+not\s+empty|is\s+not\s+null|is\s+same\s+as\s*\(\s*true\s*\))$/', $rest) === 1) {
+        return 'pos';
+    }
+    if (preg_match('/^(?:==\s*(?:false|0|null)|!=\s*(?:true|1)|is\s+empty|is\s+null|is\s+not\s+defined|is\s+same\s+as\s*\(\s*false\s*\))$/', $rest) === 1) {
+        return 'neg';
+    }
+
+    return 'unknown'; // `|default(true)`, a ternary, `in`, …
+}
+
+/**
+ * business-screens — each business widget or route in a Yves Twig file is reached only in a branch that
+ * requires the company user: an `if` on `isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')`, or the
+ * `else` of a negated one. The template is read as nodes (strings and comments skipped) and the block
+ * structure (`if`/`elseif`/`else`/`endif`, `for`/`else`/`endfor`) is tracked. A widget fetched into a variable
+ * (`set w = findWidget('X')`) counts where the variable is printed or rendered. A guard this check cannot
+ * decide is a finding with the note "check by hand".
  *
- * @return list<array{file:string, line:int, token:string}>
+ * @return list<array{file:string, line:int, token:string, note?:string}>
  */
 function validate_business_screens(string $twigText, string $file): array
 {
-    // Comments become spaces; new lines stay, so offsets and line numbers hold.
-    $text = (string) preg_replace_callback('/\{#.*?#\}/s', static fn (array $c): string => (string) preg_replace('/[^\n]/', ' ', $c[0]), $twigText);
-    $constant = preg_match('/\{%-?\s*set\s+isCompanyUser\s*=\s*(?:true|1|\'1\'|"1")\s*-?%\}/', $text) === 1;
-    $events = [];
-    $sets = [];
-    if (preg_match_all('/\{%-?\s*(if|elseif|else|endif|set)\b(.*?)-?%\}/s', $text, $m, PREG_OFFSET_CAPTURE | PREG_SET_ORDER) > 0) {
-        foreach ($m as $hit) {
-            if ($hit[1][0] === 'set') {
-                $sets[] = [$hit[0][1], $hit[0][1] + strlen($hit[0][0])];
-                continue;
-            }
-            $events[$hit[0][1]] = ['tag', $hit[1][0], $hit[2][0]];
+    $nodes = validate_twig_nodes($twigText);
+    $constant = false;
+    foreach ($nodes as $node) {
+        if ($node['type'] === 'tag' && preg_match('/^set\s+isCompanyUser\s*=\s*(?:true|1|\'1\'|"1")$/', $node['text']) === 1) {
+            $constant = true;
         }
     }
-    $inSet = static function (int $at) use ($sets): bool {
-        foreach ($sets as [$from, $to]) {
-            if ($at >= $from && $at < $to) {
-                return true;
-            }
-        }
-
-        return false;
-    };
     $path = str_replace('\\', '/', $file);
-    foreach (validate_business_tokens() as $token) {
-        if (str_contains($path, '/' . $token . '/') || (str_starts_with($token, 'url(') && preg_match('~/Yves/\w+Widget/~', $path) === 1)) {
-            continue; // a template of a widget module: the guard belongs where the widget is rendered
-        }
-        $pos = 0;
-        while (($at = strpos($text, $token, $pos)) !== false) {
-            $pos = $at + strlen($token);
-            $before = substr($text, max(0, $at - 80), min(80, $at));
-            if ($inSet($at) || str_ends_with($before, ':') || preg_match('/(?:molecule|atom|organism|template|view)\(\s*[\'"][^\'"]*[\'"]\s*,\s*[\'"]$/', $before) === 1) {
-                continue;
-            }
-            $events[$at] = ['token', $token, ''];
-        }
-    }
-    ksort($events);
+    $tokens = array_values(array_filter(validate_business_tokens(), static fn (string $t): bool => !(str_contains($path, '/' . $t . '/') || (str_starts_with($t, 'url(') && preg_match('~/Yves/\w+Widget/~', $path) === 1))));
     $findings = [];
     $stack = [];
-    foreach ($events as $at => [$type, $a, $b]) {
-        if ($type === 'token') {
-            if (!in_array(true, array_column($stack, 'guarded'), true)) {
-                $findings[] = ['file' => $file, 'line' => substr_count($text, "\n", 0, $at) + 1, 'token' => $a];
+    $vars = [];
+    $derived = [];
+    // A condition on the widget itself or a value read from it may be its own access check: check by hand.
+    $widgetCond = static function (string $cond, string $kind) use (&$vars, &$derived): string {
+        $names = array_keys($vars + $derived);
+        if ($kind !== 'none' || $names === []) {
+            return $kind;
+        }
+
+        return preg_match('/\b(?:' . implode('|', array_map('preg_quote', $names)) . ')\b/', $cond) === 1 ? 'unknown' : 'none';
+    };
+    $state = static function () use (&$stack): string {
+        $states = array_column($stack, 'state');
+
+        return in_array('pos', $states, true) ? 'pos' : (in_array('unknown', $states, true) ? 'unknown' : 'none');
+    };
+    $hit = static function (string $token, int $at) use (&$findings, $state, $file, $twigText): void {
+        $s = $state();
+        if ($s === 'pos') {
+            return;
+        }
+        $f = ['file' => $file, 'line' => substr_count($twigText, "\n", 0, $at) + 1, 'token' => $token];
+        if ($s === 'unknown') {
+            $f['note'] = 'guard shape not decided: check by hand';
+        }
+        $findings[] = $f;
+    };
+    foreach ($nodes as $node) {
+        $t = $node['text'];
+        if ($node['type'] === 'tag' && preg_match('/^(\w+)\b\s*(.*)$/s', $t, $m) === 1) {
+            [$name, $arg] = [$m[1], $m[2]];
+            if ($name === 'if') {
+                $k = $widgetCond($arg, validate_business_guard_kind($arg, $constant));
+                $stack[] = ['type' => 'if', 'kinds' => [$k], 'state' => $k === 'pos' ? 'pos' : ($k === 'unknown' ? 'unknown' : 'none')];
+                continue;
             }
-        } elseif ($a === 'if') {
-            $kind = validate_business_guard_kind($b, $constant);
-            $stack[] = ['kind' => $kind, 'guarded' => $kind === 'pos'];
-        } elseif ($a === 'elseif') {
-            $kind = validate_business_guard_kind($b, $constant);
-            array_pop($stack);
-            $stack[] = ['kind' => $kind, 'guarded' => $kind === 'pos'];
-        } elseif ($a === 'else') {
-            $top = array_pop($stack) ?? ['kind' => 'none'];
-            $stack[] = ['kind' => 'none', 'guarded' => $top['kind'] === 'neg'];
-        } else {
-            array_pop($stack);
+            if ($name === 'for') {
+                $stack[] = ['type' => 'for', 'kinds' => [], 'state' => 'none'];
+                continue;
+            }
+            if ($name === 'elseif' || $name === 'else') {
+                $top = array_pop($stack);
+                if ($top === null) {
+                    continue;
+                }
+                if ($top['type'] === 'for') {
+                    $stack[] = $top; // the empty branch of a loop: the guard around the loop still holds
+                    continue;
+                }
+                $priorNeg = in_array('neg', $top['kinds'], true);
+                $priorUnknown = in_array('unknown', $top['kinds'], true);
+                if ($name === 'elseif') {
+                    $k = $widgetCond($arg, validate_business_guard_kind($arg, $constant));
+                    $top['kinds'][] = $k;
+                    $top['state'] = $priorNeg || $k === 'pos' ? 'pos' : ($priorUnknown || $k === 'unknown' ? 'unknown' : 'none');
+                } else {
+                    $top['state'] = $priorNeg ? 'pos' : ($priorUnknown ? 'unknown' : 'none');
+                }
+                $stack[] = $top;
+                continue;
+            }
+            if ($name === 'endif' || $name === 'endfor') {
+                $want = substr($name, 3);
+                while (($top = array_pop($stack)) !== null && $top['type'] !== $want) {
+                }
+                continue;
+            }
+            if ($name === 'set') {
+                if (preg_match('/^(\w+)\s*=\s*findWidget\(\s*[\'"](\w+)[\'"]/', $arg, $mm) === 1) {
+                    $vars[$mm[1]] = $mm[2];
+                } elseif (preg_match('/^(\w+)\s*=\s*(.*)$/s', $arg, $mm) === 1 && $vars !== [] && preg_match('/\b(?:' . implode('|', array_map('preg_quote', array_keys($vars + $derived))) . ')\b/', $mm[2]) === 1) {
+                    $derived[$mm[1]] = true; // a value read from a widget (`set hasAccess = w.hasCompanyAccess`)
+                }
+                continue; // a set is no render; a set block's body is read as nodes
+            }
+            if (($name === 'widget' || $name === 'widgetGlobal') && preg_match('/^(\w+)\b/', $arg, $mm) === 1 && isset($vars[$mm[1]])) {
+                if (in_array($vars[$mm[1]], $tokens, true)) {
+                    $hit($vars[$mm[1]], $node['at']);
+                }
+                continue;
+            }
+        }
+        if ($node['type'] === 'print' && preg_match('/^(\w+)\b/', $t, $mm) === 1 && isset($vars[$mm[1]]) && in_array($vars[$mm[1]], $tokens, true)) {
+            $hit($vars[$mm[1]], $node['at']);
+            continue;
+        }
+        foreach ($tokens as $token) {
+            $pos = 0;
+            while (($at = strpos($t, $token, $pos)) !== false) {
+                $pos = $at + strlen($token);
+                $before = substr($t, 0, $at);
+                if (str_ends_with($before, ':') || preg_match('/(?:molecule|atom|organism|template|view)\(\s*[\'"][^\'"]*[\'"]\s*,\s*[\'"]$/', $before) === 1 || preg_match('/findWidget\(\s*[\'"]$/', $before) === 1) {
+                    continue;
+                }
+                $hit($token, $node['at']);
+            }
         }
     }
 
