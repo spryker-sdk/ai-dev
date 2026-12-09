@@ -116,7 +116,8 @@ wording. **Every requirement of the brief appears exactly once.**
   | `Not built` | not part of this demo build; the row says why |
 
 - The last group is **Environment**: how to reset the demo data before the rehearsal and before the
-  meeting, and what the reset restores.
+  meeting, and what the reset restores. Its rows are not requirements of the brief and need no beat
+  in the rehearsal.
 
 **2.6 Watch out during the demo.** A list: everything found while testing that would derail a live
 run — the account that cannot check out, the filter that empties the page, the slow cart, the

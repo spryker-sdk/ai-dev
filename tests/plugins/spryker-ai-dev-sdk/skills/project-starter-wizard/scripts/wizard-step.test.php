@@ -227,8 +227,6 @@ unlink($d . '/.ai-dev/demo-handover-report.html');
 preg_match('/```markdown\n(.*?)\n```/s', (string) file_get_contents(__DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/references/template.md'), $tm);
 $report = str_replace(['| Anna orders up to €500: placed directly |', '| Anna orders above €500: approval by Paul |'], ['| order below the limit |', '| approval |'], $tm[1]);
 $report = preg_replace('/\| Delivery cost per item \|.*\n/', '', $report);
-$report = preg_replace('/\| Reset before the rehearsal.*\n/', "| **Environment** | | |\n", $report);
-$report = str_replace(['| **Environment** | | |', "| order below the limit | Log in"], ["| **Delivery** | | |\n| **Environment** | | |", "| order below the limit | Log in"], $report);
 $report = preg_replace('/(\| approval \|[^\n]*\|) Ready, with a note[^|\n]*\|/', '$1 Not built |', $report);
 file_put_contents($d . '/.ai-dev/demo-handover-report.md', $report);
 [$code, $out] = step($d, ['done', 'demo-run-sheet']);
