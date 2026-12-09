@@ -526,15 +526,17 @@ foreach (['cyc-a', 'cyc-b'] as $label) {
 [$exit, $output] = $copyRun(['--compare', 'cyc-a', 'cyc-b']);
 check('a cycle of parents in another row order and ids is equal', $exit === 0);
 // --compare writes the result file next to the dumps
-@unlink($dumpDir . '/state-compare-report.json');
+if (is_file($dumpDir . '/state-compare-report.json')) {
+    unlink($dumpDir . '/state-compare-report.json');
+}
 [$exit] = $copyRun(['--compare', 'deployed', 'fresh']);
-$compareReport = json_decode((string) @file_get_contents($dumpDir . '/state-compare-report.json'), true);
+$compareReport = json_decode(is_file($dumpDir . '/state-compare-report.json') ? (string)file_get_contents($dumpDir . '/state-compare-report.json') : '', true);
 check('--compare writes state-compare-report.json: dumps, verdict, differences, not compared parts', $exit === 0 && is_array($compareReport)
     && ($compareReport['verdict'] ?? '') === 'equal' && count($compareReport['dumps'] ?? []) === 2 && ($compareReport['dumps'][0]['file'] ?? '') === 'state-deployed.json'
     && in_array('the key-value storage not dumped in deployed (its host was not set)', $compareReport['notCompared'] ?? [], true)
     && in_array('the search engine not dumped in fresh (its host was not set)', $compareReport['notCompared'] ?? [], true));
 [$exit] = $copyRun(['--compare', 'deployed', 'short']);
-$compareReport = json_decode((string) @file_get_contents($dumpDir . '/state-compare-report.json'), true);
+$compareReport = json_decode(is_file($dumpDir . '/state-compare-report.json') ? (string)file_get_contents($dumpDir . '/state-compare-report.json') : '', true);
 check('--compare result: different, with each difference', $exit === 1 && ($compareReport['verdict'] ?? '') === 'different' && count($compareReport['differences'] ?? []) >= 2);
 // a label with a path writes nothing outside
 [$exit] = $copyRun(['--dump', '../../outside-dump', '--dsn', 'sqlite:' . $dumpDir . '/rel-a.db']);
