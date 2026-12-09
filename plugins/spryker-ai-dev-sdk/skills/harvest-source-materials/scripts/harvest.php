@@ -77,12 +77,17 @@ select  copies one editorial file to out/editorial/selected/<NN-slug>/<what>_<W>
         it to that folder's index.csv with its page and source URL from manifest.csv.
 verify  reads the needs list (`## Needs` of --needs, default .ai-dev/demo-prep.md: each `### <id>`
         beat with `products:`, `categories:`, `facets:`, `blocks:`/`strings:` and `imagery:` lines,
-        items split on `,` and `;`) and checks that each item is in out/products.json,
-        out/categories.json, out/editorial/manifest.csv, a selected/<beat>/ folder name or index.csv,
-        or is named in a line of the README `## Gaps` section (compared in lower case, letters and
-        digits only). Prints the counts and the first uncovered items; the full list is
-        out/coverage-check.txt. Exit 0 every item covered or on the gap list, 1 uncovered items,
-        2 no needs list, no items or no out/ folder.
+        also bold or as list items, items split on `,` and `;`). An item is covered when it equals,
+        in lower case with letters and digits only: for a product the name, title, key or SKU of a
+        record of out/products.json; for a category a name, key, title or path of out/categories.json;
+        for a facet a value of a product record; for a block a phrase of whole words in a product,
+        category or manifest value; for an image its "what" (without a ratio such as 16:9 or a size
+        such as 1600x900) equal to the what of a selected file (<what>_<W>x<H>), a selected folder
+        (<NN>-<what>) or a manifest file. Else the item is on the gap list when it equals the name of
+        a line of the README `## Gaps` section (any case; the text before the first `:`). Prints the
+        counts, the first uncovered items and each `key:` line of a beat that is not read; the full
+        list is out/coverage-check.txt. Exit 0 every item covered or on the gap list and every key
+        line read, 1 uncovered items or a key line not read, 2 no needs list, no items or no out/ folder.
 
 URLs in harvest.json: a full http(s) URL is used as it is; listing slugs, hero_urls and editorial pages
 are paths below source.base_url + source.storefront, brand URLs paths below source.base_url.
@@ -1276,35 +1281,162 @@ function hv_flat(string $text): string
     return trim((string) preg_replace('/[^a-z0-9]+/', ' ', mb_strtolower($text)));
 }
 
+/** Keys of a needs-list line that are read as items, singular forms included. */
+const HV_NEED_KINDS = ['products' => 'product', 'product' => 'product', 'categories' => 'category', 'category' => 'category', 'facets' => 'facet', 'facet' => 'facet', 'blocks' => 'block', 'block' => 'block', 'strings' => 'block', 'string' => 'block', 'imagery' => 'image', 'image' => 'image', 'images' => 'image'];
+
+/** Keys of a beat that hold no harvest item: read in silence. */
+const HV_NEED_OTHER_KEYS = ['story', 'actor', 'actors', 'persona', 'personas', 'title', 'note', 'notes', 'why', 'page', 'pages', 'outcome', 'flow', 'steps', 'status'];
+
 /**
- * The needs-list items: kind => list of [beat, item].
+ * The needs-list items: kind => list of [beat, item], and the `key:` lines under a beat that are not read.
+ * A beat id is the first word after `###`, without a trailing `:` (as wizard-step.php reads it). A key may
+ * be bold (`**products:**`, `**products**:`) or a list item (`- products:`).
  *
- * @return array<string, list<array{0: string, 1: string}>>
+ * @return array{items: array<string, list<array{0: string, 1: string}>>, unread: list<string>}
  */
 function hv_needs_items(string $markdown): array
 {
-    $kinds = ['products' => 'product', 'categories' => 'category', 'facets' => 'facet', 'blocks' => 'block', 'strings' => 'block', 'imagery' => 'image'];
     $items = [];
+    $unread = [];
     $in = false;
     $beat = '';
     foreach (preg_split('/\R/', $markdown) ?: [] as $line) {
         if (preg_match('/^## (.+)$/', $line, $m)) {
             $in = strcasecmp(trim($m[1]), 'Needs') === 0;
-        } elseif ($in && preg_match('/^### (\S+)/u', $line, $m)) {
-            $beat = $m[1];
-        } elseif ($in && $beat !== '' && preg_match('/^\s*[-*]?\s*([A-Za-z_]+)\s*:\s*(.+)$/', $line, $m) && isset($kinds[strtolower($m[1])])) {
-            $value = trim($m[2]);
-            $parts = preg_match_all('/["“]([^"”]+)["”]/u', $value, $q) > 0 ? $q[1] : preg_split('/[,;]/', $value);
-            foreach ($parts as $part) {
-                $part = trim((string) $part, " \t\"'`*");
-                if ($part !== '') {
-                    $items[$kinds[strtolower($m[1])]][] = [$beat, $part];
-                }
+            $beat = '';
+            continue;
+        }
+        if ($in && preg_match('/^###\s+(\S+)/u', $line, $m)) {
+            $beat = rtrim($m[1], ':');
+            continue;
+        }
+        if (!$in || $beat === '' || !preg_match('/^\s*(?:[-*+]\s+)?[*_`]*([A-Za-z][A-Za-z_ ]*?)[*_`]*\s*:[*_`]*\s*(.*)$/', $line, $m)) {
+            continue;
+        }
+        $key = strtolower(trim($m[1]));
+        if (!isset(HV_NEED_KINDS[$key])) {
+            if (!in_array($key, HV_NEED_OTHER_KEYS, true) && !str_contains($key, ' ')) {
+                $unread[] = "beat {$beat}: `{$key}:` is not read (keys read: products, categories, facets, blocks, strings, imagery)";
+            }
+            continue;
+        }
+        $value = trim($m[2]);
+        $parts = preg_match_all('/["“]([^"”]+)["”]/u', $value, $q) > 0 ? $q[1] : preg_split('/[,;]/', $value);
+        foreach ($parts as $part) {
+            $part = trim((string) $part, " \t\"'`*_");
+            if ($part !== '') {
+                $items[HV_NEED_KINDS[$key]][] = [$beat, $part];
             }
         }
     }
 
-    return $items;
+    return ['items' => $items, 'unread' => $unread];
+}
+
+/**
+ * The string values of a decoded JSON tree, by field name (a list element has the name of its list).
+ *
+ * @return list<array{0: string, 1: string}> [field, value]
+ */
+function hv_values(mixed $node, string $field = ''): array
+{
+    if (is_array($node)) {
+        $out = [];
+        foreach ($node as $key => $child) {
+            $out = array_merge($out, hv_values($child, is_string($key) ? $key : $field));
+        }
+
+        return $out;
+    }
+
+    return is_string($node) || is_int($node) || is_float($node) ? [[$field, (string) $node]] : [];
+}
+
+/** The "what" of an image name: without the extension, the `_<W>x<H>` size, a ratio and an `NN-` folder prefix. */
+function hv_image_what(string $name): string
+{
+    $name = (string) preg_replace('/\.[a-z0-9]{2,4}$/i', '', basename($name));
+    $name = (string) preg_replace(['/^\d+-/', '/[_ -]?\d+x\d+\b/i', '/\b\d+(\.\d+)?:\d+(\.\d+)?\b/'], '', $name);
+
+    return hv_flat($name);
+}
+
+/**
+ * The values a need item is compared with, per kind, each flattened (lower case, letters and digits):
+ * product — the name, title, key or SKU of a product record; category — a category name, key, title or
+ * path, or an element of a category path list; facet — any value of a product record; block — a phrase
+ * (whole words) of any value of a product or category record or a manifest line; image — the "what" of
+ * a selected file, folder or manifest file.
+ *
+ * @return array<string, list<string>>
+ */
+function hv_candidates(string $root): array
+{
+    $products = hv_values(json_decode((string) @file_get_contents("{$root}/out/products.json"), true));
+    $categories = hv_values(json_decode((string) @file_get_contents("{$root}/out/categories.json"), true));
+    $nameFields = ['name', 'title', 'key', 'sku', 'abstractsku', 'abstract_sku', 'concretesku', 'concrete_sku', 'id'];
+    $pick = static fn (array $values, array $fields): array => array_map(static fn (array $v): string => hv_flat($v[1]), array_values(array_filter($values, static fn (array $v): bool => in_array(strtolower($v[0]), $fields, true))));
+    $c = [
+        'product' => $pick($products, $nameFields),
+        'category' => array_merge($pick($categories, array_merge($nameFields, ['path', ''])), array_map(static fn (array $v): string => hv_flat(str_replace('/', ' ', $v[1])), array_filter($categories, static fn (array $v): bool => strtolower($v[0]) === 'path'))),
+        'facet' => array_map(static fn (array $v): string => hv_flat($v[1]), $products),
+        'block' => array_map(static fn (array $v): string => ' ' . hv_flat($v[1]) . ' ', array_merge($products, $categories)),
+        'image' => [],
+    ];
+    foreach (hv_read_csv("{$root}/out/editorial/manifest.csv") as $row) {
+        $c['block'][] = ' ' . hv_flat(implode(' ', $row)) . ' ';
+        $c['image'][] = hv_image_what((string) ($row['file'] ?? reset($row)));
+    }
+    foreach (glob("{$root}/out/editorial/selected/*", GLOB_ONLYDIR) ?: [] as $dir) {
+        $c['image'][] = hv_image_what(basename($dir));
+        foreach (hv_read_csv($dir . '/index.csv') as $row) {
+            $c['image'][] = hv_image_what((string) ($row['file'] ?? reset($row)));
+        }
+        foreach (glob($dir . '/*') ?: [] as $file) {
+            basename($file) !== 'index.csv' && $c['image'][] = hv_image_what($file);
+        }
+    }
+
+    return array_map(static fn (array $l): array => array_values(array_unique(array_filter($l, static fn (string $v): bool => trim($v) !== ''))), $c);
+}
+
+function hv_covered(string $kind, string $item, array $candidates): bool
+{
+    $needle = $kind === 'image' ? hv_image_what($item) : hv_flat($item);
+    if ($needle === '') {
+        return false;
+    }
+    if ($kind === 'block') {
+        return array_filter($candidates['block'], static fn (string $v): bool => str_contains($v, " {$needle} ")) !== [];
+    }
+
+    return in_array($needle, $candidates[$kind] ?? [], true);
+}
+
+/**
+ * The names of the README `## Gaps` lines (heading in any case): the text of a list line before its
+ * first `:`, split on `,` and `;`, each flattened.
+ *
+ * @return list<string>
+ */
+function hv_gap_names(string $readme): array
+{
+    if (!preg_match('/^##\s+gaps\b[^\n]*\n(.*?)(?=^## |\z)/msi', $readme, $m)) {
+        return [];
+    }
+    $names = [];
+    foreach (preg_split('/\R/', $m[1]) ?: [] as $line) {
+        if (!preg_match('/^\s*[-*+]\s+(.+)$/', $line, $l)) {
+            continue;
+        }
+        $name = str_contains($l[1], ':') ? substr($l[1], 0, (int) strpos($l[1], ':')) : $l[1];
+        foreach (preg_split('/[,;]/', $name) ?: [] as $part) {
+            $part = hv_flat($part);
+            $part !== '' && $names[] = $part;
+        }
+    }
+
+    return $names;
 }
 
 function hv_mode_verify(string $root, string $needsFile): int
@@ -1317,41 +1449,31 @@ function hv_mode_verify(string $root, string $needsFile): int
     if (!is_dir("{$root}/out")) {
         return hv_fail("no out/ folder in {$root}: run the harvest first");
     }
-    $items = hv_needs_items((string) file_get_contents($path));
+    ['items' => $items, 'unread' => $unread] = hv_needs_items((string) file_get_contents($path));
     if ($items === []) {
-        return hv_fail("no items in `## Needs` of {$needsFile}: expected `### <id>` beats with products:, categories:, facets:, blocks: or imagery: lines");
+        return hv_fail("no items in `## Needs` of {$needsFile}: expected `### <id>` beats with products:, categories:, facets:, blocks: or imagery: lines" . ($unread !== [] ? '; ' . implode('; ', array_slice($unread, 0, 3)) : ''));
     }
-    $hay = '';
-    foreach (['out/products.json', 'out/categories.json', 'out/editorial/manifest.csv'] as $file) {
-        $hay .= ' ' . hv_flat((string) @file_get_contents("{$root}/{$file}"));
-    }
-    foreach (glob("{$root}/out/editorial/selected/*", GLOB_ONLYDIR) ?: [] as $dir) {
-        $hay .= ' ' . hv_flat(basename($dir)) . ' ' . hv_flat((string) @file_get_contents($dir . '/index.csv'));
-    }
-    $gaps = '';
-    if (preg_match('/^## Gaps[^\n]*\n(.*?)(?=^## |\z)/ms', (string) @file_get_contents("{$root}/README.md"), $m)) {
-        $gaps = hv_flat($m[1]);
-    }
+    $candidates = hv_candidates($root);
+    $gaps = hv_gap_names((string) @file_get_contents("{$root}/README.md"));
     $total = 0;
     $gap = 0;
     $missing = [];
     $perKind = [];
     foreach ($items as $kind => $list) {
         foreach ($list as [$beat, $item]) {
-            $needle = hv_flat($item);
             $total++;
             $perKind[$kind] = ($perKind[$kind] ?? 0) + 1;
-            if ($needle !== '' && str_contains($hay, $needle)) {
+            if (hv_covered($kind, $item, $candidates)) {
                 continue;
             }
-            if ($needle !== '' && str_contains($gaps, $needle)) {
+            if (in_array(hv_flat($item), $gaps, true) || ($kind === 'image' && in_array(hv_image_what($item), $gaps, true))) {
                 $gap++;
                 continue;
             }
             $missing[] = "{$kind} (beat {$beat}): {$item}";
         }
     }
-    hv_write($root, 'out/coverage-check.txt', ($missing === [] ? "all items covered\n" : implode("\n", $missing) . "\n"));
+    hv_write($root, 'out/coverage-check.txt', ($missing === [] ? "all items covered\n" : implode("\n", $missing) . "\n") . ($unread !== [] ? implode("\n", $unread) . "\n" : ''));
     $lines = [sprintf('verify: %d need item(s) (%s): %d covered, %d on the gap list, %d uncovered', $total, implode(', ', array_map(static fn ($k, $v) => "{$v} {$k}", array_keys($perKind), $perKind)), $total - $gap - count($missing), $gap, count($missing))];
     foreach (array_slice($missing, 0, 8) as $line) {
         $lines[] = '  uncovered ' . $line;
@@ -1359,9 +1481,12 @@ function hv_mode_verify(string $root, string $needsFile): int
     if (count($missing) > 8) {
         $lines[] = '  … ' . (count($missing) - 8) . ' more: out/coverage-check.txt';
     }
+    foreach (array_slice($unread, 0, 3) as $line) {
+        $lines[] = '  not read: ' . $line;
+    }
     hv_print($lines);
 
-    return $missing === [] ? 0 : 1;
+    return $missing === [] && $unread === [] ? 0 : 1;
 }
 
 // --- main ------------------------------------------------------------------------------------------

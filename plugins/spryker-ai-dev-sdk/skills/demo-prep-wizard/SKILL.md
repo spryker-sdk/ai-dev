@@ -198,7 +198,9 @@ Delegate to `harvest-source-materials`, driven by the phase-2 needs list and the
 both; take back its coverage record and its gap list.
 
 **Gate:** `php $WZ/wizard-step.php done harvest-source-materials` runs `harvest.php verify` against the
-phase-2 list: every product, category, facet, block and image is in the harvest or on the README gap list.
+phase-2 list: every product, category, facet, block and image is in the harvest or on the README gap list,
+compared as whole values (`harvest-source-materials/references/verify-and-close.md`). Write an `imagery:` item as
+the `<what>` that `harvest.php select --as` gets, a ratio may follow.
 Exit 0 `done`; exit 1 the row stays `in-progress` and names the uncovered items. A gap is carried forward named; it
 is never closed by substitution.
 

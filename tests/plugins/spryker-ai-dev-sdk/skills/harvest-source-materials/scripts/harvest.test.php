@@ -330,6 +330,46 @@ file_put_contents($vCwd . '/.ai-dev/demo-prep.md', "## Needs\nno beats\n");
 [$code] = run($vCwd, ['verify', '--root', $vRoot], null);
 check('verify: a needs list with no items -> exit 2', $code === 2);
 
+$needs = static fn (string $body) => file_put_contents($vCwd . '/.ai-dev/demo-prep.md', "## Needs\n### B1 — x\n" . $body . "\n");
+$hv = $tmp . '/verify-exact';
+@mkdir($hv . '/out/editorial/selected/01-home', 0777, true);
+file_put_contents($hv . '/out/products.json', '[{"key":"J100","name":"Trail Runner Kids","url":"https://shop.example/trail-runner-kids","categoryPath":"Shoes > Kids"}]');
+file_put_contents($hv . '/out/categories.json', '[{"name":"Kids shoes","path":"shoes/kids"}]');
+foreach (["products: Trail Runner\ncategories: Shoes", "products: Kids", "facets: name", "categories: Kids"] as $body) {
+    $needs($body);
+    [$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
+    check('verify: a part of a value or a JSON key is not covered (' . str_replace("\n", ' / ', $body) . ')', $code === 1 && str_contains($out, '0 covered'));
+}
+$needs("products: Trail Runner Kids, J100\ncategories: Kids shoes, shoes/kids\nfacets: Shoes > Kids");
+[$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: whole values of name, key, category name and path, and a product value as facet are covered', $code === 0 && str_contains($out, '5 covered'));
+$needs("products: Trail Runner Kids\n**categories:** Hiking boots");
+[$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: a bold key `**categories:**` is read and its item checked', $code === 1 && str_contains($out, 'uncovered category (beat B1): Hiking boots'));
+$needs("- **products**: Hiking boots");
+[$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: a bold list key `- **products**:` is read', $code === 1 && str_contains($out, 'uncovered product (beat B1): Hiking boots'));
+$needs("products: Trail Runner Kids\nprodcts: Hiking boots");
+[$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: a key line that is not read is named and fails', $code === 1 && str_contains($out, 'not read: beat B1: `prodcts:`'));
+file_put_contents($hv . '/README.md', "# Harvest\n\n## gaps\n- Hiking boots: not on the source site\n");
+$needs("products: Hiking boots");
+[$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: a lower-case `## gaps` heading is read', $code === 0 && str_contains($out, '1 on the gap list'));
+$needs("products: Hiking");
+[$code] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: a part of a gap name is not on the gap list', $code === 1);
+file_put_contents($hv . '/out/editorial/selected/01-home/index.csv', "file,url\nhero_1600x900.jpg,https://x/hero.jpg\n");
+$needs("imagery: hero 16:9");
+[$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: an image need with a ratio is compared by its what part', $code === 0);
+$needs("imagery: hero banner 16:9");
+[$code] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: an image need whose what differs from the selected file is uncovered', $code === 1);
+file_put_contents($vCwd . '/.ai-dev/demo-prep.md', "## Needs\n### B1: x\nproducts: Trail Runner Kids\n");
+[$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: the beat id without a trailing colon', $code === 0 && is_file($hv . '/out/coverage-check.txt'));
+
 echo "the script itself\n";
 $script = (string) file_get_contents(SCRIPT_DIR . '/harvest.php');
 check('the test seam is named in the script header', str_contains($script, 'SPRYKER_HARVEST_HTTP'));
