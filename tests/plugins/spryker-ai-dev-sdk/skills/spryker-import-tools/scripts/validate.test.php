@@ -1622,6 +1622,10 @@ $w('tf/content_banner.csv', $BH . "\nbr-1,B,D,T,Big sale,Saldi,S,Now,Ora,/i.jpg,
 $w('tf/cms_page.csv', "url.it_IT,url.en_US,name.it_IT,name.en_US\n/it/t,/en/t,Termini,Terms\n");
 [$tf, $tfc] = $cli('translation-done --locale it_IT --from en_US tf');
 check('translation-done: a file with <base>.it_IT but no <base>.en_US column is a finding (not compared)', $tfc === 2 && in_array('navigation_node.csv', array_map(static fn (array $f): string => basename($f['file']), $tf['findings']), true) && str_contains(json_encode($tf['findings']), 'not compared'));
+// translation-targets recheck: link labels are display text
+$w('tt3/misc.csv', "id,link_text.de_DE,placeholder.link_title.de_DE,placeholder.linkText.de_DE,placeholder.link.de_DE\n1,a,b,c,/de/x\n");
+[$tt3] = $cli('translation-targets --locale de_DE tt3/misc.csv');
+check('translation-targets: link_text and link_title are translate, link is never', in_array('misc.csv:link_text.de_DE', $ttCols($tt3['translate']), true) && in_array('misc.csv:placeholder.link_title.de_DE', $ttCols($tt3['translate']), true) && in_array('misc.csv:placeholder.link.de_DE', $ttCols($tt3['never']), true));
 
 $tmpIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($tmpIt as $entry) {

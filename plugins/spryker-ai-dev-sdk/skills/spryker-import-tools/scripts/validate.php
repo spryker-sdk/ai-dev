@@ -2931,6 +2931,9 @@ function validate_locale_coverage(string $ymlPath, string $baseDir, array $local
  */
 function validate_translation_skip_base(string $base): bool
 {
+    if (preg_match('/(^|[._-])link[_-]?(?:text|title|label)$/i', $base) === 1) {
+        return false; // a link label is display text
+    }
     if (preg_match('/(^|\.)is_[a-z_]+$/i', $base) === 1) {
         return true; // a boolean flag such as is_searchable.<locale>
     }
