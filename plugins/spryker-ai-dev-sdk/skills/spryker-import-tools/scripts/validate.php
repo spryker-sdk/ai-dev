@@ -4111,6 +4111,11 @@ function validate_cli(array $argv): int
             case 'inventory':
                 $file = $opts['_pos'][0] ?? '';
                 $base = $opts['base'] ?? '.';
+                if ($file === '' && is_string($opts['classify'] ?? null) && preg_match('/\.ya?ml$/i', $opts['classify']) === 1) {
+                    // `inventory --classify <manifest>`: the value is the manifest, the evidence file is the default.
+                    $file = $opts['classify'];
+                    $opts['classify'] = '';
+                }
                 if ($file === '') {
                     $found = validate_discover_manifests($base);
                     $file = $found[0] ?? '';
@@ -5042,9 +5047,12 @@ evidence file) and classifies `project` / `generic-plumbing` / `demo-leftover` b
 cells show, for example, another vertical's demo assets ("Example Asset A") that are still imported under a
 green `gate --strict`. Not a gate, by design: project-data closes on the classified inventory, not on a green
 gate alone. `--classify [<evidence.md>]` (default `.ai-dev/evidence/project-data.md`) checks that record:
-every source needs a line that holds the source path followed by one class word (`project`, `generic-plumbing`
-or `demo-leftover`), and a source classified `demo-leftover` is a finding while it is still in the manifest;
-exit 2 on a finding.
+every source needs a line that holds the source path as the inventory prints it (the path from the project root,
+for example `data/import/common/common/glossary.csv`, not the file name alone) and its class: a table row
+`| <path> | <class> |` whose class cell starts with the class word, or a list line `<path> — <class>` (`:`, `-`,
+`—` or `->` between). The class word is `project`, `generic-plumbing` or `demo-leftover`; a cell or line with a
+`?` is no class. A source classified `demo-leftover` is a finding while it is still in the manifest; exit 2 on a
+finding. `--classify <manifest.yml>` reads the manifest and the default evidence file.
 
 Example / flag note: `sku-coverage` / `inventory` take a manifest yml, like `preflight` — `validate
 sku-coverage data/import/local/full_EU.yml --base .` after every product add; `validate inventory
@@ -5873,12 +5881,28 @@ function validate_inventory_classes(array $inventory, string $evidence): array
 {
     $findings = [];
     $lines = explode("\n", $evidence);
+    $classWord = '(project|generic-plumbing|demo-leftover)(?![\w-])';
     foreach ($inventory as $row) {
         $source = (string) $row['source'];
         $class = null;
         foreach ($lines as $line) {
             $at = strpos($line, $source);
-            if ($at !== false && preg_match('/\b(project|generic-plumbing|demo-leftover)\b/', substr($line, $at + strlen($source)), $m) === 1) {
+            if ($at === false || preg_match('~^[\w./-]~', substr($line, $at + strlen($source), 1)) === 1 || ($at > 0 && preg_match('~[\w.-]$~', substr($line, 0, $at)) === 1 && !str_ends_with(substr($line, 0, $at), './'))) {
+                continue;
+            }
+            $rest = substr($line, $at + strlen($source));
+            if (str_contains($line, '|')) {
+                // A table row: the class is the first cell after the path cell, and it starts with the class word.
+                $cells = array_map('trim', explode('|', $rest));
+                array_shift($cells);
+                $cell = trim((string) (array_values(array_filter($cells, static fn (string $c): bool => $c !== ''))[0] ?? ''), " `*");
+                if (!str_contains($cell, '?') && preg_match('/^' . $classWord . '/', $cell, $m) === 1) {
+                    $class = $m[1];
+                }
+                continue;
+            }
+            // A list line: the path, a separator, then the class word.
+            if (!str_contains($rest, '?') && preg_match('/^[`*]*\s*(?:[:=—–-]+|->)?\s*[`*]*' . $classWord . '/u', $rest, $m) === 1) {
                 $class = $m[1];
             }
         }
