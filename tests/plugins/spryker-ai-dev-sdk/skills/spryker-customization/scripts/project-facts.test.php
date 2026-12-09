@@ -68,4 +68,21 @@ $code = pf_namespace($sym);
 ob_end_clean();
 check('a .ai-dev symlink out of the project is refused', $code === 2 && !is_file($outside . '/namespace-resolution.md'));
 
+// recheck: appended and conditional assignments, a file symlink
+[$code, $out] = $facts("<?php\n\$config[KernelConstants::PROJECT_NAMESPACES] = ['Pyz'];\n\$config[KernelConstants::PROJECT_NAMESPACES][] = 'Acme';\n", ['Pyz', 'Acme']);
+check('an appended name is in the list', $code === 0 && str_contains($out, "['Pyz', 'Acme']"));
+[$code, $out] = $facts("<?php\n\$config[KernelConstants::PROJECT_NAMESPACES] = ['Acme', 'Pyz'];\nif (getenv('X')) {\n    \$config[KernelConstants::PROJECT_NAMESPACES] = ['Pyz'];\n}\n");
+check('an assignment inside an if is exit 1 with its line', $code === 1 && str_contains($out, 'line 4') && str_contains($out, 'src/Pyz/'));
+[$code, $out] = $facts("<?php\n\$config[KernelConstants::PROJECT_NAMESPACES] = array('Acme', 'Pyz');\n\$x = \$config[KernelConstants::PROJECT_NAMESPACES] ?? [];\n");
+check('array() form and a later read of the list are read', $code === 0 && str_contains($out, 'src/Acme/'));
+$fl = sys_get_temp_dir() . '/facts-test-' . bin2hex(random_bytes(4));
+put($fl . '/config/Shared/config_default.php', "<?php\n");
+mkdir($fl . '/.ai-dev');
+put($fl . '-out/ns.md', 'outside');
+symlink($fl . '-out/ns.md', $fl . '/.ai-dev/namespace-resolution.md');
+ob_start();
+$code = pf_namespace($fl);
+ob_end_clean();
+check('a namespace-resolution.md symlink out of the project is refused', $code === 2 && file_get_contents($fl . '-out/ns.md') === 'outside');
+
 exit($failures === 0 ? 0 : 1);
