@@ -110,6 +110,10 @@ jobs:
 
             - name: Demo handover report check
               run: php tests/plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/scripts/handover-check.test.php
+            - name: Demo facts
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/scripts/demo-facts.test.php
+            - name: Upgrade scripts
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/upgrade-scripts.test.php
 
             - name: Debug instrumentation cleanup check
               run: php tests/plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/scripts/ai-debug-cleanup.test.php

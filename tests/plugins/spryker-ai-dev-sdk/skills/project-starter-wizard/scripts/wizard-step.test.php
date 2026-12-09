@@ -238,6 +238,28 @@ check('demo-run-sheet with the report: done, every row closed', $code === 0 && s
 [$code, $out] = step($d, ['resume', '--state', 'demo']);
 check('resume --state demo: nothing open', $code === 0 && str_contains($out, 'nothing open'));
 
+// --- close and the harvest coverage gate ---
+$hr = $tmp . '/demo-harvest';
+mkdir($hr . '/out', 0777, true);
+file_put_contents($hr . '/out/products.json', '[{"name":"Alpha"}]');
+file_put_contents($hr . '/out/categories.json', '[]');
+file_put_contents($hr . '/README.md', "## Gaps\n- none\n");
+file_put_contents($d . '/.ai-dev/demo-prep.md', (string) file_get_contents($d . '/.ai-dev/demo-prep.md') . "\n## Needs\n\n### B1 — x\nproducts: Alpha\n");
+[$code, $out] = step($d, ['close']);
+check('close without a harvest_root: exit 1, line 4 NOT MET, the other three OK', $code === 1 && str_contains($out, '4. The material recorded with its coverage: NOT MET') && str_contains($out, '1. Every beat rehearsed: OK') && str_contains($out, '3. The handover report produced: OK') && str_contains($out, 'NOT prepared'));
+file_put_contents($d . '/.ai-dev/demo-prep.md', preg_replace('/\A---\n/', "---\nharvest_root: " . $hr . "\n", (string) file_get_contents($d . '/.ai-dev/demo-prep.md'), 1));
+[$code, $out] = step($d, ['close']);
+check('close with every line met: exit 0, "Prepared", evidence file written', $code === 0 && str_contains($out, 'Prepared: all four lines hold') && is_file($d . '/.ai-dev/evidence/close.md'));
+file_put_contents($hr . '/out/products.json', '[{"name":"Beta"}]');
+[$code, $out] = step($d, ['close']);
+check('close with a needs item missing from the harvest: exit 1, line 4 NOT MET', $code === 1 && str_contains($out, '4. The material recorded with its coverage: NOT MET'));
+file_put_contents($d . '/.ai-dev/demo-prep.md', str_replace('| 4 | harvest-source-materials | done |', '| 4 | harvest-source-materials | pending |', (string) file_get_contents($d . '/.ai-dev/demo-prep.md')));
+[$code, $out] = step($d, ['done', 'harvest-source-materials']);
+check('done harvest-source-materials: an uncovered need keeps the row in-progress', $code === 1 && str_contains($out, 'harvest coverage'));
+file_put_contents($hr . '/out/products.json', '[{"name":"Alpha"}]');
+[$code, $out] = step($d, ['done', 'harvest-source-materials']);
+check('done harvest-source-materials: all needs covered -> done', $code === 0);
+
 // --- errors ---
 [$code, $out] = step($d, ['done', 'no-such-step']);
 check('a step in no state file: exit 2, the rows listed', $code === 2 && str_contains($out, 'has no row `no-such-step`') && str_contains($out, 'define-stores'));

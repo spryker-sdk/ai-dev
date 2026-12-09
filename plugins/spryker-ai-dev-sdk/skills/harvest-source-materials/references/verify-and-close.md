@@ -1,5 +1,7 @@
 # harvest-source-materials — verify and close
 
+Run `php harvest.php verify --root <harvest-root>` (the demo-prep wizard runs it through `wizard-step.php done`): exit 0 every item of the needs list is harvested or on the README `## Gaps` list; exit 1 names the uncovered items (`out/coverage-check.txt`).
+
 Confirm each, in one line each:
 
 - [ ] Every fetched thing appears on the confirmed fetch list, and the fetch list cites a demo

@@ -309,6 +309,27 @@ file_put_contents("{$bad}/harvest.json", '{"source": {"base_url": "ftp://x"}}');
 [$code] = run($clone, ['run', '--root', $bad], $http);
 check('a base_url that is not http(s): exit 2', $code === 2);
 
+echo "verify\n";
+$vRoot = $tmp . '/verify-root';
+$vCwd = $tmp . '/verify-cwd';
+@mkdir($vRoot . '/out/editorial/selected/01-hero', 0777, true);
+@mkdir($vCwd . '/.ai-dev', 0777, true);
+file_put_contents($vRoot . '/out/products.json', '[{"name":"Trail Runner Pro","colourName":"Red"}]');
+file_put_contents($vRoot . '/out/categories.json', '[["Shoes","Running"]]');
+file_put_contents($vRoot . '/out/editorial/manifest.csv', "file,page,url\nhero.jpg,home,https://x/hero.jpg\n");
+file_put_contents($vRoot . '/out/editorial/selected/01-hero/index.csv', "file,url\nhero-banner_1200x400.jpg,https://x/hero.jpg\n");
+file_put_contents($vRoot . '/README.md', "# Harvest\n\n## Gaps\n- Blue colour of Trail Runner Pro: the source has only red.\n\n## Coverage\nx\n");
+file_put_contents($vCwd . '/.ai-dev/demo-prep.md', "## Needs\n### B1 — Show a runner\nproducts: Trail Runner Pro\ncategories: Running\nfacets: Red\nblocks: \"Run further\"\nimagery: hero-banner\n\n## Decision log\n");
+file_put_contents($vRoot . '/out/products.json', '[{"name":"Trail Runner Pro","colourName":"Red","copy":"Run further"}]');
+[$code, $out] = run($vCwd, ['verify', '--root', $vRoot], null);
+check('verify: product, category, facet, block and image all in the harvest -> exit 0', $code === 0 && str_contains($out, '5 need item(s)') && str_contains($out, '0 uncovered'));
+file_put_contents($vCwd . '/.ai-dev/demo-prep.md', "## Needs\n### B1 — Show a runner\nproducts: Trail Runner Pro, Blue colour of Trail Runner Pro, Summer Sandal\ncategories: Running, Sandals\n");
+[$code, $out] = run($vCwd, ['verify', '--root', $vRoot], null);
+check('verify: an item on the gap list is covered; items in neither place are named, exit 1', $code === 1 && str_contains($out, '1 on the gap list') && str_contains($out, 'uncovered product (beat B1): Summer Sandal') && str_contains($out, 'uncovered category (beat B1): Sandals') && is_file($vRoot . '/out/coverage-check.txt'));
+file_put_contents($vCwd . '/.ai-dev/demo-prep.md', "## Needs\nno beats\n");
+[$code] = run($vCwd, ['verify', '--root', $vRoot], null);
+check('verify: a needs list with no items -> exit 2', $code === 2);
+
 echo "the script itself\n";
 $script = (string) file_get_contents(SCRIPT_DIR . '/harvest.php');
 check('the test seam is named in the script header', str_contains($script, 'SPRYKER_HARVEST_HTTP'));

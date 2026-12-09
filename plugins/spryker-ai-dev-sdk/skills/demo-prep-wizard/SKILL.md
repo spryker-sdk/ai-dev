@@ -197,8 +197,9 @@ first means fetching without the ratios and then fetching again.
 Delegate to `harvest-source-materials`, driven by the phase-2 needs list and the phase-3 spec. Hand it
 both; take back its coverage record and its gap list.
 
-**Gate:** the harvest's coverage record read against the phase-2 list, line by line — every product,
-category, facet, block and image either covered or on the gap list. A gap is carried forward named; it
+**Gate:** `php $WZ/wizard-step.php done harvest-source-materials` runs `harvest.php verify` against the
+phase-2 list: every product, category, facet, block and image is in the harvest or on the README gap list.
+Exit 0 `done`; exit 1 the row stays `in-progress` and names the uncovered items. A gap is carried forward named; it
 is never closed by substitution.
 
 ### 5 · Build
@@ -338,7 +339,8 @@ harvesting, design or data mechanics.**
 
 ## What "prepared" means
 
-The closing checklist. State each line at the close, with its evidence:
+The closing checklist. Run `php $WZ/wizard-step.php close`: it checks the four lines, prints each with its
+evidence and writes `.ai-dev/evidence/close.md`. Exit 0: say "prepared". Exit 1: report what is left as it is.
 
 - [ ] **Every beat rehearsed** — walked end to end in the browser as the persona it names, logged-in
       paths delegated to `spryker-verifier`, pass/gap recorded per beat in `.ai-dev/rehearsal.md`.

@@ -61,6 +61,13 @@ your doc"). Never print the report into chat as the deliverable.
 | Status of a demo point | the rehearsal (`.ai-dev/rehearsal.md`) and the tests in § 3 | a status from memory, or "built" taken as "tested" |
 | How each part is built | the project's changes against the demoshop it started from (`git diff`), the decision log in `.ai-dev/demo-prep.md`, and the records of the build steps | a guess from the feature name |
 
+**Run `demo-facts.php` for these four facts** (`<skill-dir>/scripts/demo-facts.php`; `--help` lists the flags):
+
+- `hosts [--deploy-file <f>] [--region <r>]` — the absolute URLs of the storefront per store, Back Office, Merchant Portal and Glue.
+- `products --sku <a,b> --store <S> --currency <C>`, `categories --key <k> --locale <l>` and `accounts --email <e,e>` read the database, so copy the script to `.ai-dev/` and run it as `docker/sdk cli php .ai-dev/demo-facts.php <mode> …`. They print the URL from `spy_url`, the gross price, the stock per warehouse per concrete, and the roles with their permission keys; `place-order MISSING` marks an account that cannot check out. No password is printed.
+- Exit 0: every fact found. Exit 1: a fact is missing (named in the last line, full list in `.ai-dev/demo-facts/<mode>.json`). Exit 2: usage or no database.
+- Write the printed values into the report; do not retype or correct them. A cloud URL the person named overrides `hosts`.
+
 **The host is required and is not asked for.** A demo environment host lives in the deploy file for
 that environment; read it. If the demo runs on a cloud/staging env the person named, that URL wins
 over anything local — but it is still read from what they gave, not guessed.

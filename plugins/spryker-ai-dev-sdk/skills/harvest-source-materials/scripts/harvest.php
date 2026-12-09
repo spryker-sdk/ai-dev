@@ -11,6 +11,7 @@
  *   php harvest.php init --root <dir> --base-url <url> [--customer <name>]   (or --customer without --root)
  *   php harvest.php run --root <dir> [--export-only]
  *   php harvest.php select --root <dir> --file editorial/<file> --beat <NN-slug> --as <what> [--force]
+ *   php harvest.php verify --root <dir> [--needs .ai-dev/demo-prep.md]
  *
  * The harvest root is beside the project clone, never inside it: the script refuses a root inside the
  * working folder when that folder is a project (composer.json), and a root under a public/ folder. It
@@ -54,6 +55,7 @@ Usage:
   php harvest.php init --customer <name> --base-url <url>      (root: <parent of the project>/<customer>-harvest/)
   php harvest.php run --root <dir> [--export-only]
   php harvest.php select --root <dir> --file editorial/<file> --beat <NN-slug> --as <what> [--force]
+  php harvest.php verify --root <dir> [--needs .ai-dev/demo-prep.md]
 
 init    creates the harvest root and writes harvest.json (configuration), source.php (the adapter that
         reads this source's pages), README.md and fetch-list.md from the skill's templates. An existing
@@ -73,6 +75,14 @@ run     reads harvest.json and source.php and fetches: the listings (pages up to
         out/products.json and out/coverage.json without the network.
 select  copies one editorial file to out/editorial/selected/<NN-slug>/<what>_<W>x<H>.<ext> and appends
         it to that folder's index.csv with its page and source URL from manifest.csv.
+verify  reads the needs list (`## Needs` of --needs, default .ai-dev/demo-prep.md: each `### <id>`
+        beat with `products:`, `categories:`, `facets:`, `blocks:`/`strings:` and `imagery:` lines,
+        items split on `,` and `;`) and checks that each item is in out/products.json,
+        out/categories.json, out/editorial/manifest.csv, a selected/<beat>/ folder name or index.csv,
+        or is named in a line of the README `## Gaps` section (compared in lower case, letters and
+        digits only). Prints the counts and the first uncovered items; the full list is
+        out/coverage-check.txt. Exit 0 every item covered or on the gap list, 1 uncovered items,
+        2 no needs list, no items or no out/ folder.
 
 URLs in harvest.json: a full http(s) URL is used as it is; listing slugs, hero_urls and editorial pages
 are paths below source.base_url + source.storefront, brand URLs paths below source.base_url.
@@ -89,7 +99,7 @@ a public/ folder. The script writes only inside the root.
 
 Output: at most 12 lines; the detail is out/report.md, the full log harvest.log.
 
-Exit codes: 0 good; 1 anomalies, or a refused select; 2 the script could not run.
+Exit codes: 0 good; 1 anomalies, a refused select, or uncovered items in verify; 2 the script could not run.
 
 HELP;
 
@@ -1259,6 +1269,101 @@ function hv_mode_select(string $root, ?string $file, ?string $beat, ?string $as,
     return 0;
 }
 
+// --- verify ----------------------------------------------------------------------------------------
+
+function hv_flat(string $text): string
+{
+    return trim((string) preg_replace('/[^a-z0-9]+/', ' ', mb_strtolower($text)));
+}
+
+/**
+ * The needs-list items: kind => list of [beat, item].
+ *
+ * @return array<string, list<array{0: string, 1: string}>>
+ */
+function hv_needs_items(string $markdown): array
+{
+    $kinds = ['products' => 'product', 'categories' => 'category', 'facets' => 'facet', 'blocks' => 'block', 'strings' => 'block', 'imagery' => 'image'];
+    $items = [];
+    $in = false;
+    $beat = '';
+    foreach (preg_split('/\R/', $markdown) ?: [] as $line) {
+        if (preg_match('/^## (.+)$/', $line, $m)) {
+            $in = strcasecmp(trim($m[1]), 'Needs') === 0;
+        } elseif ($in && preg_match('/^### (\S+)/u', $line, $m)) {
+            $beat = $m[1];
+        } elseif ($in && $beat !== '' && preg_match('/^\s*[-*]?\s*([A-Za-z_]+)\s*:\s*(.+)$/', $line, $m) && isset($kinds[strtolower($m[1])])) {
+            $value = trim($m[2]);
+            $parts = preg_match_all('/["“]([^"”]+)["”]/u', $value, $q) > 0 ? $q[1] : preg_split('/[,;]/', $value);
+            foreach ($parts as $part) {
+                $part = trim((string) $part, " \t\"'`*");
+                if ($part !== '') {
+                    $items[$kinds[strtolower($m[1])]][] = [$beat, $part];
+                }
+            }
+        }
+    }
+
+    return $items;
+}
+
+function hv_mode_verify(string $root, string $needsFile): int
+{
+    $cwd = (string) realpath((string) getcwd());
+    $path = str_starts_with($needsFile, '/') ? $needsFile : $cwd . '/' . $needsFile;
+    if (!is_file($path)) {
+        return hv_fail("no needs file {$needsFile}");
+    }
+    if (!is_dir("{$root}/out")) {
+        return hv_fail("no out/ folder in {$root}: run the harvest first");
+    }
+    $items = hv_needs_items((string) file_get_contents($path));
+    if ($items === []) {
+        return hv_fail("no items in `## Needs` of {$needsFile}: expected `### <id>` beats with products:, categories:, facets:, blocks: or imagery: lines");
+    }
+    $hay = '';
+    foreach (['out/products.json', 'out/categories.json', 'out/editorial/manifest.csv'] as $file) {
+        $hay .= ' ' . hv_flat((string) @file_get_contents("{$root}/{$file}"));
+    }
+    foreach (glob("{$root}/out/editorial/selected/*", GLOB_ONLYDIR) ?: [] as $dir) {
+        $hay .= ' ' . hv_flat(basename($dir)) . ' ' . hv_flat((string) @file_get_contents($dir . '/index.csv'));
+    }
+    $gaps = '';
+    if (preg_match('/^## Gaps[^\n]*\n(.*?)(?=^## |\z)/ms', (string) @file_get_contents("{$root}/README.md"), $m)) {
+        $gaps = hv_flat($m[1]);
+    }
+    $total = 0;
+    $gap = 0;
+    $missing = [];
+    $perKind = [];
+    foreach ($items as $kind => $list) {
+        foreach ($list as [$beat, $item]) {
+            $needle = hv_flat($item);
+            $total++;
+            $perKind[$kind] = ($perKind[$kind] ?? 0) + 1;
+            if ($needle !== '' && str_contains($hay, $needle)) {
+                continue;
+            }
+            if ($needle !== '' && str_contains($gaps, $needle)) {
+                $gap++;
+                continue;
+            }
+            $missing[] = "{$kind} (beat {$beat}): {$item}";
+        }
+    }
+    hv_write($root, 'out/coverage-check.txt', ($missing === [] ? "all items covered\n" : implode("\n", $missing) . "\n"));
+    $lines = [sprintf('verify: %d need item(s) (%s): %d covered, %d on the gap list, %d uncovered', $total, implode(', ', array_map(static fn ($k, $v) => "{$v} {$k}", array_keys($perKind), $perKind)), $total - $gap - count($missing), $gap, count($missing))];
+    foreach (array_slice($missing, 0, 8) as $line) {
+        $lines[] = '  uncovered ' . $line;
+    }
+    if (count($missing) > 8) {
+        $lines[] = '  … ' . (count($missing) - 8) . ' more: out/coverage-check.txt';
+    }
+    hv_print($lines);
+
+    return $missing === [] ? 0 : 1;
+}
+
 // --- main ------------------------------------------------------------------------------------------
 
 /**
@@ -1273,10 +1378,10 @@ function hv_main(array $argv): int
         return $args === [] ? 2 : 0;
     }
     $mode = array_shift($args);
-    if (!in_array($mode, ['init', 'run', 'select'], true)) {
+    if (!in_array($mode, ['init', 'run', 'select', 'verify'], true)) {
         return hv_fail("Unknown mode {$mode}. Run: php harvest.php --help");
     }
-    $o = ['root' => null, 'base-url' => null, 'customer' => null, 'file' => null, 'beat' => null, 'as' => null, 'export-only' => false, 'force' => false];
+    $o = ['root' => null, 'base-url' => null, 'customer' => null, 'file' => null, 'beat' => null, 'as' => null, 'needs' => '.ai-dev/demo-prep.md', 'export-only' => false, 'force' => false];
     for ($i = 0, $n = count($args); $i < $n; $i++) {
         $key = substr($args[$i], 2);
         if (str_starts_with($args[$i], '--') && array_key_exists($key, $o) && is_bool($o[$key])) {
@@ -1295,6 +1400,7 @@ function hv_main(array $argv): int
     return match ($mode) {
         'init' => hv_mode_init($resolved['root'], $o['base-url'], $o['customer']),
         'run' => hv_mode_run($resolved['root'], (bool) $o['export-only']),
+        'verify' => hv_mode_verify($resolved['root'], (string) $o['needs']),
         'select' => hv_mode_select($resolved['root'], $o['file'], $o['beat'], $o['as'], (bool) $o['force']),
     };
 }

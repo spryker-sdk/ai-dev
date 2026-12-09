@@ -1,0 +1,130 @@
+<?php
+
+declare(strict_types=1);
+
+/** Tests for demo-facts.php: a sqlite database with the Spryker tables it reads, a fixture deploy file. No Docker, no network. Run: php tests/plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/scripts/demo-facts.test.php */
+
+const SCRIPT = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/scripts/demo-facts.php';
+
+require SCRIPT;
+
+$failures = 0;
+function check(string $name, bool $ok): void
+{
+    global $failures;
+    echo ($ok ? '  ok   ' : '  FAIL ') . $name . "\n";
+    $failures += $ok ? 0 : 1;
+}
+
+/** @return array{0: int, 1: string} */
+function facts(string $dir, array $args): array
+{
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $dir, ['PATH' => (string)getenv('PATH')]);
+    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return [proc_close($process), (string)$output];
+}
+
+$dir = sys_get_temp_dir() . '/demo-facts-test-' . bin2hex(random_bytes(4));
+mkdir($dir, 0775, true);
+file_put_contents($dir . '/composer.json', '{}');
+
+if (!extension_loaded('pdo_sqlite')) {
+    check('pdo_sqlite available', false);
+    exit(1);
+}
+$pdo = new PDO('sqlite:' . $dir . '/db.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$pdo->exec(<<<'SQL'
+CREATE TABLE spy_product_abstract (id_product_abstract INTEGER, sku TEXT);
+CREATE TABLE spy_product (id_product INTEGER, sku TEXT, fk_product_abstract INTEGER);
+CREATE TABLE spy_locale (id_locale INTEGER, locale_name TEXT);
+CREATE TABLE spy_url (url TEXT, fk_locale INTEGER, fk_resource_product_abstract INTEGER, fk_resource_categorynode INTEGER);
+CREATE TABLE spy_store (id_store INTEGER, name TEXT);
+CREATE TABLE spy_currency (id_currency INTEGER, code TEXT);
+CREATE TABLE spy_price_type (id_price_type INTEGER, name TEXT);
+CREATE TABLE spy_price_product (id_price_product INTEGER, fk_product_abstract INTEGER, fk_product INTEGER, fk_price_type INTEGER);
+CREATE TABLE spy_price_product_store (fk_price_product INTEGER, fk_store INTEGER, fk_currency INTEGER, gross_price INTEGER);
+CREATE TABLE spy_stock (id_stock INTEGER, name TEXT);
+CREATE TABLE spy_stock_product (fk_product INTEGER, fk_stock INTEGER, quantity REAL, is_never_out_of_stock INTEGER);
+CREATE TABLE spy_category (id_category INTEGER, category_key TEXT);
+CREATE TABLE spy_category_node (id_category_node INTEGER, fk_category INTEGER, is_main INTEGER);
+CREATE TABLE spy_customer (id_customer INTEGER, email TEXT);
+CREATE TABLE spy_company (id_company INTEGER, name TEXT);
+CREATE TABLE spy_company_business_unit (id_company_business_unit INTEGER, name TEXT);
+CREATE TABLE spy_company_user (id_company_user INTEGER, fk_customer INTEGER, fk_company INTEGER, fk_company_business_unit INTEGER);
+CREATE TABLE spy_company_role (id_company_role INTEGER, name TEXT);
+CREATE TABLE spy_company_role_to_company_user (fk_company_user INTEGER, fk_company_role INTEGER);
+CREATE TABLE spy_permission (id_permission INTEGER, "key" TEXT);
+CREATE TABLE spy_company_role_to_permission (fk_company_role INTEGER, fk_permission INTEGER);
+INSERT INTO spy_product_abstract VALUES (1, '100'), (2, '200');
+INSERT INTO spy_product VALUES (11, '100_1', 1), (12, '100_2', 1), (21, '200_1', 2);
+INSERT INTO spy_locale VALUES (1, 'en_US');
+INSERT INTO spy_url VALUES ('/en/shirt-100', 1, 1, NULL), ('/en/shoes', 1, NULL, 5), ('/DE/en/hats', 1, NULL, 6);
+INSERT INTO spy_store VALUES (1, 'DE');
+INSERT INTO spy_currency VALUES (1, 'EUR');
+INSERT INTO spy_price_type VALUES (1, 'DEFAULT');
+INSERT INTO spy_price_product VALUES (1, 1, NULL, 1), (2, NULL, 12, 1);
+INSERT INTO spy_price_product_store VALUES (1, 1, 1, 2500), (2, 1, 1, 2700);
+INSERT INTO spy_stock VALUES (1, 'Warehouse1');
+INSERT INTO spy_stock_product VALUES (11, 1, 10, 0), (12, 1, 0, 0);
+INSERT INTO spy_category VALUES (1, 'shoes'), (2, 'hats'), (3, 'ghost');
+INSERT INTO spy_category_node VALUES (5, 1, 1), (6, 2, 1);
+INSERT INTO spy_customer VALUES (1, 'anna@x.test'), (2, 'bob@x.test');
+INSERT INTO spy_company VALUES (1, 'Acme');
+INSERT INTO spy_company_business_unit VALUES (1, 'HQ');
+INSERT INTO spy_company_user VALUES (1, 1, 1, 1), (2, 2, 1, 1);
+INSERT INTO spy_company_role VALUES (1, 'Buyer'), (2, 'Viewer');
+INSERT INTO spy_company_role_to_company_user VALUES (1, 1), (2, 2);
+INSERT INTO spy_permission VALUES (1, 'PlaceOrderPermissionPlugin'), (2, 'SeeCartPermissionPlugin');
+INSERT INTO spy_company_role_to_permission VALUES (1, 1), (1, 2), (2, 2);
+SQL);
+$dsn = ['--dsn', 'sqlite:' . $dir . '/db.sqlite'];
+
+// products
+$result = df2_products($pdo, ['100'], 'DE', 'EUR', 'en_US');
+$byConcrete = array_column($result['rows'], null, 'sku');
+check('products: an abstract SKU expands to its concretes with the URL from spy_url', array_keys($byConcrete) === ['100_1', '100_2'] && $byConcrete['100_1']['url'] === '/en/shirt-100');
+check('products: concrete price wins over the abstract price; abstract price is the fallback', $byConcrete['100_2']['priceGross'] === 27.0 && $byConcrete['100_2']['priceSource'] === 'concrete' && $byConcrete['100_1']['priceGross'] === 25.0 && $byConcrete['100_1']['priceSource'] === 'abstract');
+check('products: stock per warehouse per concrete; zero stock is not in stock', $byConcrete['100_1']['stock'] === ['Warehouse1' => '10'] && $byConcrete['100_1']['inStock'] && !$byConcrete['100_2']['inStock']);
+check('products: a SKU with no URL and no price is named as missing', count(df2_products($pdo, ['200_1'], 'DE', 'EUR', 'en_US')['missing']) === 2 && df2_products($pdo, ['nope'], 'DE', 'EUR', 'en_US')['missing'] === ['nope: no such SKU']);
+[$code, $out] = facts($dir, array_merge(['products', '--sku', '100_1,100_2', '--store', 'DE', '--currency', 'EUR'], $dsn));
+check('products CLI: every fact found -> exit 0, one line per concrete, OUT OF STOCK marked', $code === 0 && str_contains($out, '100_1  /en/shirt-100  25.00 EUR  stock Warehouse1: 10') && str_contains($out, 'OUT OF STOCK') && is_file($dir . '/.ai-dev/demo-facts/products.json'));
+[$code, $out] = facts($dir, array_merge(['products', '--sku', '200_1', '--store', 'DE', '--currency', 'EUR'], $dsn));
+check('products CLI: no URL, no price -> exit 1', $code === 1 && str_contains($out, 'NO URL') && str_contains($out, 'NO PRICE') && str_contains($out, 'MISSING'));
+
+// categories
+[$code, $out] = facts($dir, array_merge(['categories', '--key', 'shoes', '--locale', 'en_US', '--store', 'DE'], $dsn));
+check('categories CLI: the URL from spy_url gets the store prefix -> exit 0', $code === 0 && str_contains($out, 'shoes  /DE/en/shoes'));
+check('categories: a URL that already has the store prefix is not prefixed twice', df2_categories($pdo, ['hats'], 'en_US', 'DE')['rows'][0]['url'] === '/DE/en/hats');
+[$code, $out] = facts($dir, array_merge(['categories', '--key', 'ghost', '--locale', 'en_US'], $dsn));
+check('categories CLI: a key with no URL -> exit 1', $code === 1 && str_contains($out, 'ghost: no URL'));
+
+// accounts
+$accounts = df2_accounts($pdo, ['anna@x.test', 'bob@x.test', 'who@x.test']);
+check('accounts: roles and permission keys; PlaceOrder flagged per account', $accounts['rows'][0]['roles'] === ['Buyer'] && $accounts['rows'][0]['placeOrder'] && !$accounts['rows'][1]['placeOrder'] && count($accounts['missing']) === 2);
+[$code, $out] = facts($dir, array_merge(['accounts', '--email', 'anna@x.test'], $dsn));
+check('accounts CLI: an account with the permission -> exit 0, no password column printed', $code === 0 && str_contains($out, 'place-order ok') && !stripos($out, 'password'));
+[$code, $out] = facts($dir, array_merge(['accounts', '--email', 'bob@x.test'], $dsn));
+check('accounts CLI: an account without PlaceOrderPermissionPlugin -> exit 1', $code === 1 && str_contains($out, 'place-order MISSING'));
+
+// hosts
+file_put_contents($dir . '/deploy.dev.yml', "version: '0.1'\nnamespace: shop\ngroups:\n    EU:\n        region: EU\n        applications:\n            yves_de:\n                application: yves\n                endpoints:\n                    yves.de.shop.local:\n                        store: DE\n            bo:\n                application: backoffice\n                endpoints:\n                    backoffice.eu.shop.local:\n                        primal: true\n");
+[$code, $out] = facts($dir, ['hosts']);
+check('hosts CLI: absolute URLs for the storefront per store and the Back Office -> exit 0', $code === 0 && str_contains($out, 'storefront DE') && str_contains($out, 'http://yves.de.shop.local') && str_contains($out, 'Back Office EU') && str_contains($out, 'http://backoffice.eu.shop.local'));
+[$code, $out] = facts($dir, ['hosts', '--region', 'XX']);
+check('hosts CLI: a region with no application -> exit 1', $code === 1 && str_contains($out, 'MISSING'));
+[$code] = facts($dir, ['hosts', '--deploy-file', 'nope.yml']);
+check('hosts CLI: no deploy file -> exit 2', $code === 2);
+
+// usage
+[$code] = facts($dir, ['products', '--store', 'DE']);
+check('a mode without its flags -> exit 2', $code === 2);
+[$code, $out] = facts($dir, ['products', '--sku', 'a', '--store', 'DE', '--currency', 'EUR', '--dsn', 'sqlite:' . $dir . '/none/db']);
+check('a database that cannot be opened -> exit 2', $code === 2 && str_contains($out, 'Database error'));
+[$code, $out] = facts($dir, ['--help']);
+check('--help: exit 0, the modes and exit codes', $code === 0 && str_contains($out, 'Exit codes'));
+
+exec('rm -rf ' . escapeshellarg($dir));
+exit($failures === 0 ? 0 : 1);

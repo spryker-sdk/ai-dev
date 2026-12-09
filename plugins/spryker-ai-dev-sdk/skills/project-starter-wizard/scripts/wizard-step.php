@@ -9,6 +9,7 @@
  *   php wizard-step.php start <step> [--state <file>]
  *   php wizard-step.php note <step> "<progress note>" [--state <file>]
  *   php wizard-step.php resume [--state <file>]
+ *   php wizard-step.php close [--state <file>]
  *
  * State files: .ai-dev/project-setup.md (project-starter-wizard) and .ai-dev/demo-prep.md
  * (demo-prep-wizard). A step is found by its row in the Steps table; `build` finds the row
@@ -76,6 +77,7 @@ Usage (from the project root):
   php wizard-step.php start <step> [--state <file>]
   php wizard-step.php note <step> "<progress note>" [--state <file>]
   php wizard-step.php resume [--state <file>]
+  php wizard-step.php close [--state <file>]
 
 State files: .ai-dev/project-setup.md and .ai-dev/demo-prep.md. <step> is the row in the Steps table
 (`build` finds `build (project track)`). --state names the file when needed; resume defaults to
@@ -99,6 +101,15 @@ start     The row becomes `in-progress`; appends `| START run_mode=<mode>` to ru
 note      The row becomes `in-progress` with the note.
 resume    Appends the RESUME line to run.log; prints the run mode, whether answers_confirmed_at is
           set, the first step that is not done or skipped with its note, and the follow-ups count.
+close     demo-prep only (default state .ai-dev/demo-prep.md): the "prepared" check. Prints the four
+          lines of the closing checklist, each with its evidence, and writes them to
+          .ai-dev/evidence/close.md: (1) every Steps row done or skipped and .ai-dev/rehearsal.md with
+          no pending beat; (2) every gap: or blocked: beat in gaps_accepted; (3) the handover report
+          present and `handover-check.php all` clean; (4) `harvest.php verify` clean for the
+          harvest_root of the state file. Exit 0 all four hold ("prepared" may be said), 1 a line
+          fails, 2 usage or no state file.
+          `done harvest-source-materials` runs the same `harvest.php verify` and stays in-progress
+          while an item of the needs list is neither harvested nor on the gap list.
 
 Timestamps (run.log, evidence) are local time: TZ, else the system zone, else php.ini.
 
@@ -481,6 +492,13 @@ function ws_file_checks(string $root, string $key, string $deviations = ''): arr
             }
         }
     }
+    if ($key === 'harvest-source-materials') {
+        [$ok, $line] = ws_harvest_verify($root);
+        $lines[] = 'harvest coverage: ' . $line;
+        if (!$ok) {
+            $left[] = 'harvest coverage: ' . $line;
+        }
+    }
     if ($key === 'demo-run-sheet') {
         $present = array_values(array_filter(WS_HANDOVER, static fn (string $f): bool => is_file($root . '/' . $f)));
         $lines[] = $present === [] ? 'handover report: missing (' . implode(' or ', WS_HANDOVER) . ')' : 'handover report: ' . $present[0];
@@ -499,6 +517,23 @@ function ws_file_checks(string $root, string $key, string $deviations = ''): arr
     }
 
     return ['lines' => $lines, 'left' => $left];
+}
+
+/**
+ * The harvest coverage check: `harvest.php verify` for the harvest_root of demo-prep.md.
+ *
+ * @return array{0: bool, 1: string} passed, the first line of its output
+ */
+function ws_harvest_verify(string $root): array
+{
+    $path = $root . '/' . WS_DEMO_PREP;
+    if (!is_file($path) || !preg_match('/^\s*harvest_root:\s*(\S+)/m', (string) file_get_contents($path), $m)) {
+        return [false, 'no harvest_root in ' . WS_DEMO_PREP];
+    }
+    $harvestRoot = str_starts_with($m[1], '/') ? $m[1] : $root . '/' . $m[1];
+    [$exit, $output] = ws_run([PHP_BINARY, dirname(__DIR__, 2) . '/harvest-source-materials/scripts/harvest.php', 'verify', '--root', $harvestRoot, '--needs', WS_DEMO_PREP], $root);
+
+    return [$exit === 0, trim((string) strtok($output, "\n")) . ($exit === 0 ? '' : ' (exit ' . $exit . ')')];
 }
 
 /**
@@ -752,6 +787,61 @@ function ws_done(string $root, string $step, array $options): int
     return $done ? 0 : 1;
 }
 
+/**
+ * The closing check of a demo-prep run: the four lines of "What prepared means", each with its evidence.
+ *
+ * @param array<string, string|bool> $options
+ */
+function ws_close(string $root, array $options): int
+{
+    $rel = ws_state_rel(is_string($options['state'] ?? null) ? $options['state'] : 'demo-prep');
+    $state = ws_load_state($root, $rel);
+    if (is_string($state)) {
+        fwrite(STDERR, $state . "\n");
+
+        return 2;
+    }
+    $checks = [];
+    $open = array_values(array_filter($state['rows'], static fn (array $r): bool => !ws_is_closed($r['status'])));
+    $rehearsal = $root . '/' . WS_REHEARSAL;
+    $beats = is_file($rehearsal) ? ws_rehearsal_beats((string) file_get_contents($rehearsal)) : [];
+    $pending = array_keys(array_filter($beats, static fn (string $result): bool => $result === '' || ws_status_word($result) === 'pending'));
+    $problems = array_map(static fn (array $r): string => 'step ' . $r['step'] . ' is ' . $r['status'], array_slice($open, 0, 3));
+    if ($beats === []) {
+        $problems[] = 'no beat rows in ' . WS_REHEARSAL;
+    } elseif ($pending !== []) {
+        $problems[] = count($pending) . ' beat(s) pending: ' . implode(', ', array_slice($pending, 0, 5));
+    }
+    $checks[] = ['Every beat rehearsed', $problems, count($beats) . ' beat(s), ' . count($state['rows']) . ' step row(s)'];
+    $gapProblems = ws_gap_problems($root);
+    $checks[] = ['Every gap named and accepted', $gapProblems, count(array_filter($beats, static fn (string $r): bool => (bool) preg_match('/^(gap|blocked):/', $r))) . ' gap or blocked beat(s)'];
+    $present = array_values(array_filter(WS_HANDOVER, static fn (string $f): bool => is_file($root . '/' . $f)));
+    $handover = [];
+    if ($present === []) {
+        $handover[] = 'handover report missing (' . implode(' or ', WS_HANDOVER) . ')';
+        $handoverEvidence = 'missing';
+    } else {
+        $hc = hc_run($root, 'all', $present[0], null);
+        $handoverEvidence = $present[0] . ': ' . trim((string) strtok($hc[1], "\n"));
+        $hc[0] !== 0 && $handover[] = 'handover-check failed: ' . trim((string) strtok($hc[1], "\n"));
+    }
+    $checks[] = ['The handover report produced', $handover, $handoverEvidence];
+    [$harvestOk, $harvestLine] = ws_harvest_verify($root);
+    $checks[] = ['The material recorded with its coverage', $harvestOk ? [] : [$harvestLine], $harvestLine];
+
+    $failed = false;
+    $out = [];
+    foreach ($checks as $i => [$title, $issues, $evidence]) {
+        $failed = $failed || $issues !== [];
+        $out[] = sprintf('%d. %s: %s — %s', $i + 1, $title, $issues === [] ? 'OK' : 'NOT MET', $issues === [] ? $evidence : implode('; ', array_slice($issues, 0, 3)));
+    }
+    @mkdir($root . '/' . WS_EVIDENCE_DIR, 0777, true);
+    @file_put_contents($root . '/' . WS_EVIDENCE_DIR . '/close.md', sprintf("\n## %s — wizard-step close\n\n%s\n", date('Y-m-d H:i:s'), implode("\n", array_map(static fn (string $l): string => '- ' . $l, $out))), FILE_APPEND);
+    echo implode("\n", $out) . "\n" . ($failed ? 'NOT prepared: report what is left as it is.' : 'Prepared: all four lines hold.') . ' Evidence: ' . WS_EVIDENCE_DIR . "/close.md\n";
+
+    return $failed ? 1 : 0;
+}
+
 /** @param array<string, string|bool> $options */
 function ws_start(string $root, string $step, array $options): int
 {
@@ -873,13 +963,14 @@ function ws_main(array $argv): int
         $mode === 'start' && $step !== '' && count($positional) === 2 => ws_start($root, $step, $options),
         $mode === 'note' && $step !== '' && count($positional) === 3 => ws_note($root, $step, $positional[2], $options),
         $mode === 'resume' && count($positional) === 1 => ws_resume($root, $options),
+        $mode === 'close' && count($positional) === 1 => ws_close($root, $options),
         default => ws_usage_error(),
     };
 }
 
 function ws_usage_error(): int
 {
-    fwrite(STDERR, "Usage: php wizard-step.php done|start <step> | note <step> \"<note>\" | resume — see --help\n");
+    fwrite(STDERR, "Usage: php wizard-step.php done|start <step> | note <step> \"<note>\" | resume | close — see --help\n");
 
     return 2;
 }
