@@ -9,13 +9,13 @@ declare(strict_types=1);
  *   url-map  --locale <l> [--redirects <csv>] [--out <csv>]  old -> new category URL map from spy_url_redirect
  *   kv-check --resource translation --key <k> --locales a,b --db <N> [--glossary <dir>] [--container <name>]
  *
- * Writes only inside the project (the working folder): an --out or a locale that resolves outside it,
- * also through a symlink, is refused with exit 2 before any write. Exit 0 good, 1 negative verdict,
+ * Writes only under .ai-dev/ of the project (the working folder): an --out or a locale that resolves
+ * anywhere else, also through a symlink, is refused with exit 2 before any write, so no project file is overwritten. Exit 0 good, 1 negative verdict,
  * 2 could not run. No mode applies, imports or publishes anything. Prints at most 12 lines.
  */
 
 const TRANSLATE_USAGE = <<<'TXT'
-usage: translate.php <harvest|url-map|kv-check> [flags]   (locale: xx_XX; paths inside the project)
+usage: translate.php <harvest|url-map|kv-check> [flags]   (locale: xx_XX; --out under .ai-dev/)
   harvest  --locale <l> [--from en_US] [--out <csv>]   existing translations (work tree, other git branches,
            vendor) as source,target,origin; default .ai-dev/translation-harvest.<l>.csv; the first source
            wins, the rest go to <out>.conflicts.csv. Exit 0 map written, 1 nothing found, 2 not a project.
@@ -448,8 +448,11 @@ function translate_main(array $argv, string $cwd, array $probes = []): int
     }
     $resolveOut = static function (string $out) use ($cwd, $mode): ?string {
         $path = translate_inside($cwd, $out);
-        if ($path === null) {
-            fwrite(STDERR, "{$mode}: refused to write {$out} — it resolves outside the project {$cwd}\n");
+        $aiDev = (realpath($cwd) ?: $cwd) . '/.ai-dev/';
+        if ($path === null || !str_starts_with($path, $aiDev)) {
+            fwrite(STDERR, "{$mode}: refused to write {$out} — a report goes under .ai-dev/ of the project {$cwd}\n");
+
+            return null;
         }
 
         return $path;

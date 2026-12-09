@@ -71,7 +71,7 @@ $um = translate_parse_csv((string) file_get_contents($root . '/.ai-dev/urlmap.pl
 check('url-map CLI: reads through docker/sdk cli, writes source,target, prints the apply command and does not run it', $c === 0 && $ran[0][0] === 'docker/sdk' && count($ran) === 1 && $um['header'] === ['source', 'target'] && count($um['rows']) === 2 && str_contains($out, 'apply-translations') && !str_contains($out, 'secret'));
 file_put_contents($root . '/red.csv', "url,to_url\n/pl/x,/pl/x\n");
 ob_start();
-$c1 = translate_main(['translate.php', 'url-map', '--locale', 'pl_PL', '--redirects', $root . '/red.csv', '--out', $root . '/m.csv'], $root, ['run' => $run]);
+$c1 = translate_main(['translate.php', 'url-map', '--locale', 'pl_PL', '--redirects', $root . '/red.csv', '--out', '.ai-dev/m.csv'], $root, ['run' => $run]);
 ob_end_clean();
 check('url-map CLI: no changed redirect → exit 1', $c1 === 1);
 $fail = static fn (array $a, ?string $c = null): array => ['code' => 1, 'out' => ''];
@@ -183,6 +183,14 @@ check('kv-check: --glossary with no matching file → exit 2, not ok', $c === 2 
 file_put_contents($proj . '/gl/glossary.csv', "key,translation,locale\ncart.title,Carrello,it_IT\n");
 [$c, $o] = $q(['t', 'kv-check', '--resource', 'translation', '--key', 'cart.title', '--locales', 'it_IT', '--db', '1', '--glossary', 'gl'], $proj, ['run' => $kvIt]);
 check('kv-check: an interleaved glossary.csv is read too → stale, exit 1', $c === 1 && str_contains($o, 'value differs from the glossary'));
+// --out only under .ai-dev/
+$before = (string) file_get_contents($proj . '/data/import/common/category.csv');
+[$c] = $q(['t', 'harvest', '--locale', 'it_IT', '--out', 'data/import/common/category.csv'], $proj, ['git' => $gitOld]);
+check('harvest: --out onto a project data file → exit 2, the file is unchanged', $c === 2 && file_get_contents($proj . '/data/import/common/category.csv') === $before);
+[$c] = $q(['t', 'harvest', '--locale', 'it_IT', '--out', 'data/import/x.csv'], $proj, ['git' => $gitOld]);
+check('harvest: --out outside .ai-dev/ (new file under data/import) → exit 2', $c === 2 && !is_file($proj . '/data/import/x.csv'));
+[$c] = $q(['t', 'harvest', '--locale', 'it_IT', '--out', '.ai-dev/sub/h.csv'], $proj, ['git' => $gitOld]);
+check('harvest: --out under .ai-dev/ → written', $c === 0 && is_file($proj . '/.ai-dev/sub/h.csv'));
 // help length
 [$c, $o] = $q(['t', '--help'], $proj, []);
 check('--help: at most 12 lines', $c === 0 && substr_count($o, "\n") <= 12);
