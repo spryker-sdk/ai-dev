@@ -704,6 +704,10 @@ if (extension_loaded('pdo_sqlite')) {
 // publish precondition: queues drained, same inputs
 check('counts: queue lengths read through the replaceable probe', ssc_queue_lengths([], 'http://broker', static fn (string $u, ?string $c): string => '[{"name":"a","messages":2},{"name":"b","messages":0}]') === ['a' => 2, 'b' => 0]);
 check('counts: no broker host and no url -> null', ssc_queue_lengths([], null) === null);
+foreach (['error body' => '{"error":"not_authorized","reason":"Login failed"}', 'empty list' => '[]', 'not JSON' => 'x', 'no count' => '[{"name":"a"}]', 'string count' => '[{"name":"a","messages":"many"}]'] as $case => $body) {
+    check("counts: broker answer '$case' -> null (exit 2)", ssc_queue_lengths([], 'http://broker', static fn (string $u, ?string $c): string => $body) === null);
+}
+check('counts: no messages field -> ready + unacknowledged', ssc_queue_lengths([], 'http://broker', static fn (string $u, ?string $c): string => '[{"name":"publish","messages_ready":5,"messages_unacknowledged":1}]') === ['publish' => 6]);
 write_file($brokerDir . '/api/queues', '[{"name":"publish.page","messages":3}]');
 [$snapBusy, $snapBusyOut] = $runCounts(['--snapshot', 'busy', '--dsn', 'sqlite:' . $sqliteFile]);
 check('counts CLI: a queue with messages -> exit 1, no snapshot written', $snapBusy === 1 && str_contains($snapBusyOut, 'REFUSED') && !is_file($countsState . '/storage-search-counts-busy.json'));

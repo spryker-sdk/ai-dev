@@ -32,7 +32,8 @@
  * lengths from the management API (SPRYKER_BROKER_API_HOST or SPRYKER_BROKER_HOST, port
  * SPRYKER_BROKER_API_PORT or 15672; user and password from SPRYKER_BROKER_API_USERNAME /
  * SPRYKER_BROKER_API_PASSWORD, else SPRYKER_BROKER_USERNAME / SPRYKER_BROKER_PASSWORD; --broker-url
- * overrides the base URL). It also records a hash of data/import/**\/*.yml and config/Shared/stores.php
+ * overrides the base URL). An answer that is not a non-empty JSON list of queues with a count
+ * (`messages`, else `messages_ready` + `messages_unacknowledged`) is exit 2. It also records a hash of data/import/**\/*.yml and config/Shared/stores.php
  * (the project root is two folders above this file, or --project); --compare refuses (exit 1) when the
  * hashes differ.
  *
@@ -155,14 +156,24 @@ function ssc_queue_lengths(array $env, ?string $baseUrl = null, ?callable $fetch
     };
     $body = $fetch(rtrim($baseUrl, '/') . '/api/queues', $credentials);
     $queues = $body === null ? null : json_decode($body, true);
-    if (!is_array($queues)) {
+    // The API answers a JSON list of queue objects; an error body ({"error": ...}), an empty list or a
+    // queue without a known count means the lengths are not known.
+    if (!is_array($queues) || $queues === [] || !array_is_list($queues)) {
         return null;
     }
     $lengths = [];
     foreach ($queues as $queue) {
-        if (is_array($queue) && isset($queue['name'])) {
-            $lengths[(string)$queue['name']] = (int)($queue['messages'] ?? 0);
+        if (!is_array($queue) || !isset($queue['name'])) {
+            return null;
         }
+        if (is_numeric($queue['messages'] ?? null)) {
+            $count = (int)$queue['messages'];
+        } elseif (is_numeric($queue['messages_ready'] ?? null) || is_numeric($queue['messages_unacknowledged'] ?? null)) {
+            $count = (int)($queue['messages_ready'] ?? 0) + (int)($queue['messages_unacknowledged'] ?? 0);
+        } else {
+            return null;
+        }
+        $lengths[(string)$queue['name']] = $count;
     }
     ksort($lengths);
 
@@ -317,7 +328,7 @@ function ssc_main(array $argv): int
         $connection = ssc_connection($options, getenv());
         $lengths = ssc_queue_lengths(getenv(), $options['broker-url'] ?? null);
         if ($lengths === null) {
-            fwrite(STDERR, "Cannot read the queue lengths: set SPRYKER_BROKER_API_HOST (run inside the cli container) or pass --broker-url.\n");
+            fwrite(STDERR, "Cannot read the queue lengths: no broker host (set SPRYKER_BROKER_API_HOST or pass --broker-url), no answer, an error answer, no queue, or a queue without a message count. No snapshot written.\n");
 
             return 2;
         }
