@@ -50,7 +50,7 @@ foreach ($sections as $s) {
         $report .= "- FooTest::testBar\n";
     }
 }
-$report .= "- Back Office crawl: not run. Publish check: not run.\n";
+$report .= "- Proven in the container: the suites match the baseline.\n";
 
 $dir = project();
 $state = $dir . '/.spryker-upgrade/state';
@@ -85,12 +85,36 @@ check('handover: dropped security row and finding fail', $code === 1 && str_cont
 
 // developer: the "What is proven" check
 $dev = fn (string $name, string $text): array => (put($dir . '/' . $name, $text) ?? true) ? run_script('check-upgrade-report.php', ['developer', $dir . '/' . $name], $dir) : [];
-[$code] = $dev('claim.md', str_replace('- Back Office crawl: not run. Publish check: not run.', "- Back Office crawl: passed, all pages green.\n- Publish check: not run.", $report));
-check('developer: a label named as passed does not count', $code === 1);
-[$code] = $dev('early.md', str_replace(['## Damage found', '- Back Office crawl: not run. Publish check: not run.'], ['## 3. Damage found (unproven risks)', ''], $report) . "\n");
-check('developer: a "proven" word in another heading is not section 12', $code === 1);
-[$code] = $dev('place.md', str_replace(['## What is proven and what is not', '- Back Office crawl: not run. Publish check: not run.'], ["## Damage found extra\n- Back Office crawl: not run. Publish check: not run.\n## What is proven and what is not", ''], $report));
-check('developer: the label outside section 12 does not count', $code === 1);
+// the not-run lines: the set of ids must equal the checks without evidence
+@unlink($state . '/backoffice-smoke-report.json');
+[$code, $out] = $dev('nolines.md', $report);
+check('developer: a check without evidence and no not-run line fails', $code === 1 && str_contains($out, 'not-run: backoffice-crawl'));
+[$code] = $dev('ok-line.md', $report . "- not-run: backoffice-crawl — no browser in the container\n");
+check('developer: the not-run line of the missing check passes', $code === 0);
+[$code, $out] = $dev('extra.md', $report . "- not-run: backoffice-crawl — no browser\n- not-run: publish-check — x\n");
+check('developer: a not-run line for a check that ran fails', $code === 1 && str_contains($out, 'publish-check'));
+[$code, $out] = $dev('unknown.md', $report . "- not-run: backoffice-crawl — x\n- not-run: crawl — x\n");
+check('developer: an unknown id fails', $code === 1 && str_contains($out, 'unknown id'));
+[$code] = $dev('outside.md', str_replace('## What is proven and what is not', "## Damage found extra\n- not-run: backoffice-crawl — x\n## What is proven and what is not", $report));
+check('developer: a not-run line outside section 12 does not count', $code === 1);
+foreach ([
+    '- Not run: nothing — Back Office crawl, Publish check and the tests all ran green.',
+    '- Not run: acceptance suites (the Back Office crawl replaced them).',
+    "### Back Office crawl\nNot run in Phase 0 because of the login bug; ran in Phase 6.5: 214 pages green.",
+    '- Back Office crawl: not run-time errors, all 214 pages green.',
+    '- Back Office crawl - not proven wrong: every page answered 200.',
+    '| Back Office crawl | not run |',
+    '- not-run: backoffice-crawlx — typo',
+] as $prose) {
+    [$code] = $dev('prose.md', $report . $prose . "\n");
+    check('developer: free text is no not-run line: ' . strtok($prose, "\n"), $code === 1);
+}
+[$code, $out] = run_script('check-upgrade-report.php', ['unproven'], $dir);
+preg_match_all('/^- not-run: .*$/m', $out, $printed);
+[$code] = $dev('pasted.md', $report . implode("\n", $printed[0]) . "\n");
+check('unproven prints lines that pass when pasted', count($printed[0]) === 1 && $code === 0);
+put($state . '/backoffice-smoke-report.json', '[]');
+
 // near misses
 put($state . '/failing-tests-baseline.txt', "FooTest::testBar\n");
 [$code] = $dev('nm2.md', str_replace('FooTest::testBar', 'FooTest::testBarBaz', $report));
@@ -158,23 +182,11 @@ proc_close($p);
 check('state override outside the project: no .gitignore outside', !is_file($outside . '/.gitignore'));
 
 // --- recheck ---
-// the "not run" marker counts only at a fixed position
 put($state . '/failing-tests-baseline.txt', "FooTest::testBar\n");
 put($state . '/lock-diff-report.json', json_encode(['major' => [['package' => 'spryker/a']]]));
-@unlink($state . '/backoffice-smoke-report.json');
-@unlink($state . '/storage-search-counts-report.json');
-$base = str_replace('- Back Office crawl: not run. Publish check: not run.', '- Publish check: not run.', $report);
-foreach (['Back Office crawl: passed, nothing missing.', 'Back Office crawl ran on all 214 pages, no evidence of errors', 'Back Office crawl: no page skipped, all green'] as $claim) {
-    [$code] = $dev('claim2.md', $base . "- $claim\n");
-    check("developer: '$claim' is no not-run line", $code === 1);
-}
-foreach (['- Back Office crawl — not run (no browser)', '- **Back Office crawl**: did not run', "- Not run: Back Office crawl, acceptance suites", "### Back Office crawl\nNot run: no browser in the container."] as $form) {
-    [$code, $out] = $dev('form.md', $base . $form . "\n");
-    check('developer: not-run form accepted: ' . strtok($form, "\n"), $code === 0);
-}
-[$code] = $dev('bold.md', str_replace("Majors: 1\n", "**Majors:** 1\n", $report) . "- Back Office crawl: not run.\n");
+[$code] = $dev('bold.md', str_replace("Majors: 1\n", "**Majors:** 1\n", $report));
 check('developer: **Majors:** 1 is read', $code === 0);
-[$code] = $dev('db.md', str_replace('## Pending DB migrations', '## 9. Pending database migrations', $report) . "- Back Office crawl: not run.\n");
+[$code] = $dev('db.md', str_replace('## Pending DB migrations', '## 9. Pending database migrations', $report));
 check('developer: "Pending database migrations" is the section', $code === 0);
 
 // handover: HTML cells, endpoints in URLs, and the skill's own example report
@@ -197,5 +209,8 @@ $html = '<html><body>' . preg_replace_callback('/^\|(.*)\|$/m', static fn (array
 put($dir . '/example-handover.html', $html);
 [$code, $out] = run_script('check-upgrade-report.php', ['handover', $dir . '/example-handover.html'], $dir);
 check('handover: EXAMPLE-HANDOVER-REPORT.md passes (as HTML cells)', $code === 0);
+put($dir . '/example-typo.html', str_replace(["'", '&#039;'], '&rsquo;', $html)); check('typo fixture holds &rsquo;', substr_count((string) file_get_contents($dir . '/example-typo.html'), '&rsquo;') >= 2);
+[$code, $out] = run_script('check-upgrade-report.php', ['handover', $dir . '/example-typo.html'], $dir);
+check('handover: typographic apostrophes compare as plain ones', $code === 0);
 
 exit($failures === 0 ? 0 : 1);
