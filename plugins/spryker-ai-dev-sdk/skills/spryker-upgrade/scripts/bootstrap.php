@@ -301,6 +301,9 @@ function spryker_upgrade_class_refs(string $code): array
         $kind = $token[0];
         if ((defined('T_NAME_FULLY_QUALIFIED') && $kind === T_NAME_FULLY_QUALIFIED) || (defined('T_NAME_QUALIFIED') && $kind === T_NAME_QUALIFIED)) {
             $refs[] = strtolower(spryker_upgrade_resolve_class($token[1], $uses, $namespace));
+        } elseif ($kind === T_CONSTANT_ENCAPSED_STRING && preg_match('/^[\'"]\\\\{0,2}((?:[A-Za-z_]\w*\\\\{1,2})+[A-Za-z_]\w*)[\'"]$/', $token[1], $str)) {
+            // A full class name in a string (`new $class()`, `$class::create()`).
+            $refs[] = strtolower((string)preg_replace('/\\\\+/', '\\', $str[1]));
         } elseif ($kind === T_STRING && isset($uses[strtolower($token[1])])) {
             $refs[] = strtolower($uses[strtolower($token[1])]);
         } elseif ($kind === T_STRING && $namespace !== '' && spryker_upgrade_class_position($tokens, $index)) {

@@ -14,7 +14,10 @@
  * interfaces). Decisions of an earlier run stay.
  * verify: `apply` needs the full class name of the old item (a `use` line or `\\Fqcn`, not in a
  * comment) gone from its files; `defer` and `keep` need it still there; an item without a decision is
- * a problem. An item without `usedIn` files (a project plugin to port) is listed as not checked.
+ * a problem; a usedIn file that is gone is a problem unless `decide … apply --removed <file>` recorded
+ * it. Each item of plugin-usage-report.json must be in the table, and the table must not be older
+ * than the report. An item without `usedIn` files (a project plugin to port) is listed as not checked.
+ * A class name in a string (`"Spryker\\...\\FooPlugin"`) counts as a use.
  * table refuses a report without either key or with an entry that lacks a field; decide refuses a
  * blank reason; verify without deprecations.json is exit 2.
  *
@@ -181,12 +184,20 @@ if ($mode === 'decide') {
     $decision = $argv[3] ?? '';
     $reasonAt = array_search('--reason', $argv, true);
     $reason = $reasonAt === false ? '' : trim((string)($argv[$reasonAt + 1] ?? ''));
-    if (!isset($data['items'][$item]) || !in_array($decision, ['apply', 'defer', 'keep'], true) || $reason === '') {
-        fwrite(STDERR, "Usage: deprecations.php decide <item from the table> apply|defer|keep --reason <text>\n");
+    $removedAt = array_search('--removed', $argv, true);
+    $removed = $removedAt === false ? [] : array_values(array_filter(array_map('trim', explode(',', (string)($argv[$removedAt + 1] ?? '')))));
+    if (!isset($data['items'][$item]) || !in_array($decision, ['apply', 'defer', 'keep'], true) || $reason === ''
+        || ($removedAt !== false && ($decision !== 'apply' || $removed === [] || array_diff($removed, $data['items'][$item]['usedIn']) !== []))) {
+        fwrite(STDERR, "Usage: deprecations.php decide <item from the table> apply|defer|keep --reason <text> [--removed <usedIn file>,...] (--removed only with apply, for files of the item)\n");
         exit(2);
     }
     $data['items'][$item]['decision'] = $decision;
     $data['items'][$item]['reason'] = $reason;
+    if ($removed !== []) {
+        $data['items'][$item]['removed'] = $removed;
+    } else {
+        unset($data['items'][$item]['removed']);
+    }
     dep_save($stateDir, $data);
     echo "Recorded: $item $decision\n";
     exit(0);
@@ -194,6 +205,25 @@ if ($mode === 'decide') {
 
 $problems = [];
 $notChecked = [];
+// The table must cover the current plugin-usage-report.json: each item of it, and not older than it.
+$reportFile = $stateDir . '/plugin-usage-report.json';
+$report = is_file($reportFile) ? json_decode((string)file_get_contents($reportFile), true) : null;
+if (!is_array($report)) {
+    fwrite(STDERR, "plugin-usage-report.json not found or not readable: verify compares the table with it. Run check-plugin-usage.php.\n");
+    exit(2);
+}
+$reportItems = array_merge(
+    array_map(static fn ($d): string => (string)($d['plugin'] ?? ''), (array)($report['deprecated'] ?? [])),
+    array_map(static fn ($p): string => (string)($p['projectPlugin'] ?? ''), (array)($report['projectPluginsNeedingPorting'] ?? []))
+);
+foreach (array_filter($reportItems) as $name) {
+    if (!isset($data['items'][$name])) {
+        $problems[] = "$name is in plugin-usage-report.json but not in the table: run deprecations.php table again, then decide it";
+    }
+}
+if (filemtime($reportFile) > filemtime($stateDir . '/' . DEP_FILE)) {
+    $problems[] = 'plugin-usage-report.json is newer than ' . DEP_FILE . ': run deprecations.php table again';
+}
 foreach ($data['items'] as $name => $item) {
     $text = array_map(static fn (string $f): string => dep_text($root, (string)$f), $item['usedIn']);
     $wired = $item['usedIn'] !== [] && dep_names_class($text, $name);
@@ -206,6 +236,11 @@ foreach ($data['items'] as $name => $item) {
             $problems[] = "$name has no decision";
             break;
         case 'apply':
+            foreach ($item['usedIn'] as $file) {
+                if (!is_file($root . '/' . $file) && !in_array($file, (array)($item['removed'] ?? []), true)) {
+                    $problems[] = "$name is applied, but the usedIn file is not found: $file (record a removal with decide … apply --reason <text> --removed $file)";
+                }
+            }
             if ($wired) {
                 $problems[] = "$name is applied but still in " . implode(', ', $item['usedIn']);
             }

@@ -227,7 +227,9 @@ Record each answer: `deprecations.php decide <item> apply|defer|keep --reason <t
 changes, `deprecations.php verify` exits 0 when every item has a decision and the code agrees: an
 applied item is gone from its files (by full class name), a deferred or kept item is still there.
 A project plugin to port has no file to check; verify lists it as not checked, so check its class by
-hand. Exit 2: no `deprecations.json`, or one that cannot be read (run `table` again).
+hand. Each item of `plugin-usage-report.json` needs a decision in a table not older than the report.
+A usedIn file that is gone needs `decide <item> apply --reason <text> --removed <file>`. Exit 2: no
+`deprecations.json` or report, or a file that cannot be read (run `table` again).
 
 Present the table at gate #3. Apply what the developer chose, one item at a time, lint every touched
 file, and run the test that covers the behaviour. Items the developer deferred go into the report as

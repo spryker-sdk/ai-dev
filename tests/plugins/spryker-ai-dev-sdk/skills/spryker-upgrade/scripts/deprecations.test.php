@@ -128,4 +128,44 @@ run_script('deprecations.php', ['decide', $old, 'keep', '--reason', 'x'], $dir);
 [$exit] = run_script('deprecations.php', ['verify'], $dir);
 check('verify: keep with a group use is no false alarm', $exit === 0);
 
+// --- recheck 2 ---
+$dir = project();
+$state = $dir . '/.spryker-upgrade/state';
+$old = 'Spryker\\Zed\\X\\Communication\\Plugin\\FooPlugin';
+put($dir . '/src/Pyz/Zed/A/ADependencyProvider.php', "<?php\nuse $old;\n");
+put($state . '/plugin-usage-report.json', json_encode(['deprecated' => [['plugin' => $old, 'note' => 'Use \\Spryker\\Zed\\Y\\BarPlugin instead.', 'usedIn' => ['src/Pyz/Zed/A/ADependencyProvider.php']]]]));
+put($state . '/deprecations.json', '{"items":{}}');
+touch($state . '/deprecations.json', time() + 5);
+[$code, $out] = run_script('deprecations.php', ['verify'], $dir);
+check('verify: an item of the report that is not in the table fails', $code === 1 && str_contains($out, 'not in the table'));
+run_script('deprecations.php', ['table'], $dir);
+run_script('deprecations.php', ['decide', $old, 'keep', '--reason', 'x'], $dir);
+touch($state . '/plugin-usage-report.json', time() + 60);
+[$code, $out] = run_script('deprecations.php', ['verify'], $dir);
+check('verify: a table older than the report fails', $code === 1 && str_contains($out, 'newer than'));
+touch($state . '/deprecations.json', time() + 120);
+[$code] = run_script('deprecations.php', ['verify'], $dir);
+check('verify: a current table with every item decided passes', $code === 0);
+unlink($state . '/plugin-usage-report.json');
+[$code] = run_script('deprecations.php', ['verify'], $dir);
+check('verify: no plugin-usage-report.json is exit 2', $code === 2);
+put($state . '/plugin-usage-report.json', json_encode(['deprecated' => [['plugin' => $old, 'note' => 'x', 'usedIn' => ['src/Pyz/Zed/A/ADependencyProvider.php']]]]));
+touch($state . '/deprecations.json', time() + 180);
+// apply with a usedIn file that is gone
+run_script('deprecations.php', ['decide', $old, 'apply', '--reason', 'x'], $dir);
+touch($state . '/deprecations.json', time() + 240);
+rename($dir . '/src/Pyz/Zed/A/ADependencyProvider.php', $dir . '/src/Pyz/Zed/A/ADependencyProviderOld.php');
+[$code, $out] = run_script('deprecations.php', ['verify'], $dir);
+check('verify: apply with a usedIn file that is gone fails', $code === 1 && str_contains($out, 'not found'));
+run_script('deprecations.php', ['decide', $old, 'apply', '--reason', 'provider removed', '--removed', 'src/Pyz/Zed/A/ADependencyProvider.php'], $dir);
+touch($state . '/deprecations.json', time() + 300);
+[$code] = run_script('deprecations.php', ['verify'], $dir);
+check('verify: a recorded removal passes', $code === 0);
+// a class name in a string
+put($dir . '/src/Pyz/Zed/A/ADependencyProvider.php', "<?php\nclass P { function f() { \$c = \"Spryker\\\\Zed\\\\X\\\\Communication\\\\Plugin\\\\FooPlugin\"; return [new \$c()]; } }\n");
+run_script('deprecations.php', ['decide', $old, 'apply', '--reason', 'x'], $dir);
+touch($state . '/deprecations.json', time() + 360);
+[$code] = run_script('deprecations.php', ['verify'], $dir);
+check('verify: the old class named in a string is still a use', $code === 1);
+
 exit($failures === 0 ? 0 : 1);
