@@ -67,13 +67,16 @@ up_front:                               # the one sitting (SKILL.md, Run modes) 
 - **A step is `done` only with its evidence, and only
   `php $WZ/wizard-step.php done <step>` writes it** (`$WZ`: `SKILL.md` → Locations). It checks
   `build` → `.ai-dev/verifier-report.md` with its `VERDICT <ac>: PASS|FAIL|BLOCKED` lines (a FAIL or BLOCKED
-  refuses `done` unless `--deviations` names it as `AC <id>`), and a `.ai-dev/design-acceptance.md` newer than the newest
+  refuses `done` unless `--deviations` names it as `AC <id>`; two lines that disagree for one AC are a
+  finding; a report older than the last rebuild log is out of date), and a `.ai-dev/design-acceptance.md` newer than the newest
   template or style edit and the last rebuild; `rehearsal` → `gate --strict`, `.ai-dev/rehearsal.md`
   with no pending beat, one row for each `### <id>` of `## Needs` and no other row, each result `pass`,
-  `pending`, `gap: <text>` or `blocked: <text>`, written after the last rebuild (and the same
-  design-acceptance rule); `demo-run-sheet` → `gate`, `.ai-dev/demo-handover-report.html` or `.md` and
+  `pending`, `gap: <text>` or `blocked: <text>`, written after the last rebuild, each with its verdict in
+  a `.ai-dev/rehearsal-verifier-report.md` newer than the last rebuild (no `## Needs` section is a
+  finding; and the same design-acceptance rule); `demo-run-sheet` → `gate`, `.ai-dev/demo-handover-report.html` or `.md` and
   `handover-check.php` (structure, points, status), and each `gap:` or `blocked:` beat id in `gaps_accepted`
-  (an entry starts with the beat id, for example `B2: approval mail`). It appends the evidence to
+  (an entry starts with the beat id, for example `B2: approval mail`; a flow list `[…]`, also over several
+  lines, or a `- ` block list). `--state` names a file inside `.ai-dev/` only. It appends the evidence to
   `.ai-dev/evidence/<step>.md` and the END line to `.ai-dev/run.log`; a failed check leaves the row
   `in-progress (<what is left>)`.
 - **An autonomous run does not end its turn early.** While `run_mode: autonomous` and the Steps table
