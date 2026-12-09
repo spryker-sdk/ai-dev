@@ -426,10 +426,24 @@ check('smoke: a status that is not 200 is not ok', is_array($smokeBad) && $smoke
 check('smoke: an application the deploy file does not name is refused', is_string(sr_smoke($smokeDeploy, ['yves'], null, false, $probe([]))));
 $smokeProject = $tmp . '/smoke';
 write_file($smokeProject . '/deploy.dev.yml', "version: '0.1'\nnamespace: x\ngroups:\n    EU:\n        region: EU\n        applications:\n            bo:\n                application: backoffice\n                endpoints:\n                    '127.0.0.1:1':\n                        primal: true\n");
+[$smokeCode] = runtime($smokeProject, ['smoke', '--app', 'backoffice']);
+check('smoke CLI: not the project root (no composer.json) -> exit 2, nothing written', $smokeCode === 2 && !is_dir($smokeProject . '/.ai-dev'));
+write_file($smokeProject . '/composer.json', '{}');
 [$smokeCode, $smokeOut] = runtime($smokeProject, ['smoke', '--app', 'backoffice']);
 check('smoke CLI: a host that does not answer -> exit 1, FAIL line, smoke.json written', $smokeCode === 1 && str_contains($smokeOut, 'FAIL') && str_contains($smokeOut, 'no answer') && is_file($smokeProject . '/.ai-dev/runtime/smoke.json'));
 [$smokeCode2] = runtime($smokeProject, ['smoke', '--app', 'backend-gateway']);
 check('smoke CLI: an application the deploy file lacks -> exit 2', $smokeCode2 === 2);
+foreach ([',', ''] as $emptyApps) {
+    [$smokeCode3] = runtime($smokeProject, ['smoke', '--app', $emptyApps]);
+    check("smoke CLI: --app '$emptyApps' names no application -> exit 2", $smokeCode3 === 2);
+}
+$smokeSym = $tmp . '/smoke-sym';
+write_file($smokeSym . '/composer.json', '{}');
+copy($smokeProject . '/deploy.dev.yml', $smokeSym . '/deploy.dev.yml');
+mkdir($tmp . '/smoke-outside');
+symlink($tmp . '/smoke-outside', $smokeSym . '/.ai-dev');
+[$smokeCode4] = runtime($smokeSym, ['smoke', '--app', 'backoffice']);
+check('smoke CLI: a .ai-dev symlink out of the project -> exit 2, nothing written', $smokeCode4 === 2 && !is_dir($tmp . '/smoke-outside/runtime'));
 
 $cleanup = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($cleanup as $entry) {
