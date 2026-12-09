@@ -5407,6 +5407,11 @@ function validate_translation_done(array $files, string $locale, string $from, a
                     $skipRow[$i] = $filled === [];
                 }
             }
+            $differIn = array_values(array_filter($differ, static fn (string $b): bool => in_array($b . '.' . $locale, $data['header'], true)));
+            $fromCols = array_filter($differIn, static fn (string $b): bool => in_array($b . '.' . $from, $data['header'], true));
+            if ($differIn !== [] && $fromCols === []) {
+                $findings[] = ['file' => $file, 'where' => implode(',', $differIn) . '.' . $from, 'problem' => "no {$from} column: not compared"];
+            }
             foreach ($bases as $b) {
                 $col = $b . '.' . $locale;
                 if (!in_array($col, $data['header'], true)) {

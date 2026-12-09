@@ -1614,6 +1614,15 @@ $acc = validate_business_screens("{% set w = findWidget('MenuItemCompanyWidget')
 check('business-screens: a guard on a value read from the widget is a check-by-hand finding', count($acc) === 1 && isset($acc[0]['note']));
 check('business-screens: a widget in a set variable printed later outside a guard is a finding', count(validate_business_screens("{% set w = findWidget('QuoteApprovalWidget') %}{% if isCompanyUser %}{% endif %}{% widget w %}", 'w2.twig')) === 1);
 
+// translation-done recheck: one file without the --from columns
+$w('tf/glossary.en_US.csv', "key,translation,locale\ncart.title,Shopping cart,en_US\n");
+$w('tf/glossary.it_IT.csv', "key,translation,locale\ncart.title,Carrello,it_IT\n");
+$w('tf/navigation_node.csv', "navigation_key,node_key,parent_node_key,node_type,title.xx_XX,url.xx_XX,title.it_IT,url.it_IT\nM,n1,,category,Stationery,/xx/s,Stationery,/it/s\n");
+$w('tf/content_banner.csv', $BH . "\nbr-1,B,D,T,Big sale,Saldi,S,Now,Ora,/i.jpg,/i.jpg,/i.jpg,/x,/en/x,/it/x,A,Sale,Svendita\n");
+$w('tf/cms_page.csv', "url.it_IT,url.en_US,name.it_IT,name.en_US\n/it/t,/en/t,Termini,Terms\n");
+[$tf, $tfc] = $cli('translation-done --locale it_IT --from en_US tf');
+check('translation-done: a file with <base>.it_IT but no <base>.en_US column is a finding (not compared)', $tfc === 2 && in_array('navigation_node.csv', array_map(static fn (array $f): string => basename($f['file']), $tf['findings']), true) && str_contains(json_encode($tf['findings']), 'not compared'));
+
 $tmpIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($tmpIt as $entry) {
     $entry->isDir() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
