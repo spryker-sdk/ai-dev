@@ -98,6 +98,44 @@ $blocked = [
     "docker/sdk cli 'console data:import'" => 'console data:import',
     'docker/sdk cli -c "vendor/bin/console data:import"' => null,
     'script -q .ai-dev/reset.log docker/sdk reset' => 'docker/sdk reset',
+    // recheck: shell keywords
+    'if true; then docker/sdk up; fi' => 'docker/sdk up',
+    'if docker/sdk up; then echo ok; fi' => 'docker/sdk up',
+    'if false; then :; else docker/sdk reset; fi' => 'docker/sdk reset',
+    'if false; then :; elif true; then docker/sdk up; fi' => 'docker/sdk up',
+    'for i in 1; do docker/sdk up; done' => 'docker/sdk up',
+    'while false; do :; done; until true; do docker/sdk reset; done' => 'docker/sdk reset',
+    'select x in a; do docker/sdk up; done' => 'docker/sdk up',
+    '! docker/sdk up' => 'docker/sdk up',
+    'time -p docker/sdk up' => 'docker/sdk up',
+    'case x in x) docker/sdk up;; esac' => 'docker/sdk up',
+    // recheck: a heredoc or here-string that is the input of a shell
+    "bash <<EOF2\ndocker/sdk up\nEOF2" => 'docker/sdk up',
+    "bash -s <<'EOF'\ndocker/sdk reset\nEOF" => 'docker/sdk reset',
+    "sh <<-EOF\n\tcd x && docker/sdk up\n\tEOF" => 'docker/sdk up',
+    'bash <<< "docker/sdk up"' => 'docker/sdk up',
+    "zsh <<< 'vendor/bin/console data:import'" => 'console data:import',
+    // recheck: programs that run another command
+    'echo up | xargs docker/sdk' => 'docker/sdk <verb from the xargs input>',
+    'xargs -n 1 docker/sdk up < list' => 'docker/sdk up',
+    'find . -maxdepth 0 -exec docker/sdk up \;' => 'docker/sdk up',
+    'find . -execdir vendor/bin/console data:import {} +' => 'console data:import',
+    'watch docker/sdk up' => 'docker/sdk up',
+    'watch -n 5 docker/sdk up' => 'docker/sdk up',
+    'caffeinate docker/sdk up' => 'docker/sdk up',
+    'caffeinate -i -t 3600 docker/sdk up' => 'docker/sdk up',
+    'setsid docker/sdk up' => 'docker/sdk up',
+    'nice -n 10 docker/sdk up' => 'docker/sdk up',
+    'ionice -c 3 docker/sdk reset' => 'docker/sdk reset',
+    'stdbuf -o L docker/sdk up' => 'docker/sdk up',
+    'exec docker/sdk up' => 'docker/sdk up',
+    'command docker/sdk up' => 'docker/sdk up',
+    'eval "docker/sdk up"' => 'docker/sdk up',
+    'nohup caffeinate timeout 3600 docker/sdk up &' => 'docker/sdk up',
+    // recheck: ANSI-C quoting does not hide the rest of the line
+    "echo \$'it\\'s'; docker/sdk up" => 'docker/sdk up',
+    // recheck: a program in a variable cannot be resolved (decision: allowed)
+    'D=docker/sdk; $D up' => null,
 ];
 foreach ($blocked as $cmd => $verb) {
     check('verb: `' . addcslashes($cmd, "\n\t") . '` is ' . ($verb ?? 'none'), rebuild_verb($cmd) === $verb);
@@ -135,6 +173,43 @@ $normal = [
     '# docker/sdk up',
     'ls',
     '',
+    // the 41 normal commands of the recheck
+    'docker/sdk logs',
+    "git commit -m 'docker/sdk reset; docker/sdk up'",
+    'git commit -m "$(printf \'x docker/sdk up\')"',
+    "git commit -m \"first line\n\ndocker/sdk up later\"",
+    "git commit -F - <<'EOF'\nrun docker/sdk up\nEOF",
+    'rg "docker/sdk up" docs',
+    'ls docs/docker/sdk',
+    'which docker/sdk',
+    'type docker/sdk',
+    'test -x docker/sdk && docker/sdk logs',
+    'docker/sdk cli "echo console data:import"',
+    'docker/sdk cli composer show',
+    'docker/sdk console list | grep data:import',
+    "alias up='docker/sdk up'",
+    'printf "docker/sdk up" > .ai-dev/x.txt',
+    'echo $(echo docker/sdk up)',
+    "sed -i '' 's/docker\\/sdk up/x/' notes.md",
+    'history | grep "docker/sdk up"',
+    'echo up; docker/sdk boot',
+    'echo a#docker/sdk up',
+    'docker/sdk console data:import-something',
+    'php vendor/bin/console list',
+    "python3 - <<EOF\nprint('docker/sdk up')\nEOF",
+    "cat <<EOF | tee x\ndocker/sdk up\nEOF",
+    "cat <<A <<B\ndocker/sdk up\nA\ndocker/sdk reset\nB",
+    // recheck: new forms next to the blocked ones
+    'if [ -x docker/sdk ]; then echo docker/sdk up; fi',
+    'for f in docker/sdk up; do echo $f; done',
+    "cat <<EOF > run.sh\ndocker/sdk up\nEOF",
+    'grep -c x <<< "docker/sdk up"',
+    'xargs echo docker/sdk up < list',
+    'find . -name "*.csv" -exec grep -l "docker/sdk up" {} \;',
+    'watch docker/sdk logs',
+    'caffeinate -i docker/sdk console cache:empty-all',
+    'eval "echo docker/sdk up"',
+    "echo \$'docker/sdk up'",
 ];
 foreach ($normal as $cmd) {
     check('verb: `' . addcslashes($cmd, "\n\t") . '` is none', rebuild_verb($cmd) === null);
@@ -173,6 +248,20 @@ check('claude: `cd .. &&` from a subfolder → blocked', $exit === 2);
 check('claude: `cd <abs project> &&` from outside → blocked', $exit === 2);
 [$exit] = run_rebuild($claude('cd ' . $tmp . '/without && docker/sdk reset', $with), $tmp . '/gate-fail.php');
 check('claude: `cd <folder without baseline> &&` → no opinion', $exit === 0);
+@mkdir($tmp . '/nobase', 0777, true);
+foreach (['{P}/docker/sdk up', 'env -C {P} docker/sdk up', 'bash -c "cd {P} && docker/sdk up"', 'pushd {P} && docker/sdk up', 'pushd {P} >/dev/null; docker/sdk reset', '{P}/vendor/bin/console data:import', 'cd {P}/src && ../docker/sdk up', '(cd {P} && docker/sdk up)', 'sh -s <<EOF' . "\ncd {P}\ndocker/sdk up\nEOF"] as $form) {
+    [$exit] = run_rebuild($claude(str_replace('{P}', $with, $form), $tmp . '/nobase'), $tmp . '/gate-fail.php');
+    check('claude: from a folder outside the project, `' . addcslashes($form, "\n") . '` → the root comes from the command, blocked', $exit === 2);
+}
+[$exit] = run_rebuild($claude('docker/sdk up', $tmp . '/nobase'), $tmp . '/gate-fail.php');
+check('claude: plain `docker/sdk up` in a folder outside any project → no opinion', $exit === 0);
+[$exit] = run_rebuild($claude('D=docker/sdk; $D up', $with), $tmp . '/gate-fail.php');
+check('claude: a program in a variable (`$D up`) → allowed (stated limit)', $exit === 0);
+@mkdir($with . '/src', 0777, true);
+[$exit] = run_rebuild($claude('if true; then docker/sdk up; fi', $with . '/src'), $tmp . '/gate-fail.php');
+check('claude: a keyword form from a subfolder → blocked', $exit === 2);
+[$exit, $out] = run_rebuild($copilot("bash <<EOF\ndocker/sdk up\nEOF", $with), $tmp . '/gate-fail.php');
+check('copilot: a heredoc fed to bash → deny', $exit === 0 && (json_decode($out, true)['permissionDecision'] ?? '') === 'deny');
 [$exit] = run_rebuild($claude('echo docker/sdk up >> .ai-dev/notes.md', $with), $tmp . '/gate-fail.php');
 check('claude: an echo of the command → not blocked', $exit === 0);
 [$exit] = run_rebuild($claude('docker/sdk up', $with), $tmp . '/no-such-gate.php');

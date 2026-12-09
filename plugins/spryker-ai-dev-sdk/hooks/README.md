@@ -17,10 +17,12 @@ release is appended to `.ai-dev/hooks.log`. It needs host `php`; without it the 
 
 The command is parsed like a shell line, not searched as text:
 
-- It is split into simple commands at `;`, `&&`, `||`, `|`, `&`, `(`, `)`, `{ }` and new lines, outside quotes. A `\` line break joins two lines. A comment (`#` at the start of a word) is dropped. A heredoc body is skipped. Redirections and their targets are dropped.
+- It is split into simple commands at `;`, `&&`, `||`, `|`, `&`, `(`, `)`, `{ }` and new lines, outside quotes (also `$'…'`). A `\` line break joins two lines. A comment (`#` at the start of a word) is dropped. Redirections and their targets are dropped.
+- Shell keywords are not programs: after `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `!`, `{`, `(` and `time`, the next word starts the simple command.
+- A heredoc body or a here-string is text, except when it is the input of a shell without `-c` (`bash <<EOF`, `sh -s <<'EOF'`, `bash <<< "…"`): then it is a script and is parsed.
 - The commands inside `$(...)`, backticks (also inside double quotes), `bash|sh|zsh -c "<...>"`, `script -c "<...>"` and `eval` are parsed too.
-- Leading `VAR=value` words are skipped, and so are the wrappers `env`, `time`, `nohup`, `sudo`, `nice`, `timeout <duration>`, `exec`, `command` and `script -q <file>`.
-- `cd <dir>` at the top level moves the folder used to find the project root for the commands after it.
+- Leading `VAR=value` words are skipped. For a program that runs another command, the rest of the words is that command: `env`, `time`, `nohup`, `sudo`, `nice`, `ionice`, `setsid`, `stdbuf`, `timeout <duration>`, `exec`, `command`, `xargs`, `watch`, `caffeinate`, `script -q <file>`, and the words between `-exec`/`-execdir` and `;`/`+` of `find`. `xargs docker/sdk` with no verb is blocked: the verb comes from the input.
+- The project root is searched from the working folder, moved by `cd <dir>` and `pushd <dir>` (also inside `bash -c` and a shell's heredoc) and by `env -C <dir>`. When the program is `docker/sdk` or `vendor/bin/console` with a folder in its path (`/p/docker/sdk`, `../docker/sdk`), the search starts in that folder.
 - A simple command is blocked when its program is `docker/sdk` in any path form (`./docker/sdk`, an absolute path, quoted) and its first argument that is not an option is `reset`, `clean-data` or `up`. It is also blocked when it runs `data:import` (or `data:import:<type>`) through `console`, `vendor/bin/console`, `php vendor/bin/console`, `docker/sdk console`, `docker/sdk cli console`, `docker/sdk cli vendor/bin/console` or `docker/sdk cli "<command line>"`.
 - `--help` or `-h` anywhere in the arguments: never blocked.
 
@@ -28,9 +30,12 @@ Decisions for the cases that a static parse cannot settle:
 
 | case | decision | why |
 |---|---|---|
-| text in a heredoc body, also when the heredoc feeds `bash` (`bash <<EOF`) | not a command, allowed | a heredoc body is usually a file the agent writes |
+| text in a heredoc body or here-string of a program that is not a shell (`cat > f <<EOF`, `python3 - <<EOF`, `git commit -F -`) | not a command, allowed | a heredoc body is usually a file the agent writes |
+| the body of `bash <<EOF` / `sh -s <<EOF` / `bash <<< "…"` | parsed as commands | the shell runs it |
+| `echo up \| xargs docker/sdk` | blocked | the verb comes from the input, which the hook does not evaluate |
+| folder options of other programs (`make -C`, `git -C`) | not followed | they do not run `docker/sdk` |
 | an argument of `echo`, `printf`, `git commit -m`, `grep` | not a command, allowed | only the program word decides |
-| a command in a variable (`$CMD`, `cmd=docker/sdk; $cmd up`) | allowed | the value is unknown before the shell runs |
+| a command in a variable (`$CMD`, `D=docker/sdk; $D up`) | allowed | the value is unknown before the shell runs; blocking every `$X up` would block normal commands |
 | `cd $VAR`, `cd -`, `cd` to a folder that does not exist | the folder does not change | the target is unknown |
 | options before the verb (`docker/sdk -v up`) | blocked | the first argument that is not an option is the verb |
 | `docker compose exec`, `docker exec … console data:import` | allowed | the project uses `docker/sdk`; this form is outside the scope |
