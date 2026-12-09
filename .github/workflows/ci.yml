@@ -151,6 +151,12 @@ jobs:
             - name: Both hook files declare the same hooks
               run: php bin/lint-hook-parity.php
 
+            - name: Translate-content helpers (harvest, url-map, kv-check)
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/translate-content/scripts/translate.test.php
+
+            - name: Rebuild guard, under both harnesses
+              run: php tests/plugins/spryker-ai-dev-sdk/hooks/guard-rebuild.test.php
+
     lowest:
         name: Prefer Lowest
         runs-on: ubuntu-latest

@@ -114,6 +114,18 @@
         ]
     },
     "hooks": {
+        "PreToolUse": [
+            {
+                "matcher": "Bash",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "command -v php >/dev/null 2>&1 && exec php \"$CLAUDE_PROJECT_DIR/.claude/hooks/spryker-ai-dev-sdk/guard-rebuild.php\" || exit 0",
+                        "timeout": 60
+                    }
+                ]
+            }
+        ],
         "Stop": [
             {
                 "hooks": [

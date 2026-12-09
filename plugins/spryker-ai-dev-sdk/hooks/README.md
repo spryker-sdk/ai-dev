@@ -1,11 +1,12 @@
 # Hooks
 
-The plugin ships two hooks: `scripts/sync-rules.sh` on session start, and `guard-stop.php` on the
-end-of-turn event.
+The plugin ships three hooks: `scripts/sync-rules.sh` on session start, `guard-rebuild.php` before a shell
+command, and `guard-stop.php` on the end-of-turn event.
 
 | hook | event | what it does |
 |---|---|---|
 | `scripts/sync-rules.sh` | `SessionStart` / `sessionStart` | Offers, once per project, to install the Spryker coding rules as path-scoped rule files. It writes no rule files itself: it states the offer, stamps `.ai-dev/rules.<tool>.suggested` so the offer is never repeated, and leaves the decision to the person. Installing is a separate call — `sync-rules.sh --target <project> --harness <claude\|copilot>`, which the agent runs on a yes, or the `ai-dev-setup` rules-only flow. Silent once the rules are installed, outside a Spryker project, in CI, and when `.ai-dev/no-rules-sync` exists. |
+| `guard-rebuild.php` | `PreToolUse` (matcher `Bash`) / `preToolUse` | A shell command that rebuilds the stack or imports data does not run while the import gate has a gating finding. It matches `docker/sdk reset`, `docker/sdk clean-data`, `docker/sdk up` and `console data:import` (also behind `docker/sdk` and `docker/sdk cli`); text inside quotes, other `docker/sdk` verbs and every other command pass untouched. It acts only in a project with `.ai-dev/gate-baseline.json`. It runs `spryker-import-tools/scripts/validate.php gate`; on exit 2 it blocks and prints the findings count, the first finding, and the gate command to run before the command is run again. When the gate cannot run (no `validate.php`, timeout, no `php`), the command is allowed and `.ai-dev/hooks.log` records it. Both harnesses have this event, so both hook files declare it. The block is exit 2 with the reason on stderr for the harness that reads `hooks/hooks.json`, and `permissionDecision: deny` on exit 0 under Copilot. |
 | `guard-stop.php` | `Stop` / `agentStop` | An **autonomous** run does not end its turn with work outstanding. When a state file says `run_mode: autonomous` and its steps table still has a row that is not `done` or `skipped`, the stop is **refused** and the reason names the open steps, starting with the next one. Stops that pass: a turn that ends on a question only the person can answer (not "continue?" or "OK?"), a line starting with `NEEDS YOU:` or another wait-on-the-person marker, or a structured question. Neither harness has loop protection for this event, so the hook carries its own — at most three consecutive refusals, and it lets go at once if the closing message repeats. |
 
 It acts only while a wizard state file (`.ai-dev/project-setup.md` or `.ai-dev/demo-prep.md`) says
@@ -16,8 +17,8 @@ release is appended to `.ai-dev/hooks.log`. It needs host `php`; without it the 
 
 | file | read by | format |
 |---|---|---|
-| `hooks/hooks.json` | Claude Code | `Stop` and `SessionStart`, `command` key, `timeout` in seconds |
-| `hooks.json` (plugin root) | GitHub Copilot | `version: 1`, `agentStop` and `sessionStart`, `bash` key, `timeoutSec` |
+| `hooks/hooks.json` | Claude Code | `PreToolUse`, `Stop` and `SessionStart`, `command` key, `timeout` in seconds |
+| `hooks.json` (plugin root) | GitHub Copilot | `version: 1`, `preToolUse`, `agentStop` and `sessionStart`, `bash` key, `timeoutSec` |
 
 Copilot looks for `plugin.json`'s own `hooks` field, then the plugin root's `hooks.json`, then
 `hooks/hooks.json`, and the first file that exists **and parses** wins — so the root file shadows
@@ -45,7 +46,7 @@ blanket `Bash(docker/sdk:*)` rule.
 
 ## Setup install (skills copied into the harness's project skills folder, no plugin)
 
-Copy `guard-stop.php` and `lib.php` into the harness's project hooks folder under a
+Copy `guard-stop.php`, `guard-rebuild.php` and `lib.php` into the harness's project hooks folder under a
 `spryker-ai-dev-sdk/` subfolder (Claude Code: `.claude/hooks/spryker-ai-dev-sdk/`) and merge the
 `hooks` and `permissions` blocks of `settings.example.json` into the harness settings file
 (Claude Code: `.claude/settings.json`).
