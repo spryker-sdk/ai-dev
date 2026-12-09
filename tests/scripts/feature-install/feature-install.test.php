@@ -441,6 +441,8 @@ $relDb = static function (string $file, string $key, int $categoryId, int $categ
     $pdo->exec('CREATE TABLE spy_glossary_key (id_glossary_key INTEGER, key TEXT, is_active INTEGER)');
     $pdo->exec('CREATE TABLE spy_category (id_category INTEGER, category_key TEXT)');
     $pdo->exec('CREATE TABLE spy_product_category (id_product_category INTEGER, fk_product_abstract INTEGER, fk_category INTEGER, product_order INTEGER)');
+    $pdo->exec('CREATE TABLE spy_product_abstract (id_product_abstract INTEGER, sku TEXT)');
+    $pdo->exec("INSERT INTO spy_product_abstract VALUES (10, 'sku-10')");
     $pdo->exec("INSERT INTO spy_glossary_key VALUES (1, '$key', 1)");
     $pdo->exec('INSERT INTO spy_category VALUES (' . (5 + $categoryKeyOffset) . ", 'shoes'), (" . (6 + $categoryKeyOffset) . ", 'shirts')");
     $pdo->exec("INSERT INTO spy_product_category VALUES (1, 10, $categoryId, 0)");
@@ -456,19 +458,22 @@ check('a changed glossary key and a product in another category are named', $exi
 [$exit, $output] = $copyRun(['--compare', 'rel-a', 'rel-c']);
 check('the same relation under other category ids is equal', $exit === 0);
 // a category node moved under another parent is a difference; the same tree under other ids is not
-$treeDb = static function (string $file, int $parent, int $offset = 0): void {
+$treeDb = static function (string $file, int $parent, int $offset = 0, bool $unknown = false): void {
     $pdo = new PDO('sqlite:' . $file);
     $pdo->exec('CREATE TABLE spy_category (id_category INTEGER, category_key TEXT)');
     $pdo->exec('CREATE TABLE spy_category_node (id_category_node INTEGER, fk_category INTEGER, fk_parent_category_node INTEGER, is_root INTEGER)');
-    $pdo->exec('CREATE TABLE spy_thing (id_thing INTEGER, fk_unknown_target INTEGER, name TEXT)');
+    if ($unknown) {
+        $pdo->exec('CREATE TABLE spy_thing (id_thing INTEGER, fk_unknown_target INTEGER, name TEXT)');
+        $pdo->exec("INSERT INTO spy_thing VALUES (1, 1, 'x')");
+    }
     $pdo->exec('INSERT INTO spy_category VALUES (' . (5 + $offset) . ", 'shoes'), (" . (6 + $offset) . ", 'hats'), (" . (7 + $offset) . ", 'kids')");
     $pdo->exec('INSERT INTO spy_category_node VALUES (' . (1 + $offset) . ', ' . (5 + $offset) . ', NULL, 1), (' . (2 + $offset) . ', ' . (6 + $offset) . ', NULL, 1), (' . (3 + $offset) . ', ' . (7 + $offset) . ', ' . ($parent + $offset) . ', 0)');
-    $pdo->exec("INSERT INTO spy_thing VALUES (1, 1, 'x')");
 };
 $treeDb($dumpDir . '/tree-a.db', 1);
 $treeDb($dumpDir . '/tree-b.db', 2);
 $treeDb($dumpDir . '/tree-c.db', 1, 50);
-foreach (['tree-a', 'tree-b', 'tree-c'] as $label) {
+$treeDb($dumpDir . '/tree-d.db', 1, 0, true);
+foreach (['tree-a', 'tree-b', 'tree-c', 'tree-d'] as $label) {
     [, $treeOut] = $copyRun(['--dump', $label, '--dsn', 'sqlite:' . $dumpDir . '/' . $label . '.db']);
 }
 check('a relation column without a target table is listed as not compared', str_contains($treeOut, 'not compared') && str_contains($treeOut, 'spy_thing.fk_unknown_target'));
@@ -476,6 +481,50 @@ check('a relation column without a target table is listed as not compared', str_
 check('a node moved under another parent is a difference', $exit === 1 && str_contains($output, 'spy_category_node'));
 [$exit] = $copyRun(['--compare', 'tree-a', 'tree-c']);
 check('the same tree under other ids is equal', $exit === 0);
+[$exit, $output] = $copyRun(['--compare', 'tree-a', 'tree-d']);
+check('a relation that cannot be compared is no EQUAL: exit 1, named', $exit === 1 && !str_contains($output, 'EQUAL') && str_contains($output, 'spy_thing.fk_unknown_target'));
+// URL relations by the natural key of the row they point to
+$urlDb = static function (string $file, int $node, int $page): void {
+    $pdo = new PDO('sqlite:' . $file);
+    $pdo->exec('CREATE TABLE spy_category (id_category INTEGER, category_key TEXT)');
+    $pdo->exec('CREATE TABLE spy_category_node (id_category_node INTEGER, fk_category INTEGER)');
+    $pdo->exec('CREATE TABLE spy_cms_page (id_cms_page INTEGER, page_key TEXT)');
+    $pdo->exec('CREATE TABLE spy_url (id_url INTEGER, url TEXT, fk_resource_categorynode INTEGER, fk_resource_page INTEGER)');
+    $pdo->exec("INSERT INTO spy_category VALUES (5, 'shoes'), (6, 'hats')");
+    $pdo->exec('INSERT INTO spy_category_node VALUES (1, 5), (2, 6)');
+    $pdo->exec("INSERT INTO spy_cms_page VALUES (1, 'imprint'), (2, 'privacy')");
+    $pdo->exec("INSERT INTO spy_url VALUES (1, '/de/schuhe', $node, NULL), (2, '/de/impressum', NULL, $page)");
+};
+$urlDb($dumpDir . '/url-a.db', 1, 1);
+$urlDb($dumpDir . '/url-b.db', 2, 1);
+$urlDb($dumpDir . '/url-c.db', 1, 2);
+foreach (['url-a', 'url-b', 'url-c'] as $label) {
+    [, $urlOut] = $copyRun(['--dump', $label, '--dsn', 'sqlite:' . $dumpDir . '/' . $label . '.db']);
+}
+check('fk_resource_categorynode and fk_resource_page are mapped', !str_contains($urlOut, 'not compared'));
+[$exit, $output] = $copyRun(['--compare', 'url-a', 'url-b']);
+check('a category URL that points to another node is a difference', $exit === 1 && str_contains($output, 'spy_url'));
+[$exit, $output] = $copyRun(['--compare', 'url-a', 'url-c']);
+check('a CMS URL that points to another page is a difference', $exit === 1 && str_contains($output, 'spy_url'));
+// a cycle of parents in another row order and under other ids
+$cycleDb = static function (string $file, array $nodes, array $categories): void {
+    $pdo = new PDO('sqlite:' . $file);
+    $pdo->exec('CREATE TABLE spy_category (id_category INTEGER, category_key TEXT)');
+    $pdo->exec('CREATE TABLE spy_category_node (id_category_node INTEGER, fk_category INTEGER, fk_parent_category_node INTEGER)');
+    foreach ($categories as [$id, $key]) {
+        $pdo->exec("INSERT INTO spy_category VALUES ($id, '$key')");
+    }
+    foreach ($nodes as [$id, $category, $parent]) {
+        $pdo->exec("INSERT INTO spy_category_node VALUES ($id, $category, $parent)");
+    }
+};
+$cycleDb($dumpDir . '/cyc-a.db', [[1, 5, 2], [2, 6, 1]], [[5, 'root'], [6, 'shoes']]);
+$cycleDb($dumpDir . '/cyc-b.db', [[8, 16, 7], [7, 15, 8]], [[16, 'shoes'], [15, 'root']]);
+foreach (['cyc-a', 'cyc-b'] as $label) {
+    $copyRun(['--dump', $label, '--dsn', 'sqlite:' . $dumpDir . '/' . $label . '.db']);
+}
+[$exit, $output] = $copyRun(['--compare', 'cyc-a', 'cyc-b']);
+check('a cycle of parents in another row order and ids is equal', $exit === 0);
 // a label with a path writes nothing outside
 [$exit] = $copyRun(['--dump', '../../outside-dump', '--dsn', 'sqlite:' . $dumpDir . '/rel-a.db']);
 check('a label with .. is exit 2 and writes nothing', $exit === 2 && !is_file(dirname($dumpDir, 2) . '/outside-dump.json') && !is_file(dirname($dumpDir) . '/state-../../outside-dump.json'));

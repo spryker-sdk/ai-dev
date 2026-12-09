@@ -15,7 +15,10 @@
  * row of the table with the column `id_<name>` (or, with the leading words dropped, `id_category_node`
  * for `fk_parent_category_node`), with its own relations resolved the same way. So a product moved to
  * another category, or a node moved under another parent, is a difference. An `fk_*` column whose
- * table is not found is left out and listed as "not compared" in the dump output and the dump file. Per
+ * table is not found is left out and listed as "not compared" in the dump output and the dump file;
+ * --compare then gives exit 1 and names it, never EQUAL. `fk_resource_categorynode` maps to
+ * `id_category_node` (the name without `_`), `fk_resource_page` to `id_cms_page` (the one id column
+ * that ends with the name). A cycle of relations is keyed by the row content, in any row order. Per
  * search index: the document count and a hash of the mappings and settings (creation date, uuid,
  * version and name left out). Per key-value storage (Redis): the number of keys for each key prefix
  * (the first two segments, so the ids in the keys do not matter); SPRYKER_KEY_VALUE_STORE_HOST,
@@ -113,11 +116,25 @@ function ds_normalise_row(array $row, string $table = '', ?callable $resolve = n
  */
 function ds_fk_target(string $column, array $idColumns): ?string
 {
+    $flat = [];
+    foreach (array_keys($idColumns) as $idColumn) {
+        $flat[str_replace('_', '', substr($idColumn, 3))][] = $idColumn;
+    }
     $words = explode('_', substr($column, 3));
     while ($words !== []) {
-        $candidate = 'id_' . implode('_', $words);
-        if (isset($idColumns[$candidate])) {
-            return $candidate;
+        $name = implode('_', $words);
+        // `id_<name>`; the same without `_` (`categorynode` -> `id_category_node`); else the one id
+        // column that ends with the name (`page` -> `id_cms_page`).
+        if (isset($idColumns['id_' . $name])) {
+            return 'id_' . $name;
+        }
+        $key = str_replace('_', '', $name);
+        if (count($flat[$key] ?? []) === 1) {
+            return $flat[$key][0];
+        }
+        $ending = array_values(array_filter(array_keys($idColumns), static fn (string $c): bool => str_ends_with($c, '_' . $name)));
+        if (count($ending) === 1) {
+            return $ending[0];
         }
         array_shift($words);
     }
@@ -176,7 +193,9 @@ function ds_dump_tables(PDO $pdo, string $engine, array &$skipped = []): array
     // row it points to, resolved recursively (a node by its category and its parent node).
     $memo = [];
     $resolve = null;
-    $resolve = static function (string $column, $value, int $depth = 0) use (&$resolve, &$memo, $idColumns, $rowsById): string|false|null {
+    // $path: the rows on the way; a row met again is a cycle, keyed by its own content (without
+    // relations), and no result below a cycle is cached, so the key does not depend on the row order.
+    $resolve = static function (string $column, $value, array $path = [], bool &$cyclic = false) use (&$resolve, &$memo, $idColumns, $rowsById): string|false|null {
         $target = ds_fk_target($column, $idColumns);
         if ($target === null) {
             return false;
@@ -185,20 +204,32 @@ function ds_dump_tables(PDO $pdo, string $engine, array &$skipped = []): array
             return null;
         }
         $id = (string)$value;
-        if (isset($memo[$target][$id])) {
-            return $memo[$target][$id];
-        }
         $row = $rowsById[$target][$id] ?? null;
         if ($row === null) {
             return 'missing';
         }
-        if ($depth > 12) {
-            return 'deep';
-        }
-        $memo[$target][$id] = 'cycle';
-        $key = md5(ds_normalise_row($row, $idColumns[$target], static fn (string $c, $v) => $resolve($c, $v, $depth + 1)));
+        $node = $target . '#' . $id;
+        if (isset($path[$node])) {
+            $cyclic = true;
+            $own = array_filter($row, static fn ($c): bool => !str_starts_with((string)$c, 'fk_'), ARRAY_FILTER_USE_KEY);
 
-        return $memo[$target][$id] = $key;
+            return 'cycle:' . md5(ds_normalise_row($own, $idColumns[$target]));
+        }
+        if (isset($memo[$node])) {
+            return $memo[$node];
+        }
+        $path[$node] = true;
+        $below = false;
+        $key = md5(ds_normalise_row($row, $idColumns[$target], static function (string $c, $v) use (&$resolve, $path, &$below) {
+            return $resolve($c, $v, $path, $below);
+        }));
+        if ($below) {
+            $cyclic = true;
+        } else {
+            $memo[$node] = $key;
+        }
+
+        return $key;
     };
     $result = [];
     foreach ($tables as $table) {
@@ -479,6 +510,11 @@ function ds_main(array $argv): int
             }
         }
         $differences = ds_compare($a, $b);
+        $notCompared = array_values(array_unique(array_merge((array)($a['notCompared'] ?? []), (array)($b['notCompared'] ?? []))));
+        sort($notCompared);
+        if ($notCompared !== []) {
+            $differences[] = 'not compared (no table has the id column): ' . implode(', ', $notCompared) . ' — the dumps cannot be called equal';
+        }
         fwrite(STDOUT, $differences === []
             ? sprintf("EQUAL: %s and %s hold the same data (%d tables, %d search indices, %d key prefixes).\n", $argv[2], $argv[3], count($a['tables'] ?? []), count($a['search'] ?? []), count($a['redis'] ?? []))
             : sprintf("%d difference(s) between %s and %s:\n  %s\n", count($differences), $argv[2], $argv[3], implode("\n  ", $differences)));
