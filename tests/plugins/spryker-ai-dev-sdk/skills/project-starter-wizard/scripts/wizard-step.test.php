@@ -49,6 +49,7 @@ function project(string $name, bool $demo = false): string
     global $tmp;
     $dir = $tmp . '/' . $name;
     mkdir($dir . '/.ai-dev', 0777, true);
+    file_put_contents($dir . '/composer.json', '{}');
     copy(FIXTURES . '/project-setup.md', $dir . '/.ai-dev/project-setup.md');
     if ($demo) {
         copy(FIXTURES . '/demo-prep.md', $dir . '/.ai-dev/demo-prep.md');
@@ -263,12 +264,128 @@ check('done harvest-source-materials: all needs covered -> done', $code === 0);
 // --- errors ---
 [$code, $out] = step($d, ['done', 'no-such-step']);
 check('a step in no state file: exit 2, the rows listed', $code === 2 && str_contains($out, 'has no row `no-such-step`') && str_contains($out, 'define-stores'));
-[$code, $out] = step($tmp, ['done', 'define-stores']);
+@mkdir($tmp . '/empty/.ai-dev', 0777, true);
+file_put_contents($tmp . '/empty/composer.json', '{}');
+[$code, $out] = step($tmp . '/empty', ['done', 'define-stores']);
 check('no state file: exit 2', $code === 2 && str_contains($out, 'no state file'));
 [$code] = step($d, ['done']);
 check('usage error: exit 2', $code === 2);
 [$code, $out] = step($d, ['--help']);
 check('--help: exit 0, modes and exit codes', $code === 0 && str_contains($out, 'resume') && str_contains($out, 'Exit codes'));
+
+// --- demo-prep: the checks of the CHECK-demo list ---
+/** A demo project with a needs list B1, B2, the harvest root covered, and the given rehearsal and report. */
+function demo(string $name, string $beats, string $report, string $needs = "## Needs\n\n### B1 — order below the limit\n\n### B2 — approval\n"): string
+{
+    $dir = project($name, true);
+    file_put_contents($dir . '/.ai-dev/demo-prep.md', (string) file_get_contents($dir . '/.ai-dev/demo-prep.md') . "\n" . $needs);
+    file_put_contents($dir . '/.ai-dev/rehearsal.md', "## Beats\n\n| beat | as in the brief | result |\n|---|---|---|\n" . $beats);
+    file_put_contents($dir . '/.ai-dev/rehearsal-verifier-report.md', $report);
+
+    return $dir;
+}
+$passBoth = "| B1 | order below the limit | pass |\n| B2 | approval | pass |\n";
+
+$x = demo('close-fail-verdict', $passBoth, "VERDICT B1: PASS ordered\nVERDICT B2: FAIL no approval mail\n");
+file_put_contents($x . '/.ai-dev/demo-prep.md', str_replace(['| pending |'], ['| done |'], (string) file_get_contents($x . '/.ai-dev/demo-prep.md')));
+[$code, $out] = step($x, ['close']);
+check('close: a pass beat with a FAIL verdict fails line 1', $code === 1 && str_contains($out, '1. Every beat rehearsed: NOT MET') && str_contains($out, 'beat B2: result pass, but the verifier verdict is FAIL'));
+file_put_contents($x . '/.ai-dev/rehearsal.md', "## Beats\n\n| beat | as in the brief | result |\n|---|---|---|\n| B1 | order below the limit | ok |\n");
+[$code, $out] = step($x, ['close']);
+check('close: an invalid result word and a need without a beat row fail line 1', $code === 1 && str_contains($out, '1. Every beat rehearsed: NOT MET') && str_contains($out, 'beat B1: result `ok`'));
+
+$x = demo('no-needs', "| B1 | order below the limit | pass |\n", "VERDICT B1: PASS ok\n", '');
+[$code, $out] = step($x, ['done', 'rehearsal']);
+check('done rehearsal without a ## Needs section: in-progress (no needs list)', $code === 1 && str_contains(row($x, 'rehearsal', '.ai-dev/demo-prep.md'), 'in-progress (no needs list in .ai-dev/demo-prep.md'));
+$x = demo('needs-list-heading', "| B1 | order below the limit | pass |\n", "VERDICT B1: PASS ok\n", "## Needs list\n\n### B1 — x\n");
+[$code] = step($x, ['done', 'rehearsal']);
+check('done rehearsal with the heading "## Needs list": in-progress', $code === 1);
+$x = demo('needs-dash', $passBoth, "VERDICT B1: PASS ok\nVERDICT B2: PASS ok\n", "## Needs\n\n### B1 – order below the limit\n\n### B2: approval\n");
+[$code, $out] = step($x, ['done', 'rehearsal']);
+check('needs headings with an en dash or a colon: the beat ids are read', $code === 0);
+
+$x = demo('verdict-conflict', "| B1 | order below the limit | pass |\n| B2 | approval | gap: no mail |\n", "VERDICT B1: FAIL no order\nVERDICT B2: FAIL x\nVERDICT B1: PASS ok\n");
+[$code, $out] = step($x, ['done', 'rehearsal']);
+check('two verdict lines that disagree (FAIL then PASS): in-progress, both named', $code === 1 && str_contains($out, 'verdict lines for B1 disagree (FAIL, PASS)'));
+$x = demo('verdict-ish', $passBoth, "VERDICT B1: PASS-ish, cart only\nVERDICT B2: PASS ok\n");
+[$code, $out] = step($x, ['done', 'rehearsal']);
+check('`PASS-ish` is not PASS: in-progress', $code === 1 && str_contains($out, 'no clear PASS, FAIL or BLOCKED word'));
+
+$x = demo('stale-rehearsal-report', $passBoth, "VERDICT B1: PASS ok\nVERDICT B2: PASS ok\n");
+touch($x . '/.ai-dev/rehearsal-verifier-report.md', time() - 3600);
+file_put_contents($x . '/.ai-dev/boot.log', "rebuild\n");
+touch($x . '/.ai-dev/boot.log', time() - 60);
+[$code, $out] = step($x, ['done', 'rehearsal']);
+check('rehearsal verifier report older than the last rebuild: in-progress', $code === 1 && str_contains($out, 'rehearsal-verifier-report.md older than the last rebuild'));
+$x = project('stale-build', true);
+file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
+touch($x . '/.ai-dev/verifier-report.md', time() - 3600);
+file_put_contents($x . '/.ai-dev/boot.log', "rebuild\n");
+[$code, $out] = step($x, ['done', 'build']);
+check('build verifier report older than the last rebuild: in-progress', $code === 1 && str_contains($out, 'verifier report older than the last rebuild'));
+
+$x = project('pipe-status', true);
+file_put_contents($x . '/.ai-dev/verifier-report.md', "# no verdict line\n");
+step($x, ['done', 'build']);
+$broken = row($x, 'build', '.ai-dev/demo-prep.md');
+file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
+[$code] = step($x, ['done', 'build']);
+$fixed = row($x, 'build', '.ai-dev/demo-prep.md');
+check('an in-progress status keeps the row at four cells; done replaces it whole', count(ws_cells($broken)) === 4 && $code === 0 && count(ws_cells($fixed)) === 4 && !str_contains($fixed, 'line)'));
+$x = project('pipe-ac', true);
+file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT a|b: FAIL x\n");
+step($x, ['done', 'build']);
+check('an AC id with `|` keeps the row at four cells', count(ws_cells(row($x, 'build', '.ai-dev/demo-prep.md'))) === 4);
+
+$x = demo('gaps-two-lines', "| B1 | order below the limit | pass |\n| B2 | approval | gap: approval mail not sent |\n", "VERDICT B1: PASS ok\nVERDICT B2: FAIL x\n");
+file_put_contents($x . '/.ai-dev/demo-prep.md', preg_replace('/\A---\n/', "---\ngaps_accepted: [\n    \"B2: approval mail\"]\n", (string) file_get_contents($x . '/.ai-dev/demo-prep.md'), 1));
+check('gaps_accepted: a flow list over two lines is read', ws_gap_problems($x) === []);
+foreach (["gaps_accepted: [B2]", "gaps_accepted: ['B2: x, y', B3]", "gaps_accepted:\n  - \"B2: x\"", "gaps_accepted: [\"B1: a, b\",\n  \"B2: c\"]   # accepted"] as $i => $form) {
+    file_put_contents($x . '/.ai-dev/demo-prep.md', preg_replace('/\A---\n(gaps_accepted:.*?\n(?=[a-z]))?/s', "---\n" . $form . "\n", (string) file_get_contents($x . '/.ai-dev/demo-prep.md'), 1));
+    check("gaps_accepted form {$i} is read", in_array('B2', ws_gaps_accepted((string) file_get_contents($x . '/.ai-dev/demo-prep.md')), true));
+}
+
+$b = project('hosts-declined');
+file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\nVERDICT 2: BLOCKED hosts\n");
+[$code, $out] = step($b, ['done', 'boot-and-verify']);
+check('boot-and-verify with a BLOCKED AC and no flag: in-progress', $code === 1);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
+check('--hosts-declined alone accepts BLOCKED browser ACs: the terminal state', $code === 0 && str_contains(row($b, 'boot-and-verify'), WS_HOSTS_DECLINED));
+file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: FAIL x\nVERDICT 2: BLOCKED hosts\n");
+step($b, ['start', 'boot-and-verify']);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
+check('--hosts-declined does not accept a FAIL', $code === 1 && str_contains($out, 'AC 1'));
+
+// --- paths ---
+$x = project('paths', true);
+@mkdir($tmp . '/outside-ws', 0777, true);
+copy(FIXTURES . '/demo-prep.md', $tmp . '/outside-ws/demo-prep.md');
+$before = (string) file_get_contents($tmp . '/outside-ws/demo-prep.md');
+foreach ([['note', 'rehearsal', 'progress'], ['done', 'rehearsal'], ['start', 'rehearsal'], ['close'], ['resume']] as $args) {
+    [$code, $out] = step($x, array_merge($args, ['--state', '../outside-ws/demo-prep.md']));
+    check('--state outside the project (' . $args[0] . '): exit 2, nothing written', $code === 2 && file_get_contents($tmp . '/outside-ws/demo-prep.md') === $before);
+}
+[$code] = step($x, ['note', 'rehearsal', 'progress', '--state', 'composer.json']);
+check('--state inside the project but outside .ai-dev/: exit 2', $code === 2);
+$x = project('paths-link', true);
+unlink($x . '/.ai-dev/demo-prep.md');
+copy(FIXTURES . '/demo-prep.md', $tmp . '/outside-ws/linked.md');
+symlink($tmp . '/outside-ws/linked.md', $x . '/.ai-dev/demo-prep.md');
+[$code] = step($x, ['start', 'rehearsal']);
+check('a symlinked state file that leaves the project: exit 2, the target unchanged', $code === 2 && file_get_contents($tmp . '/outside-ws/linked.md') === $before);
+$x = $tmp . '/ai-dev-link';
+mkdir($x);
+file_put_contents($x . '/composer.json', '{}');
+symlink($tmp . '/outside-ws', $x . '/.ai-dev');
+[$code] = step($x, ['start', 'rehearsal']);
+check('a symlinked .ai-dev folder outside the project: exit 2', $code === 2 && file_get_contents($tmp . '/outside-ws/demo-prep.md') === $before);
+$x = $tmp . '/no-project';
+mkdir($x . '/.ai-dev', 0777, true);
+copy(FIXTURES . '/demo-prep.md', $x . '/.ai-dev/demo-prep.md');
+[$code] = step($x, ['done', 'rehearsal']);
+check('no composer.json in the working folder: exit 2, nothing written', $code === 2 && !is_dir($x . '/.ai-dev/evidence'));
+[$code] = step($d, ['done', 'build', '--currancy', 'CHF']);
+check('an unknown option: exit 2', $code === 2);
 
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {

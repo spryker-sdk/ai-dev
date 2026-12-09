@@ -36,6 +36,10 @@
  *
  * Timestamps are local time (local-time.php): TZ, else the system zone, else php.ini.
  *
+ * A state file must resolve inside the project's .ai-dev/ folder; the working folder must hold composer.json.
+ * A verifier report older than the last rebuild log is out of date. `close` runs the rehearsal checks of `done`
+ * again. --hosts-declined accepts BLOCKED verdicts (not FAIL) of the verifier report.
+ *
  * Exit codes: 0 done, already done, or recorded; 1 a check failed (the row is in-progress), or resume
  * found no confirmed answer set; 2 usage, no state file, no such row, a skipped row, or validate.php not
  * found.
@@ -81,7 +85,9 @@ Usage (from the project root):
 
 State files: .ai-dev/project-setup.md and .ai-dev/demo-prep.md. <step> is the row in the Steps table
 (`build` finds `build (project track)`). --state names the file when needed; resume defaults to
-project-setup.md, else demo-prep.md.
+project-setup.md, else demo-prep.md. A state file must resolve (symlinks included) inside the
+project's .ai-dev/ folder, and the working folder must hold composer.json; else exit 2, nothing
+written.
 
 done      In this order: runs validate.php gate (define-stores, demo-run-sheet) or gate --strict
           (project-data, boot-and-verify, rehearsal); checks the files the step needs
@@ -94,7 +100,13 @@ done      In this order: runs validate.php gate (define-stores, demo-run-sheet) 
           .ai-dev/run.log. Prints the verdict, the evidence file and the next open step.
           --outcome: the one-line result for the note and the END line. --deviations: the
           Deviations text of the END line. --hosts-declined: the terminal state
-          `done (browser ACs BLOCKED — /etc/hosts declined)` (the verifier report is still required).
+          `done (browser ACs BLOCKED — /etc/hosts declined)`; the verifier report is still required,
+          and BLOCKED verdicts are accepted without --deviations (FAIL is not).
+          A verifier report (.ai-dev/verifier-report.md, .ai-dev/rehearsal-verifier-report.md) older
+          than the last rebuild log is out of date. Two verdict lines that disagree for one id, or a
+          verdict word followed by other than a space or the line end (`PASS-ish`), are findings.
+          rehearsal: one beat row per `### <id>` of `## Needs` in .ai-dev/demo-prep.md (no needs
+          list is a finding), each result pass, gap: <text> or blocked: <text>, each with its verdict.
           A `skipped` row is refused (exit 2); a `done` row is left as it is (exit 0). Both write
           nothing; `start` reopens a step.
 start     The row becomes `in-progress`; appends `| START run_mode=<mode>` to run.log.
@@ -103,8 +115,8 @@ resume    Appends the RESUME line to run.log; prints the run mode, whether answe
           set, the first step that is not done or skipped with its note, and the follow-ups count.
 close     demo-prep only (default state .ai-dev/demo-prep.md): the "prepared" check. Prints the four
           lines of the closing checklist, each with its evidence, and writes them to
-          .ai-dev/evidence/close.md: (1) every Steps row done or skipped and .ai-dev/rehearsal.md with
-          no pending beat; (2) every gap: or blocked: beat in gaps_accepted; (3) the handover report
+          .ai-dev/evidence/close.md: (1) every Steps row done or skipped and the checks of `done
+          rehearsal` again (beats, needs list, verdicts, dates); (2) every gap: or blocked: beat in gaps_accepted; (3) the handover report
           present and `handover-check.php all` clean; (4) `harvest.php verify` clean for the
           harvest_root of the state file. Exit 0 all four hold ("prepared" may be said), 1 a line
           fails, 2 usage or no state file.
@@ -124,6 +136,10 @@ HELP;
  */
 function ws_load_state(string $root, string $rel): array|string
 {
+    $outside = ws_outside_ai_dev($root, $rel);
+    if ($outside !== null) {
+        return $outside;
+    }
     $path = $root . '/' . $rel;
     if (!is_file($path)) {
         return "no state file {$rel}";
@@ -252,6 +268,23 @@ function ws_find(string $root, string $step, ?string $stateOption): array|string
     return implode('; ', $reasons);
 }
 
+/**
+ * A state file must resolve, with symlinks, to a file inside the project's .ai-dev/ folder.
+ *
+ * @return string|null the reason it does not, null when it does
+ */
+function ws_outside_ai_dev(string $root, string $rel): ?string
+{
+    $base = realpath($root . '/.ai-dev');
+    $path = $root . '/' . $rel;
+    $real = file_exists($path) || is_link($path) ? realpath($path) : (realpath(dirname($path)) !== false ? realpath(dirname($path)) . '/' . basename($path) : false);
+    if ($base === false || $real === false || !str_starts_with($real, $base . '/')) {
+        return "refused: {$rel} is not a file inside the project's .ai-dev/ folder (symlinks resolved); nothing written";
+    }
+
+    return null;
+}
+
 function ws_state_rel(string $option): string
 {
     return match ($option) {
@@ -267,6 +300,7 @@ function ws_set_row(array &$state, int $number, ?string $status, ?string $note):
     $row = &$state['rows'][$number];
     $cells = $row['cells'];
     if ($status !== null) {
+        $status = str_replace(['|', "\n"], ['/', ' '], $status);
         $cells[$state['cols']['status']] = $status;
         $row['status'] = $status;
     }
@@ -417,7 +451,7 @@ function ws_frontend_changes(string $root): ?array
  *
  * @return array{lines: list<string>, left: list<string>}
  */
-function ws_file_checks(string $root, string $key, string $deviations = ''): array
+function ws_file_checks(string $root, string $key, string $deviations = '', bool $hostsDeclined = false): array
 {
     $lines = [];
     $left = [];
@@ -425,14 +459,19 @@ function ws_file_checks(string $root, string $key, string $deviations = ''): arr
     if (in_array($key, WS_NEEDS_VERIFIER, true)) {
         $path = $root . '/' . WS_VERIFIER_REPORT;
         if (is_file($path) && filesize($path) > 0) {
-            $verdicts = vd_parse((string) file_get_contents($path));
-            $red = array_keys(array_filter($verdicts, static fn (array $v): bool => $v[0] !== 'PASS'));
-            $unlisted = array_filter($red, static fn (string $ac): bool => !preg_match('/\bAC\s*' . preg_quote($ac, '/') . '\b/i', $deviations));
+            ['verdicts' => $verdicts, 'problems' => $problems] = ws_verdicts((string) file_get_contents($path), WS_VERIFIER_REPORT);
+            $red = array_map('strval', array_keys(array_filter($verdicts, static fn (array $v): bool => $v[0] !== 'PASS')));
+            $unlisted = array_filter($red, static fn (string $ac): bool => !($hostsDeclined && $verdicts[$ac][0] === 'BLOCKED') && !preg_match('/\bAC\s*' . preg_quote($ac, '/') . '(?![\w.-])/i', $deviations));
             $lines[] = WS_VERIFIER_REPORT . ': ' . count($verdicts) . ' verdict line(s), ' . count($red) . ' FAIL or BLOCKED' . ($red !== [] ? ' (AC ' . implode(', ', $red) . ')' : '');
             if ($verdicts === []) {
-                $left[] = 'verifier report has no `VERDICT <ac>: PASS|FAIL|BLOCKED` line';
+                $left[] = 'verifier report has no `VERDICT <ac>: PASS, FAIL or BLOCKED` line';
             } elseif ($unlisted !== []) {
-                $left[] = 'verifier verdict FAIL or BLOCKED for AC ' . implode(', ', $unlisted) . ' (name each as `AC <id>` in --deviations to accept it)';
+                $left[] = 'verifier verdict FAIL or BLOCKED for AC ' . implode(', ', $unlisted) . ' (name each as `AC <id>` in --deviations to accept it' . ($hostsDeclined ? '; --hosts-declined accepts BLOCKED only' : '') . ')';
+            }
+            $left = array_merge($left, $problems);
+            if ($rebuild > 0 && (int) filemtime($path) < $rebuild) {
+                $lines[] = WS_VERIFIER_REPORT . ': older than the last rebuild log';
+                $left[] = 'verifier report older than the last rebuild (run the verifier again)';
             }
         } else {
             $lines[] = WS_VERIFIER_REPORT . ': missing';
@@ -464,33 +503,9 @@ function ws_file_checks(string $root, string $key, string $deviations = ''): arr
         }
     }
     if ($key === 'rehearsal') {
-        $path = $root . '/' . WS_REHEARSAL;
-        if (!is_file($path)) {
-            $lines[] = WS_REHEARSAL . ': missing';
-            $left[] = 'rehearsal.md missing';
-        } else {
-            $beats = ws_rehearsal_beats((string) file_get_contents($path));
-            $open = array_keys(array_filter($beats, static fn (string $result): bool => $result === '' || ws_status_word($result) === 'pending'));
-            $counts = array_count_values(array_map('ws_status_word', array_values($beats)));
-            ksort($counts);
-            $summary = $beats === [] ? 'no beat rows' : implode(', ', array_map(static fn ($k, $v): string => "{$v} {$k}", array_keys($counts), $counts));
-            if ($beats === []) {
-                $left[] = 'rehearsal.md has no beat rows';
-            } elseif ($open !== []) {
-                $left[] = count($open) . ' beat(s) pending: ' . implode(', ', array_slice($open, 0, 5));
-            }
-            if ($rebuild > 0 && (int) filemtime($path) < $rebuild) {
-                $left[] = 'rehearsal.md older than the last rebuild';
-                $summary .= '; older than the last rebuild';
-            }
-            $lines[] = WS_REHEARSAL . ": {$summary}";
-            foreach (ws_beat_problems($root, (string) file_get_contents($path)) as $problem) {
-                $left[] = $problem;
-            }
-            foreach (ws_verdict_problems($root, (string) file_get_contents($path)) as $problem) {
-                $left[] = $problem;
-            }
-        }
+        $rehearsal = ws_rehearsal_checks($root);
+        $lines = array_merge($lines, $rehearsal['lines']);
+        $left = array_merge($left, $rehearsal['left']);
     }
     if ($key === 'harvest-source-materials') {
         [$ok, $line] = ws_harvest_verify($root);
@@ -517,6 +532,88 @@ function ws_file_checks(string $root, string $key, string $deviations = ''): arr
     }
 
     return ['lines' => $lines, 'left' => $left];
+}
+
+/**
+ * The checks of the rehearsal: rehearsal.md with beat rows and no pending beat, written after the last
+ * rebuild; the beats against the needs list; each result against a current verifier verdict. `done
+ * rehearsal` and line 1 of `close` run the same checks.
+ *
+ * @return array{lines: list<string>, left: list<string>, beats: array<string, string>}
+ */
+function ws_rehearsal_checks(string $root): array
+{
+    $lines = [];
+    $left = [];
+    $rebuild = ws_last_rebuild($root);
+    $path = $root . '/' . WS_REHEARSAL;
+    if (!is_file($path)) {
+        return ['lines' => [WS_REHEARSAL . ': missing'], 'left' => ['rehearsal.md missing'], 'beats' => []];
+    }
+    $text = (string) file_get_contents($path);
+    $beats = ws_rehearsal_beats($text);
+    $open = array_keys(array_filter($beats, static fn (string $result): bool => $result === '' || ws_status_word($result) === 'pending'));
+    $counts = array_count_values(array_map('ws_status_word', array_values($beats)));
+    ksort($counts);
+    $summary = $beats === [] ? 'no beat rows' : implode(', ', array_map(static fn ($k, $v): string => "{$v} {$k}", array_keys($counts), $counts));
+    if ($beats === []) {
+        $left[] = 'rehearsal.md has no beat rows';
+    } elseif ($open !== []) {
+        $left[] = count($open) . ' beat(s) pending: ' . implode(', ', array_slice($open, 0, 5));
+    }
+    if ($rebuild > 0 && (int) filemtime($path) < $rebuild) {
+        $left[] = 'rehearsal.md older than the last rebuild';
+        $summary .= '; older than the last rebuild';
+    }
+    $lines[] = WS_REHEARSAL . ": {$summary}";
+    $report = $root . '/' . WS_REHEARSAL_REPORT;
+    if ($rebuild > 0 && is_file($report) && (int) filemtime($report) < $rebuild) {
+        $left[] = WS_REHEARSAL_REPORT . ' older than the last rebuild (run the verifier again)';
+        $lines[] = WS_REHEARSAL_REPORT . ': older than the last rebuild log';
+    }
+    $left = array_merge($left, ws_beat_problems($root, $text), ws_verdict_problems($root, $text));
+
+    return ['lines' => $lines, 'left' => $left, 'beats' => $beats];
+}
+
+/**
+ * The verdict lines of a verifier report, read line by line with vd_parse() of verdict.php. A verdict
+ * word must be followed by white space or the line end (`PASS-ish` is not PASS). Two lines that give
+ * one id different verdicts are a problem, and the id counts as not PASS.
+ *
+ * @return array{verdicts: array<string, array{0: string, 1: string}>, problems: list<string>}
+ */
+function ws_verdicts(string $text, string $file): array
+{
+    $words = [];
+    $reasons = [];
+    $problems = [];
+    foreach (preg_split('/\R/', $text) ?: [] as $line) {
+        $parsed = vd_parse($line);
+        if ($parsed === []) {
+            continue;
+        }
+        $id = (string) array_key_first($parsed);
+        if (!preg_match('/^VERDICT\s+\S+?:\s*(PASS|FAIL|BLOCKED)(?:\s|$)/', $line)) {
+            $problems[] = "{$file}: the verdict line of {$id} has no clear PASS, FAIL or BLOCKED word (`" . mb_strimwidth(trim($line), 0, 50, '…') . '`)';
+            $words[$id][] = 'UNCLEAR';
+            continue;
+        }
+        $words[$id][] = $parsed[$id][0];
+        $reasons[$id] = $parsed[$id][1];
+    }
+    $verdicts = [];
+    foreach ($words as $id => $list) {
+        $distinct = array_values(array_unique($list));
+        if (count($distinct) > 1) {
+            $problems[] = "{$file}: " . count($list) . " verdict lines for {$id} disagree (" . implode(', ', $list) . ')';
+            $verdicts[(string) $id] = ['CONFLICT', ''];
+        } else {
+            $verdicts[(string) $id] = [$distinct[0], $reasons[$id] ?? ''];
+        }
+    }
+
+    return ['verdicts' => $verdicts, 'problems' => array_values(array_unique($problems))];
 }
 
 /**
@@ -554,8 +651,8 @@ function ws_needs_ids(string $root): ?array
         if (preg_match('/^## (.+)$/', $line, $m)) {
             $in = strcasecmp(trim($m[1]), 'Needs') === 0;
             $found = $found || $in;
-        } elseif ($in && preg_match('/^### (\S+?)(?:\s+[—-]|\s*$)/u', $line, $m)) {
-            $ids[] = $m[1];
+        } elseif ($in && preg_match('/^###\s+(\S+)/u', $line, $m)) {
+            $ids[] = rtrim($m[1], ':');
         }
     }
 
@@ -572,7 +669,10 @@ function ws_beat_problems(string $root, string $rehearsal): array
 {
     $needs = ws_needs_ids($root);
     if ($needs === null) {
-        return [];
+        return ['no needs list in ' . WS_DEMO_PREP . ' (a `## Needs` section with `### <id> — <title>` headings)'];
+    }
+    if ($needs === []) {
+        return ['the needs list of ' . WS_DEMO_PREP . ' has no `### <id>` heading'];
     }
     $problems = [];
     $seen = [];
@@ -605,10 +705,10 @@ function ws_beat_problems(string $root, string $rehearsal): array
 function ws_verdict_problems(string $root, string $rehearsal): array
 {
     $path = $root . '/' . WS_REHEARSAL_REPORT;
-    $verdicts = is_file($path) ? vd_parse((string) file_get_contents($path)) : [];
+    ['verdicts' => $verdicts, 'problems' => $lineProblems] = is_file($path) ? ws_verdicts((string) file_get_contents($path), WS_REHEARSAL_REPORT) : ['verdicts' => [], 'problems' => []];
     $problems = [];
     if ($verdicts === []) {
-        $problems[] = WS_REHEARSAL_REPORT . ' has no `VERDICT <beat id>: PASS|FAIL|BLOCKED` line (spryker-verifier runs every beat)';
+        $problems[] = WS_REHEARSAL_REPORT . ' has no `VERDICT <beat id>: PASS, FAIL or BLOCKED` line (spryker-verifier runs every beat)';
     }
     foreach (hc_beats_with_ids($rehearsal) as [$id, , $result]) {
         $verdict = $verdicts[$id][0] ?? null;
@@ -627,7 +727,7 @@ function ws_verdict_problems(string $root, string $rehearsal): array
         }
     }
 
-    return $verdicts === [] ? array_slice($problems, 0, 1) : $problems;
+    return $verdicts === [] ? array_slice($problems, 0, 1) : array_merge($lineProblems, $problems);
 }
 
 /**
@@ -642,16 +742,7 @@ function ws_gap_problems(string $root): array
     if (!is_file($path) || !is_file($rehearsal)) {
         return [];
     }
-    $text = (string) file_get_contents($path);
-    $accepted = [];
-    if (preg_match('/^gaps_accepted:[ \t]*(.*?)(?:\s+#.*)?$((?:\n[ \t]+-.*)*)/m', $text, $m)) {
-        $items = trim($m[1], " []") !== '' ? explode(',', trim($m[1], ' []')) : [];
-        foreach (array_merge($items, preg_split('/\n[ \t]+-\s*/', $m[2]) ?: []) as $item) {
-            if (preg_match('/^["\']?\s*([^\s:"\']+)/', trim($item), $id)) {
-                $accepted[] = $id[1];
-            }
-        }
-    }
+    $accepted = ws_gaps_accepted((string) file_get_contents($path));
     $problems = [];
     foreach (hc_beats_with_ids((string) file_get_contents($rehearsal)) as [$id, , $result]) {
         if (preg_match('/^(gap|blocked):/', $result) && !in_array($id, $accepted, true)) {
@@ -660,6 +751,46 @@ function ws_gap_problems(string $root): array
     }
 
     return $problems;
+}
+
+/**
+ * The beat ids of `gaps_accepted` in the front matter: a flow list (`[a, "b: c"]`, also over several
+ * lines) or a block list (`- a`). An entry starts with the beat id.
+ *
+ * @return list<string>
+ */
+function ws_gaps_accepted(string $text): array
+{
+    $lines = preg_split('/\R/', $text) ?: [];
+    $items = [];
+    foreach ($lines as $i => $line) {
+        if (!preg_match('/^gaps_accepted:[ \t]*(.*)$/', $line, $m)) {
+            continue;
+        }
+        $value = trim($m[1]);
+        if (str_starts_with($value, '[')) {
+            $flow = $value;
+            for ($j = $i + 1; !str_contains(preg_replace('/"[^"]*"|\'[^\']*\'/', '', $flow) ?? $flow, ']') && $j < count($lines); $j++) {
+                $flow .= ' ' . trim($lines[$j]);
+            }
+            $flow = (string) preg_replace('/\][^\]"\']*$/', '', substr($flow, 1));
+            preg_match_all('/"[^"]*"|\'[^\']*\'|[^,]+/', $flow, $parts);
+            $items = $parts[0];
+        } elseif ($value === '' || str_starts_with($value, '#')) {
+            for ($j = $i + 1; $j < count($lines) && preg_match('/^[ \t]*-[ \t]*(.*)$/', $lines[$j], $item); $j++) {
+                $items[] = $item[1];
+            }
+        }
+        break;
+    }
+    $ids = [];
+    foreach ($items as $item) {
+        if (preg_match('/^["\']?\s*([^\s:"\']+)/', trim($item), $id)) {
+            $ids[] = $id[1];
+        }
+    }
+
+    return $ids;
 }
 
 /**
@@ -737,7 +868,7 @@ function ws_done(string $root, string $step, array $options): int
             $left[] = $gate['left'];
         }
     }
-    $files = ws_file_checks($root, $key, is_string($options['deviations'] ?? null) ? $options['deviations'] : '');
+    $files = ws_file_checks($root, $key, is_string($options['deviations'] ?? null) ? $options['deviations'] : '', !empty($options['hosts-declined']));
     $left = array_merge($left, $files['left']);
     if ($files['lines'] !== []) {
         $evidence[] = "Files:\n" . implode("\n", array_map(static fn (string $l): string => '- ' . $l, $files['lines']));
@@ -803,15 +934,9 @@ function ws_close(string $root, array $options): int
     }
     $checks = [];
     $open = array_values(array_filter($state['rows'], static fn (array $r): bool => !ws_is_closed($r['status'])));
-    $rehearsal = $root . '/' . WS_REHEARSAL;
-    $beats = is_file($rehearsal) ? ws_rehearsal_beats((string) file_get_contents($rehearsal)) : [];
-    $pending = array_keys(array_filter($beats, static fn (string $result): bool => $result === '' || ws_status_word($result) === 'pending'));
-    $problems = array_map(static fn (array $r): string => 'step ' . $r['step'] . ' is ' . $r['status'], array_slice($open, 0, 3));
-    if ($beats === []) {
-        $problems[] = 'no beat rows in ' . WS_REHEARSAL;
-    } elseif ($pending !== []) {
-        $problems[] = count($pending) . ' beat(s) pending: ' . implode(', ', array_slice($pending, 0, 5));
-    }
+    $rehearsal = ws_rehearsal_checks($root);
+    $beats = $rehearsal['beats'];
+    $problems = array_merge(array_map(static fn (array $r): string => 'step ' . $r['step'] . ' is ' . $r['status'], array_slice($open, 0, 3)), $rehearsal['left']);
     $checks[] = ['Every beat rehearsed', $problems, count($beats) . ' beat(s), ' . count($state['rows']) . ' step row(s)'];
     $gapProblems = ws_gap_problems($root);
     $checks[] = ['Every gap named and accepted', $gapProblems, count(array_filter($beats, static fn (string $r): bool => (bool) preg_match('/^(gap|blocked):/', $r))) . ' gap or blocked beat(s)'];
@@ -955,6 +1080,16 @@ function ws_main(array $argv): int
         }
     }
     $root = (string) realpath((string) getcwd());
+    if (!is_file($root . '/composer.json')) {
+        fwrite(STDERR, "Not a project root (no composer.json in {$root}): run from the project root. Nothing written.\n");
+
+        return 2;
+    }
+    if (file_exists($root . '/.ai-dev') && realpath($root . '/.ai-dev') !== $root . '/.ai-dev') {
+        fwrite(STDERR, "refused: .ai-dev is a symlink to " . realpath($root . '/.ai-dev') . ", outside the project; nothing written\n");
+
+        return 2;
+    }
     $mode = $positional[0] ?? '';
     $step = $positional[1] ?? '';
 
