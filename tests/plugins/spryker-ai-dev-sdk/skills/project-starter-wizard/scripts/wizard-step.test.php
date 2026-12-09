@@ -390,7 +390,7 @@ $b = project('hosts-other-blocked');
 file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\nVERDICT 2: BLOCKED /etc/hosts declined, browser AC\nVERDICT 3: BLOCKED queues not drained\n");
 [$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
 check('--hosts-declined: a BLOCKED with another reason keeps the step in-progress, the AC named', $code === 1 && str_contains($out, 'for AC 3') && !str_contains($out, 'AC 2,'));
-foreach (['space before colon' => "VERDICT B1 : FAIL no order\n", 'lower-case word' => "VERDICT B1: Fail no order\n", 'lower-case verdict' => "verdict B1: FAIL no order\n"] as $name => $badLine) {
+foreach (['space before colon' => "VERDICT B1 : FAIL no order\n", 'lower-case word' => "VERDICT B1: Fail no order\n"] as $name => $badLine) {
     $x = demo('unreadable-' . md5($name), "| B1 | order below the limit | pass |\n| B2 | approval | gap: x |\n", $badLine . "VERDICT B1: PASS ok\nVERDICT B2: FAIL x\n");
     file_put_contents($x . '/.ai-dev/demo-prep.md', str_replace('| pending |', '| done |', (string) file_get_contents($x . '/.ai-dev/demo-prep.md')));
     [$code, $out] = step($x, ['close']);
@@ -415,6 +415,16 @@ touch($tmp . '/outside-re/run.log');
 symlink($tmp . '/outside-re/run.log', $x . '/.ai-dev/run.log');
 [$code] = step($x, ['start', 'rehearsal']);
 check('a symlinked .ai-dev/run.log: exit 2, nothing written there', $code === 2 && filesize($tmp . '/outside-re/run.log') === 0);
+
+foreach (["**Verdict lines.** One line per AC follows.\n", "Verdict: all ACs PASS\n", "**Verdict lines**\n", "## Verdict\n", "verdict B1: see below\n"] as $prose) {
+    $x = demo('prose-' . md5($prose), $passBoth, $prose . "VERDICT B1: PASS ok\nVERDICT B2: PASS ok\n");
+    [$code, $out] = step($x, ['done', 'rehearsal']);
+    check('a prose line "' . trim($prose) . '" in the verifier report is not a verdict line', $code === 0);
+}
+$b = project('build-prose');
+file_put_contents($b . '/.ai-dev/verifier-report.md', "**Verdict lines.**\nVerdict: all ACs PASS\nVERDICT 1: PASS\n");
+[$code] = step($b, ['done', 'boot-and-verify']);
+check('done boot-and-verify with verdict prose lead-ins: done', $code === 0);
 
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {

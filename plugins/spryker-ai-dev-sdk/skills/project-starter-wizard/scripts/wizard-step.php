@@ -39,7 +39,7 @@
  * A state file must resolve inside the project's .ai-dev/ folder; the working folder must hold composer.json.
  * A verifier report older than the last rebuild log is out of date. `close` runs the rehearsal checks of `done`
  * again. --hosts-declined accepts BLOCKED verdicts whose reason holds `/etc/hosts declined` (no other BLOCKED, no FAIL).
- * A line that starts with VERDICT (any case) and does not parse is a finding. .ai-dev/evidence and .ai-dev/run.log
+ * A line that starts with the upper-case word VERDICT, a space and an id, and does not parse, is a finding; any other line is prose. .ai-dev/evidence and .ai-dev/run.log
  * must not be symlinks. An absolute --state inside the project is read as its relative path.
  *
  * Exit codes: 0 done, already done, or recorded; 1 a check failed (the row is in-progress), or resume
@@ -604,8 +604,8 @@ function ws_verdicts(string $text, string $file): array
     foreach (preg_split('/\R/', $text) ?: [] as $line) {
         $parsed = vd_parse($line);
         if ($parsed === []) {
-            if (preg_match('/^[\s*_>`-]*verdict\b[\s*_`]*([^\s:*_`]+)?/i', $line, $raw)) {
-                $id = $raw[1] ?? '?';
+            if (preg_match('/^VERDICT[ \t]+([^\s:]+)/', $line, $raw)) {
+                $id = $raw[1];
                 $problems[] = "{$file}: the verdict line of {$id} is not readable (`" . mb_strimwidth(trim($line), 0, 50, '…') . '`; the form is `VERDICT <id>: PASS, FAIL or BLOCKED <reason>` at the line start)';
                 $words[$id][] = 'UNCLEAR';
             }
