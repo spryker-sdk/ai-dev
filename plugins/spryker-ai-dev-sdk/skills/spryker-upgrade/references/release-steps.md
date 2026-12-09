@@ -35,7 +35,7 @@ queues are empty after each reset and after the deployment.
 | 5 | Copy `spryker-feature-install/scripts/dump-state.php` into `$STATE/`, then `docker/sdk cli php $STATE/dump-state.php --dump deployed`: tables, Redis key counts per prefix, search documents, mappings and settings. | **deployed** |
 | 6 | `docker/sdk reset` | |
 | 7 | `docker/sdk cli php $STATE/dump-state.php --dump fresh` | **fresh** |
-| 8 | `php $STATE/dump-state.php --compare deployed fresh`: exit 0 `EQUAL`; exit 1 lists each difference; exit 2 when a dump has no tables or both name the same file. Ids and timestamps are left out; a relation (`fk_*`) compares by the row it points to. `--dump` is exit 2 when the search or key-value host does not answer. | |
+| 8 | `php $STATE/dump-state.php --compare deployed fresh`: exit 0 `EQUAL`; exit 1 lists each difference; exit 2 when a dump has no tables or both name the same file. Ids and timestamps are left out; a relation (`fk_*`, also `fk_parent_*`) compares by the natural key of the row it points to; `--dump` lists the relation columns it could not compare. `--dump` is exit 2 when the search or key-value host does not answer. | |
 
 **For each difference:**
 
