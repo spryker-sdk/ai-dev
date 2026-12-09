@@ -6,12 +6,35 @@ command, and `guard-stop.php` on the end-of-turn event.
 | hook | event | what it does |
 |---|---|---|
 | `scripts/sync-rules.sh` | `SessionStart` / `sessionStart` | Offers, once per project, to install the Spryker coding rules as path-scoped rule files. It writes no rule files itself: it states the offer, stamps `.ai-dev/rules.<tool>.suggested` so the offer is never repeated, and leaves the decision to the person. Installing is a separate call — `sync-rules.sh --target <project> --harness <claude\|copilot>`, which the agent runs on a yes, or the `ai-dev-setup` rules-only flow. Silent once the rules are installed, outside a Spryker project, in CI, and when `.ai-dev/no-rules-sync` exists. |
-| `guard-rebuild.php` | `PreToolUse` (matcher `Bash`) / `preToolUse` | A shell command that rebuilds the stack or imports data does not run while the import gate has a gating finding. It matches `docker/sdk reset`, `docker/sdk clean-data`, `docker/sdk up` and `console data:import` (also behind `docker/sdk` and `docker/sdk cli`); text inside quotes, other `docker/sdk` verbs and every other command pass untouched. It acts only in a project with `.ai-dev/gate-baseline.json`. It runs `spryker-import-tools/scripts/validate.php gate`; on exit 2 it blocks and prints the findings count, the first finding, and the gate command to run before the command is run again. When the gate cannot run (no `validate.php`, timeout, no `php`), the command is allowed and `.ai-dev/hooks.log` records it. Both harnesses have this event, so both hook files declare it. The block is exit 2 with the reason on stderr for the harness that reads `hooks/hooks.json`, and `permissionDecision: deny` on exit 0 under Copilot. |
+| `guard-rebuild.php` | `PreToolUse` / `preToolUse` | A shell command that rebuilds the stack or imports data does not run while `validate.php gate` has a gating finding. The hook parses the command (rules below). It acts only when a folder at or above the working folder of the command has `.ai-dev/gate-baseline.json`. It runs `spryker-import-tools/scripts/validate.php gate` in that folder; on exit 2 with a failing check it blocks, and the reason names the failing check, its first finding and the gate command to run. When the gate cannot run (no `validate.php`, a timeout of 45 s, a crash, output that is not JSON, an error with no failing check such as "no manifest"), the command is allowed, `.ai-dev/hooks.log` records why, and the hook prints a `systemMessage` that says so. The block is exit 2 with the reason on stderr for the harness that reads `hooks/hooks.json`, and `permissionDecision: deny` on exit 0 under Copilot. |
 | `guard-stop.php` | `Stop` / `agentStop` | An **autonomous** run does not end its turn with work outstanding. When a state file says `run_mode: autonomous` and its steps table still has a row that is not `done` or `skipped`, the stop is **refused** and the reason names the open steps, starting with the next one. Stops that pass: a turn that ends on a question only the person can answer (not "continue?" or "OK?"), a line starting with `NEEDS YOU:` or another wait-on-the-person marker, or a structured question. Neither harness has loop protection for this event, so the hook carries its own — at most three consecutive refusals, and it lets go at once if the closing message repeats. |
 
 It acts only while a wizard state file (`.ai-dev/project-setup.md` or `.ai-dev/demo-prep.md`) says
 `run_mode: autonomous`; in every other project and run mode it has no opinion. Each block and each
 release is appended to `.ai-dev/hooks.log`. It needs host `php`; without it the hook exits 0 silently.
+
+## How `guard-rebuild.php` reads a command
+
+The command is parsed like a shell line, not searched as text:
+
+- It is split into simple commands at `;`, `&&`, `||`, `|`, `&`, `(`, `)`, `{ }` and new lines, outside quotes. A `\` line break joins two lines. A comment (`#` at the start of a word) is dropped. A heredoc body is skipped. Redirections and their targets are dropped.
+- The commands inside `$(...)`, backticks (also inside double quotes), `bash|sh|zsh -c "<...>"`, `script -c "<...>"` and `eval` are parsed too.
+- Leading `VAR=value` words are skipped, and so are the wrappers `env`, `time`, `nohup`, `sudo`, `nice`, `timeout <duration>`, `exec`, `command` and `script -q <file>`.
+- `cd <dir>` at the top level moves the folder used to find the project root for the commands after it.
+- A simple command is blocked when its program is `docker/sdk` in any path form (`./docker/sdk`, an absolute path, quoted) and its first argument that is not an option is `reset`, `clean-data` or `up`. It is also blocked when it runs `data:import` (or `data:import:<type>`) through `console`, `vendor/bin/console`, `php vendor/bin/console`, `docker/sdk console`, `docker/sdk cli console`, `docker/sdk cli vendor/bin/console` or `docker/sdk cli "<command line>"`.
+- `--help` or `-h` anywhere in the arguments: never blocked.
+
+Decisions for the cases that a static parse cannot settle:
+
+| case | decision | why |
+|---|---|---|
+| text in a heredoc body, also when the heredoc feeds `bash` (`bash <<EOF`) | not a command, allowed | a heredoc body is usually a file the agent writes |
+| an argument of `echo`, `printf`, `git commit -m`, `grep` | not a command, allowed | only the program word decides |
+| a command in a variable (`$CMD`, `cmd=docker/sdk; $cmd up`) | allowed | the value is unknown before the shell runs |
+| `cd $VAR`, `cd -`, `cd` to a folder that does not exist | the folder does not change | the target is unknown |
+| options before the verb (`docker/sdk -v up`) | blocked | the first argument that is not an option is the verb |
+| `docker compose exec`, `docker exec … console data:import` | allowed | the project uses `docker/sdk`; this form is outside the scope |
+| a gate that exits 2 with an error and no failing check | allowed, said | a broken gate must not block every rebuild with an empty reason |
 
 ## Two hook files, because the harnesses resolve different ones
 
@@ -49,10 +72,12 @@ blanket `Bash(docker/sdk:*)` rule.
 Copy `guard-stop.php`, `guard-rebuild.php` and `lib.php` into the harness's project hooks folder under a
 `spryker-ai-dev-sdk/` subfolder (Claude Code: `.claude/hooks/spryker-ai-dev-sdk/`) and merge the
 `hooks` and `permissions` blocks of `settings.example.json` into the harness settings file
-(Claude Code: `.claude/settings.json`).
+(Claude Code: `.claude/settings.json`). Only that harness has a project settings file for hooks; under
+Copilot both hooks come from the plugin install.
 
 ## Test
 
 ```bash
-php tests/plugins/spryker-ai-dev-sdk/hooks/hooks.test.php   # from the repository root
+php tests/plugins/spryker-ai-dev-sdk/hooks/hooks.test.php          # from the repository root
+php tests/plugins/spryker-ai-dev-sdk/hooks/guard-rebuild.test.php
 ```

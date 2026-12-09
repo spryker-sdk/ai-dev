@@ -9,27 +9,23 @@ declare(strict_types=1);
  *   url-map  --locale <l> [--redirects <csv>] [--out <csv>]  old -> new category URL map from spy_url_redirect
  *   kv-check --resource translation --key <k> --locales a,b --db <N> [--glossary <dir>] [--container <name>]
  *
- * Writes only under .ai-dev/ of the project (the working folder). Exit 0 good, 1 negative verdict,
+ * Writes only inside the project (the working folder): an --out or a locale that resolves outside it,
+ * also through a symlink, is refused with exit 2 before any write. Exit 0 good, 1 negative verdict,
  * 2 could not run. No mode applies, imports or publishes anything. Prints at most 12 lines.
  */
 
 const TRANSLATE_USAGE = <<<'TXT'
-usage: translate.php <harvest|url-map|kv-check> [flags]
-  harvest  --locale <l> [--from en_US] [--out <csv>]
-           Existing translations for one locale, from data/import (work tree), the other git branches and
-           vendor/*/*/data/import, as a source,target,origin map (default .ai-dev/translation-harvest.<l>.csv).
-           Two sources that disagree on one source text: the first wins (work tree, branches, vendor); the
-           rest go to .ai-dev/translation-harvest.<l>.conflicts.csv. Exit 0 map written, 1 nothing found.
-  url-map  --locale <l> [--redirects <csv>] [--out <csv>]
-           The old -> new URL map from the redirects the category import created, as source,target
-           (default .ai-dev/urlmap.<l>.csv). Reads spy_url_redirect through `docker/sdk cli "mariadb ..."`
-           (--db-name, default spryker), or a CSV with url,to_url columns (--redirects). Prints the
-           apply-translations command to run; it does not run it. Exit 0 map written, 1 no redirect.
+usage: translate.php <harvest|url-map|kv-check> [flags]   (locale: xx_XX; paths inside the project)
+  harvest  --locale <l> [--from en_US] [--out <csv>]   existing translations (work tree, other git branches,
+           vendor) as source,target,origin; default .ai-dev/translation-harvest.<l>.csv; the first source
+           wins, the rest go to <out>.conflicts.csv. Exit 0 map written, 1 nothing found, 2 not a project.
+  url-map  --locale <l> [--redirects <csv>] [--db-name <name>] [--out <csv>]   old -> new URL map
+           (default .ai-dev/urlmap.<l>.csv) from spy_url_redirect, or a url,to_url CSV; chains resolved.
+           Prints one apply-translations command per link column; does not run it. Exit 0, 1 no redirect.
   kv-check --resource translation --key <k> --locales a,b --db <N> [--glossary <dir>] [--container <name>]
-           Reads kv:translation:<locale lower>:<key lower> in the key-value container for each locale and
-           prints value and _timestamp side by side. With --glossary, compares each value with the
-           glossary.<locale>.csv row of the key. Verdict per locale: ok, stale (value differs or timestamp
-           older than the newest locale by more than 300 s), missing. Exit 0 all ok, 1 otherwise.
+           kv:translation:<locale>:<key> value and _timestamp per locale, compared with the glossary row of
+           the key when --glossary is given. Verdict: ok, stale, missing. Exit 0 all ok, 1 otherwise,
+           2 a locale with no glossary row to compare.
 exit codes: 0 good | 1 negative verdict | 2 could not run
 TXT;
 
@@ -168,7 +164,7 @@ function translate_collect_sources(string $root, string $locale, callable $git):
                 continue;
             }
             $text = $git(['show', $branch . ':' . $path]);
-            if ($text !== null && (str_contains($text, '.' . $locale) || str_contains($text, $locale))) {
+            if ($text !== null && (str_contains($text, $locale) || str_starts_with(basename($path), 'glossary'))) {
                 $out[] = ['origin' => 'branch:' . $branch . ':' . $path, 'csv' => $text];
             }
         }
@@ -188,20 +184,61 @@ function translate_harvest(array $sources, string $locale, string $from): array
 {
     $map = [];
     $conflicts = [];
-    foreach ($sources as $s) {
-        if (!str_contains($s['csv'], $locale)) {
+    // Glossary rows are joined by key over all files of one origin (work tree, one branch, one vendor
+    // package), so glossary.en_US.csv and glossary.<locale>.csv pair up like one interleaved file.
+    $groups = [];
+    $isGlossary = [];
+    foreach ($sources as $i => $s) {
+        $data = translate_parse_csv($s['csv']);
+        if (!in_array('key', $data['header'], true) || !in_array('translation', $data['header'], true) || !in_array('locale', $data['header'], true)) {
             continue;
         }
-        foreach (translate_pairs($s['csv'], $locale, $from) as $src => $target) {
+        $isGlossary[$i] = true;
+        $g = translate_origin_group($s['origin']);
+        $groups[$g] ??= ['src' => [], 'dst' => [], 'first' => $i];
+        foreach ($data['rows'] as $r) {
+            if ($r['locale'] === $from) {
+                $groups[$g]['src'][$r['key']] ??= $r['translation'];
+            } elseif ($r['locale'] === $locale) {
+                $groups[$g]['dst'][$r['key']] ??= ['t' => $r['translation'], 'origin' => $s['origin']];
+            }
+        }
+    }
+    foreach ($sources as $i => $s) {
+        $pairs = [];
+        $origins = [];
+        foreach ($groups as $g) {
+            if ($g['first'] !== $i) {
+                continue;
+            }
+            foreach ($g['dst'] as $k => $d) {
+                $src = $g['src'][$k] ?? '';
+                if ($src !== '' && $d['t'] !== '' && $d['t'] !== $src && !str_starts_with($d['t'], '/') && !isset($pairs[$src])) {
+                    $pairs[$src] = $d['t'];
+                    $origins[$src] = $d['origin'];
+                }
+            }
+        }
+        if (!isset($isGlossary[$i]) && str_contains($s['csv'], $locale)) {
+            $pairs += translate_pairs($s['csv'], $locale, $from);
+        }
+        foreach ($pairs as $src => $target) {
+            $origin = $origins[$src] ?? $s['origin'];
             if (!isset($map[$src])) {
-                $map[$src] = ['target' => $target, 'origin' => $s['origin']];
+                $map[$src] = ['target' => $target, 'origin' => $origin];
             } elseif ($map[$src]['target'] !== $target) {
-                $conflicts[] = ['source' => $src, 'target' => $target, 'origin' => $s['origin'], 'kept' => $map[$src]['target']];
+                $conflicts[] = ['source' => $src, 'target' => $target, 'origin' => $origin, 'kept' => $map[$src]['target']];
             }
         }
     }
 
     return ['map' => $map, 'conflicts' => $conflicts];
+}
+
+/** tree, branch:<name> or vendor:<package> of an origin. */
+function translate_origin_group(string $origin): string
+{
+    return (string) preg_replace('~^(tree|branch:[^:]+|vendor:[^:]+):.*$~', '$1', $origin);
 }
 
 /**
@@ -210,16 +247,30 @@ function translate_harvest(array $sources, string $locale, string $from): array
  * @param list<array<string,string>> $redirects
  * @return list<array{0:string,1:string}>
  */
-function translate_url_map(array $redirects): array
+function translate_url_map(array $redirects, string $locale = ''): array
 {
+    $lang = strtolower(substr($locale, 0, 2));
     $map = [];
     foreach ($redirects as $r) {
+        $r = array_change_key_case($r, CASE_LOWER);
         $from = trim($r['url'] ?? '');
         $to = trim($r['to_url'] ?? '');
+        if ($lang !== '' && preg_match('~^/([a-z]{2})(/|$)~', $from, $m) === 1 && $m[1] !== $lang) {
+            continue;
+        }
         if ($from !== '' && $to !== '' && $from !== $to) {
             $map[$from] = $to;
         }
     }
+    foreach ($map as $from => $to) {
+        $seen = [$from => true];
+        while (isset($map[$to]) && !isset($seen[$to])) {
+            $seen[$to] = true;
+            $to = $map[$to];
+        }
+        $map[$from] = $to;
+    }
+    $map = array_filter($map, static fn (string $to, string $from): bool => $to !== $from, ARRAY_FILTER_USE_BOTH);
     ksort($map);
 
     return array_map(static fn (string $k, string $v): array => [$k, $v], array_keys($map), array_values($map));
@@ -304,6 +355,69 @@ function translate_flags(array $args): array
     return $o;
 }
 
+/**
+ * The absolute path of $path (relative to $root) when it stays inside $root after symlinks resolve, else null.
+ */
+function translate_inside(string $root, string $path): ?string
+{
+    $rootReal = realpath($root);
+    if ($rootReal === false || $path === '') {
+        return null;
+    }
+    $abs = str_starts_with($path, '/') ? $path : $rootReal . '/' . $path;
+    $rest = [];
+    $probe = $abs;
+    while (!file_exists($probe) && !is_link($probe)) {
+        $rest[] = basename($probe);
+        $parent = dirname($probe);
+        if ($parent === $probe) {
+            return null;
+        }
+        $probe = $parent;
+    }
+    $real = realpath($probe);
+    if ($real === false || in_array('..', $rest, true) || in_array('.', $rest, true)) {
+        return null;
+    }
+    $full = $real . ($rest === [] ? '' : '/' . implode('/', array_reverse($rest)));
+
+    return $full === $rootReal || str_starts_with($full, $rootReal . '/') ? $full : null;
+}
+
+/** CSVs under data/import with a `url.<l>` or `click_url.<l>` column. @return array<string,list<string>> column => relative paths */
+function translate_link_columns(string $root, string $locale): array
+{
+    $out = [];
+    $dir = $root . '/data/import';
+    if (!is_dir($dir)) {
+        return [];
+    }
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
+    foreach ($it as $f) {
+        if (!$f->isFile() || strtolower($f->getExtension()) !== 'csv' || ($h = fopen($f->getPathname(), 'r')) === false) {
+            continue;
+        }
+        $header = array_map(static fn ($v): string => trim((string) $v), fgetcsv($h, 0, ',', '"', '') ?: []);
+        fclose($h);
+        foreach (['url.' . $locale, 'click_url.' . $locale] as $col) {
+            if (in_array($col, $header, true)) {
+                $out[$col][] = substr($f->getPathname(), strlen($root) + 1);
+            }
+        }
+    }
+    foreach ($out as &$files) {
+        sort($files);
+    }
+
+    return $out;
+}
+
+/** A path as one shell word: bare when it has only safe characters. */
+function translate_shell_word(string $w): string
+{
+    return preg_match('~^[A-Za-z0-9_./-]+$~', $w) === 1 ? $w : escapeshellarg($w);
+}
+
 function translate_write(string $path, string $body): bool
 {
     @mkdir(dirname($path), 0777, true);
@@ -326,7 +440,20 @@ function translate_main(array $argv, string $cwd, array $probes = []): int
     $locale = (string) ($o['locale'] ?? '');
     $git = $probes['git'] ?? static fn (array $a): ?string => (($r = translate_run(array_merge(['git', '-C', $cwd], $a))) && $r['code'] === 0) ? $r['out'] : null;
     $run = $probes['run'] ?? 'translate_run';
-    $ai = $cwd . '/.ai-dev';
+    $ai = '.ai-dev';
+    if ($locale !== '' && preg_match('/^[a-z]{2,3}_[A-Z]{2}$/', $locale) !== 1) {
+        fwrite(STDERR, "{$mode}: --locale must look like xx_XX\n");
+
+        return 2;
+    }
+    $resolveOut = static function (string $out) use ($cwd, $mode): ?string {
+        $path = translate_inside($cwd, $out);
+        if ($path === null) {
+            fwrite(STDERR, "{$mode}: refused to write {$out} — it resolves outside the project {$cwd}\n");
+        }
+
+        return $path;
+    };
 
     if ($mode === 'harvest') {
         if ($locale === '') {
@@ -335,8 +462,17 @@ function translate_main(array $argv, string $cwd, array $probes = []): int
             return 2;
         }
         $from = (string) ($o['from'] ?? 'en_US');
+        if (!is_dir($cwd . '/data/import') && $git(['rev-parse', '--git-dir']) === null) {
+            fwrite(STDERR, "harvest: {$cwd} has no data/import and no git — not a project\n");
+
+            return 2;
+        }
+        $out = $resolveOut((string) ($o['out'] ?? $ai . '/translation-harvest.' . $locale . '.csv'));
+        $conf = $out === null ? null : $resolveOut(preg_replace('/\.csv$/', '', $out) . '.conflicts.csv');
+        if ($out === null || $conf === null) {
+            return 2;
+        }
         $res = translate_harvest(translate_collect_sources($cwd, $locale, $git), $locale, $from);
-        $out = (string) ($o['out'] ?? $ai . '/translation-harvest.' . $locale . '.csv');
         $rows = [['source', 'target', 'origin']];
         $byOrigin = [];
         foreach ($res['map'] as $s => $m) {
@@ -354,7 +490,6 @@ function translate_main(array $argv, string $cwd, array $probes = []): int
 
             return 2;
         }
-        $conf = preg_replace('/\.csv$/', '', $out) . '.conflicts.csv';
         $cRows = [['source', 'target', 'origin', 'kept']];
         foreach ($res['conflicts'] as $c) {
             $cRows[] = [$c['source'], $c['target'], $c['origin'], $c['kept']];
@@ -376,7 +511,18 @@ function translate_main(array $argv, string $cwd, array $probes = []): int
 
             return 2;
         }
+        $out = $resolveOut((string) ($o['out'] ?? $ai . '/urlmap.' . $locale . '.csv'));
+        if ($out === null) {
+            return 2;
+        }
+        $dbName = (string) ($o['db-name'] ?? 'spryker');
+        if (preg_match('/^[A-Za-z0-9_]+$/', $dbName) !== 1) {
+            fwrite(STDERR, "url-map: --db-name must match [A-Za-z0-9_]+\n");
+
+            return 2;
+        }
         if (isset($o['redirects'])) {
+            $o['redirects'] = str_starts_with($o['redirects'], '/') ? $o['redirects'] : $cwd . '/' . $o['redirects'];
             if (!is_file($o['redirects'])) {
                 fwrite(STDERR, "url-map: cannot read {$o['redirects']}\n");
 
@@ -384,7 +530,7 @@ function translate_main(array $argv, string $cwd, array $probes = []): int
             }
             $redirects = translate_parse_csv((string) file_get_contents($o['redirects']))['rows'];
         } else {
-            $r = $run(['docker/sdk', 'cli', 'mariadb -h database -u spryker -psecret -D ' . ($o['db-name'] ?? 'spryker') . ' --batch --skip-column-names -e "' . translate_redirect_sql($locale) . '"'], $cwd);
+            $r = $run(['docker/sdk', 'cli', 'mariadb -h database -u spryker -psecret -D ' . $dbName . ' --batch --skip-column-names -e "' . translate_redirect_sql($locale) . '"'], $cwd);
             if ($r['code'] !== 0) {
                 fwrite(STDERR, "url-map: the redirect query failed (exit {$r['code']}). Run DESCRIBE on spy_url and spy_url_redirect, then pass the result with --redirects <csv>.\n");
 
@@ -396,21 +542,29 @@ function translate_main(array $argv, string $cwd, array $probes = []): int
                 $redirects[] = ['url' => $p[0] ?? '', 'to_url' => $p[1] ?? ''];
             }
         }
-        $map = translate_url_map($redirects);
+        $map = translate_url_map($redirects, $locale);
         if ($map === []) {
             echo "url-map {$locale}: no redirect with a changed path. The category names were not re-imported, or the locale is wrong.\n";
 
             return 1;
         }
-        $out = (string) ($o['out'] ?? $ai . '/urlmap.' . $locale . '.csv');
         if (!translate_write($out, translate_csv_text(array_merge([['source', 'target']], $map)))) {
             fwrite(STDERR, "url-map: cannot write {$out}\n");
 
             return 2;
         }
         echo 'url-map ' . $locale . ': ' . count($map) . " redirects -> {$out}\n";
-        echo "Apply it (not run here), one command over the four files:\n";
-        echo "  php <CSV> apply-translations navigation_node.csv cms_page.csv content_banner.csv category.csv --source-column url.{$locale} --target-column url.{$locale} --map {$out} --in-place\n";
+        $links = translate_link_columns($cwd, $locale);
+        if ($links === []) {
+            echo "No CSV under data/import has a url.{$locale} or click_url.{$locale} column; nothing to apply.\n";
+
+            return 0;
+        }
+        echo "Apply it (not run here), one command per link column, from the project root:\n";
+        $mapRel = str_starts_with($out, (realpath($cwd) ?: $cwd) . '/') ? substr($out, strlen((realpath($cwd) ?: $cwd)) + 1) : $out;
+        foreach ($links as $col => $files) {
+            echo '  php <CSV> apply-translations ' . implode(' ', array_map('translate_shell_word', $files)) . " --source-column {$col} --target-column {$col} --map " . translate_shell_word($mapRel) . " --in-place\n";
+        }
 
         return 0;
     }
@@ -449,23 +603,36 @@ function translate_main(array $argv, string $cwd, array $probes = []): int
             $stored[$loc] = trim($r['out']) === '' ? null : translate_kv_decode(trim($r['out']));
         }
         $expected = [];
+        $notCompared = [];
         if (isset($o['glossary'])) {
+            $gdir = str_starts_with($o['glossary'], '/') ? $o['glossary'] : $cwd . '/' . $o['glossary'];
             foreach ($locales as $loc) {
-                foreach (glob(rtrim($o['glossary'], '/') . '/glossary.' . $loc . '.csv') ?: [] as $f) {
+                foreach (array_merge(glob(rtrim($gdir, '/') . '/glossary.' . $loc . '.csv') ?: [], glob(rtrim($gdir, '/') . '/glossary.csv') ?: []) as $f) {
                     foreach (translate_parse_csv((string) file_get_contents($f))['rows'] as $row) {
-                        if (($row['key'] ?? '') === $key) {
+                        if (strtolower($row['key'] ?? '') === strtolower($key) && (($row['locale'] ?? $loc) === $loc)) {
                             $expected[$loc] = $row['translation'] ?? '';
                         }
                     }
+                }
+                if (!isset($expected[$loc])) {
+                    $notCompared[] = $loc;
                 }
             }
         }
         $verdicts = translate_kv_verdicts($stored, $expected);
         $bad = 0;
         echo 'kv-check ' . translate_kv_key('translation', '<locale>', $key) . "\n";
+        foreach ($notCompared as $loc) {
+            $verdicts[$loc] = ['verdict' => 'not-compared', 'value' => $verdicts[$loc]['value'], 'ts' => $verdicts[$loc]['ts'], 'why' => 'no glossary row'];
+        }
         foreach ($verdicts as $loc => $v) {
             $bad += $v['verdict'] === 'ok' ? 0 : 1;
             echo sprintf("  %-8s %-8s ts=%s value=%s%s\n", $loc, $v['verdict'], $v['ts'] ?? '-', mb_substr((string) ($v['value'] ?? '-'), 0, 40), $v['why'] !== '' ? ' (' . $v['why'] . ')' : '');
+        }
+        if ($notCompared !== []) {
+            echo 'Not compared: no glossary row for ' . $key . ' in ' . $o['glossary'] . ' (glossary.<locale>.csv or glossary.csv) for ' . implode(', ', $notCompared) . ".\n";
+
+            return 2;
         }
         if ($bad > 0) {
             echo "Stale or missing: run `docker/sdk console publish:trigger-events -r translation`, drain the queues, run this check again.\n";

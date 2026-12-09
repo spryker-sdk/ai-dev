@@ -241,7 +241,7 @@ When Step 3 deferred a failing entry, read `references/mcp-failing-entry.md` bef
 
 ## Step 5 — Install artifacts one by one (with user consent per artifact)
 
-The onboarder installs up to three project-level artifacts: the **project instructions file** at the project root, the **Spryker coding rules** in the harness's rules folder, and the **permission rules** from the SDK's `hooks/settings.example.json` plus, for a project that does not use the plugin, its **stop guard** (Artifact 3). The first two differ per harness.
+The onboarder installs up to three project-level artifacts: the **project instructions file** at the project root, the **Spryker coding rules** in the harness's rules folder, and the **permission rules** from the SDK's `hooks/settings.example.json` plus, for a project that does not use the plugin, its **stop guard and rebuild guard** (Artifact 3). The first two differ per harness.
 
 ### Per-harness artifact table
 
@@ -289,16 +289,16 @@ Read the paragraph for the case the mode printed (Case A `absent`, Case B `a bun
 
 When the folder is missing or empty, or the person asked to refresh the rules, read `references/artifact-rules.md` before you ask: the command, what it guarantees, and the question to ask.
 
-### Artifact 3 — Stop guard + permission rules (permissions only on a plugin install)
+### Artifact 3 — Stop guard, rebuild guard + permission rules (permissions only on a plugin install)
 
-**On a plugin install, skip copying the guard but still offer the `permissions` block.** When the `spryker-ai-dev-sdk` plugin is installed (the harness's plugin list names it — `claude plugin list` or `copilot plugin list`), the plugin's own hook files provide the guard without any project file; offer to merge only the `permissions` block of `hooks/settings.example.json` into the harness settings file. On a setup install, offer the whole artifact, and explain what each part does in one line:
+**On a plugin install, skip copying the guard but still offer the `permissions` block.** When the `spryker-ai-dev-sdk` plugin is installed (the harness's plugin list names it — `claude plugin list` or `copilot plugin list`), the plugin's own hook files provide both guards without any project file; offer to merge only the `permissions` block of `hooks/settings.example.json` into the harness settings file. On a setup install, offer the whole artifact, and explain what each part does in one line:
 
 The `permissions` block is Claude Code's format. Under Copilot there is no equivalent project file to merge it into, so on `copilot` or `vscode` state that the guard comes from the plugin and skip the permissions offer.
 
 Before you offer any part of this artifact, read `references/artifact-stop-guard.md`: the one-line explanation of each part, and the install steps.
 
 ### Rules for running this step as a whole
-- Ask in the order above (agents file → rules → Stop hook + permissions). Do not batch the questions into one combined prompt — each artifact is a separate decision.
+- Ask in the order above (agents file → rules → hooks + permissions). Do not batch the questions into one combined prompt — each artifact is a separate decision.
 
 - Ask in the order above (instructions file → rules). Do not batch the two questions into one combined prompt — each artifact is a separate decision.
 - Only act on the artifacts the user approved.

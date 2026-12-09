@@ -1,5 +1,5 @@
 {
-    "//": "Setup install (skills copied into .claude/skills, no plugin): merge this file into the project's .claude/settings.json. A plugin install gets the Stop hook from hooks/hooks.json and needs only the permissions block. There are no ask rules. `git -C` is intentionally not in the allow list.",
+    "//": "Setup install (skills copied into .claude/skills, no plugin): merge this file into the project's .claude/settings.json. A plugin install gets the PreToolUse and Stop hooks from hooks/hooks.json and needs only the permissions block. There are no ask rules. `git -C` is intentionally not in the allow list.",
     "permissions": {
         "allow": [
             "Bash(php:*)",

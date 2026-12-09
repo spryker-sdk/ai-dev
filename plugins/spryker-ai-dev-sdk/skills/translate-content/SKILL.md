@@ -20,7 +20,7 @@ One target locale at a time (e.g. `uk_UA`). Keep `en_US` as the untouched source
 
 ## Step 0 — harvest the translations that ALREADY EXIST, before dispatching any translator
 
-**No translator agent is launched until you have looked for the answer.** Run `php "$TRANSLATE" harvest --locale <locale>`. It reads the work tree's `data/import`, every other git branch and `vendor/*/*/data/import`, and writes `.ai-dev/translation-harvest.<locale>.csv` (`source,target,origin`) — the `source,target` map §Method builds. Exit 0: a map was written. Exit 1: nothing found. Where two sources give different targets for one text, the map keeps the first (work tree, then branches, then vendor) and `.ai-dev/translation-harvest.<locale>.conflicts.csv` lists the rest: decide those by hand.
+**No translator agent is launched until you have looked for the answer.** Run `php "$TRANSLATE" harvest --locale <locale>`. It reads the work tree's `data/import`, every other git branch and `vendor/*/*/data/import`, and writes `.ai-dev/translation-harvest.<locale>.csv` (`source,target,origin`) — the `source,target` map §Method builds. Glossary rows are joined by key over all files of one source, so `glossary.en_US.csv` + `glossary.<locale>.csv` pair up. Exit 0: a map was written. Exit 1: nothing found. Exit 2: not a project, a locale that is not `xx_XX`, or an `--out` outside the project. Where two sources give different targets for one text, the map keeps the first (work tree, then branches, then vendor) and `.ai-dev/translation-harvest.<locale>.conflicts.csv` lists the rest: decide those by hand.
 
 Verify the map with the `refs` coverage check below, and size the translator work against **what the map still misses** — not against the whole distinct set. Harvest before any translator starts: a source found after the dispatch wastes the dispatch.
 
@@ -56,14 +56,14 @@ Repeat per column family and per file group. Because apply is one command over m
 **Completion is per FILE, not per column family — name the files or the sweep stops at the glossary.** The families above say *what* to translate and never say *where*, and a finished glossary leaves **the other link-bearing files still English** unless they are named. A locale is done only when all four are consistent for it — **label AND URL columns both**:
 - `glossary.<locale>.csv` — `translation`, including the path values (§ Glossary).
 - `navigation_node.csv` — `title.<locale>` **and** `url.<locale>`. Typical miss: English titles and `/en/` URLs left in the target-locale columns of the footer legal and "Sell on Spryker" nodes.
-- `content_banner.csv` — `title`, `subtitle`, `click_url`, `imageUrl`, `altText`, **per locale**. Typical miss: `click_url.<locale>` left empty, which falls back silently to `/en/demo-landing-page`.
+- `content_banner.csv` — `title`, `subtitle`, `click_url`, `image_url`, `alt_text`, **per locale**. Typical miss: `click_url.<locale>` left empty, which falls back silently to `/en/demo-landing-page`.
 - `cms_page.csv` — `name.<locale>` **and** `url.<locale>`. The shipped file is `en_US`-only, so every localized footer legal link 404s until the page is localized (§ Glossary, path precondition).
 
 `php "$VALIDATE" translation-done --locale <locale> [--from en_US] [--preserve <file>] <manifest>` checks all four files: label and URL columns non-empty and not identical to the source (exit 0 done, 2 not done; `--preserve` lists the keys or texts left identical on purpose).
 
 **`project-data`'s catalog/category localization does not cover any of these** — it localizes catalog and category nodes only. Don't infer coverage from "adapt already localized things."
 
-**`content_banner`'s per-locale column set is all-or-nothing.** Touching any single `X.<locale>` flips that locale bucket from absent to present, and the importer then rejects the row for the remaining blanks — filling only `click_url.it_IT` fails with `This value should not be blank`. Fill the complete set (`title`, `subtitle`, `click_url`, `imageUrl`, `altText`) or leave the locale entirely absent. `php "$VALIDATE" banner-locale-set <manifest>` finds every partial set (exit 2). Same shape as the `product-concrete` localized-attribute rule, which is the general case (`../project-data/references/generate.md`, C9).
+**`content_banner`'s per-locale column set is all-or-nothing.** Touching any single `X.<locale>` flips that locale bucket from absent to present, and the importer then rejects the row for the remaining blanks — filling only `click_url.it_IT` fails with `This value should not be blank`. Fill the complete set (`title`, `subtitle`, `click_url`, `image_url`, `alt_text`) or leave the locale entirely absent. `php "$VALIDATE" banner-locale-set <manifest>` finds every partial set (exit 2). Same shape as the `product-concrete` localized-attribute rule, which is the general case (`../project-data/references/generate.md`, C9).
 
 ## What every translator prompt must carry
 
@@ -100,7 +100,7 @@ When the project is booted, read `references/apply-live.md` before the import. P
 - **DONE = a coverage sweep, never a hand-picked column list.** The locale is finished only when **no target-locale cell is still identical to its source cell**: `php "$VALIDATE" translation-coverage --from <source locale> --to <target locale> <manifest>` → zero findings, or every remaining finding named as a decided preserve-list entry. Naming the columns you checked is not coverage: it reports "translation complete" while product descriptions and facet values are still in the source language.
 
 
-> `translation-coverage` also compares per-locale glossary files (`glossary.<from>.csv` against `glossary.<to>.csv`, by `key`; `--preserve <file>` excepts decided keys). `columnsCompared: 0` means nothing was compared and exits 2. It is not a pass.
+> `translation-coverage` also compares per-locale glossary files (`glossary.<from>.csv` against `glossary.<to>.csv`, by `key`; `--preserve <file>` excepts decided keys; values are compared after trim; a source key with no or an empty target value is a `missing` finding). `columnsCompared: 0` means nothing was compared and exits 2. It is not a pass.
 
 - `apply-translations` changes only the target column's values (the file is re-encoded canonically) — verify by spot-checking the column's values, not a raw byte-diff.
 - Sanity: the target column now contains target-language text where mapped (`distinct` spot-check), source and other locales unchanged.
