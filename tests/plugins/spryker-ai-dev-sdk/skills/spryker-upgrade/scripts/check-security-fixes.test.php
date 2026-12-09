@@ -64,4 +64,74 @@ put($state . '/security-fixes.md', "| SA-1 | spryker/a: 1.1.0 | none | fixed |\n
 [$code] = run_script('check-security-fixes.php', ['--overrides', '--old-vendor', $state . '/old'], $dir);
 check('overrides: no override passes', $code === 0);
 
+// default baseline: the layout of twig-shadow-map.php snapshot (vendor-baseline/vendor/<package>)
+$dir = project();
+$state = $dir . '/.spryker-upgrade/state';
+put($dir . '/composer.lock', json_encode(['packages' => [['name' => 'spryker-shop/cart-page', 'version' => '2.0.0']]]));
+put($state . '/security-fixes.md', "| SA-1 | spryker-shop/cart-page: 2.0.0 | none | fixed |\n");
+$twig = 'src/SprykerShop/Yves/CartPage/Theme/default/views/cart/cart.twig';
+put($dir . '/vendor/spryker-shop/cart-page/' . $twig, "new\n");
+put($dir . '/vendor/spryker-shop/cart-page/src/SprykerShop/Yves/CartPage/Other.php', "<?php // only in new\n");
+put($state . '/vendor-baseline/vendor/spryker-shop/cart-page/' . $twig, "old\n");
+put($dir . '/src/Pyz/Yves/CartPage/Theme/default/views/cart/cart.twig', "project\n");
+[$code, $out] = run_script('check-security-fixes.php', ['--overrides'], $dir);
+check('overrides: default baseline of twig-shadow-map is found', $code === 1 && str_contains($out, 'overridden in src/Pyz/Yves/'));
+check('overrides: a file without an old copy is not a changed file', !str_contains($out, 'Other.php'));
+check('overrides: a Twig-only baseline says that PHP overrides are not checked', str_contains($out, 'has no PHP file'));
+// Twig override in another project namespace
+mkdir($dir . '/src/Acme', 0775, true);
+rename($dir . '/src/Pyz/Yves', $dir . '/src/Acme/Yves');
+put($dir . '/config/Shared/config_default.php', "<?php\n\$config[KernelConstants::PROJECT_NAMESPACES] = ['Acme', 'Pyz'];\n");
+[$code, $out] = run_script('check-security-fixes.php', ['--overrides'], $dir);
+check('overrides: Twig override under src/Acme is found', $code === 1 && str_contains($out, 'overridden in src/Acme/'));
+// a fixed row whose package has no old copy
+put($dir . '/composer.lock', json_encode(['packages' => [['name' => 'spryker-shop/cart-page', 'version' => '2.0.0'], ['name' => 'spryker/b', 'version' => '1.0.0']]]));
+put($dir . '/vendor/spryker/b/src/Spryker/Zed/B/B.php', "<?php\n");
+put($state . '/security-fixes.md', "| SA-2 | spryker/b: 1.0.0 | none | fixed |\n");
+[$code, $out] = run_script('check-security-fixes.php', ['--overrides'], $dir);
+check('overrides: a fixed package without an old copy is a problem', $code === 1 && str_contains($out, 'no old copy of spryker/b'));
+[$code] = run_script('check-security-fixes.php', ['--overrides', '--old-vendor'], $dir);
+check('overrides: --old-vendor without a value is a usage error', $code === 2);
+
+// the usual PHP override forms
+$forms = [
+    'alias' => "<?php\nnamespace Pyz\\Zed\\A\\Business\\Model;\nuse Spryker\\Zed\\A\\Business\\Model\\Writer as SprykerWriter;\nclass Writer extends SprykerWriter {}\n",
+    'full name' => "<?php\nnamespace Pyz\\Zed\\A\\Business\\Model;\nclass Writer extends \\Spryker\\Zed\\A\\Business\\Model\\Writer {}\n",
+    'other class name' => "<?php\nnamespace Pyz\\Zed\\A\\Business\\Model;\nuse Spryker\\Zed\\A\\Business\\Model\\Writer as BaseWriter;\nclass PyzWriter extends BaseWriter {}\n",
+];
+foreach ($forms as $name => $code) {
+    $dir = project();
+    $state = $dir . '/.spryker-upgrade/state';
+    put($dir . '/composer.lock', json_encode(['packages' => [['name' => 'spryker/a', 'version' => '1.1.0']]]));
+    put($state . '/security-fixes.md', "| SA-1 | spryker/a: 1.1.0 | none | fixed |\n");
+    put($state . '/vendor-baseline/spryker/a/src/Spryker/Zed/A/Business/Model/Writer.php', "<?php // old\n");
+    put($dir . '/vendor/spryker/a/src/Spryker/Zed/A/Business/Model/Writer.php', "<?php // new\n");
+    put($dir . '/src/Pyz/Zed/A/Business/Model/Writer.php', $code);
+    [$exit, $out] = run_script('check-security-fixes.php', ['--overrides'], $dir);
+    check("overrides: override form '$name' is found", $exit === 1 && str_contains($out, 'overridden in src/Pyz/Zed/A/Business/Model/Writer.php'));
+}
+// a same-name class that extends something else is no override
+put($dir . '/src/Pyz/Zed/A/Business/Model/Writer.php', "<?php\nnamespace Pyz\\Zed\\A\\Business\\Model;\nuse Other\\Writer as W;\n// class Writer extends \\Spryker\\Zed\\A\\Business\\Model\\Writer\nclass Writer extends W {}\n");
+[$exit] = run_script('check-security-fixes.php', ['--overrides'], $dir);
+check('overrides: a class that extends another parent is no override', $exit === 0);
+
+// header row of the table, and the not-fixed excuse
+$dir = project();
+$state = $dir . '/.spryker-upgrade/state';
+put($dir . '/composer.lock', json_encode(['packages' => [['name' => 'spryker/a', 'version' => '1.2.0']]]));
+put($state . '/security-fixes.md', "| Issue | Affected modules | Extra steps | Status |\n|---|---|---|---|\n| SA-1 | spryker/a: 1.1.0 | none | fixed |\n");
+[$code, $out] = run_script('check-security-fixes.php', [], $dir);
+check('lock: the header row of the table is not a data row', $code === 0);
+put($state . '/security-fixes.md', "| SA-1 | spryker/a: 1.1.0 | none | not fixed: no override, just later |\n");
+[$code] = run_script('check-security-fixes.php', [], $dir);
+check('lock: "override" in a free reason does not excuse a lock at the fixed version', $code === 1);
+put($state . '/security-fixes.md', "| SA-1 | spryker/a: 1.1.0 | none | not fixed: project override src/Pyz/X.php |\n");
+[$code] = run_script('check-security-fixes.php', [], $dir);
+check('lock: a recorded project override excuses the lock', $code === 0);
+
+// a usage error writes nothing
+$dir = project();
+[$code] = run_script('check-security-fixes.php', [], $dir);
+check('no input: exit 2 and no state folder written', $code === 2 && !is_dir($dir . '/.spryker-upgrade'));
+
 exit($failures === 0 ? 0 : 1);

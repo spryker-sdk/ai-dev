@@ -17,9 +17,13 @@ the lock proves; detail in `security-check.txt`.
 ## Phase 3 — project overrides
 
 `php $UP/check-security-fixes.php --overrides [--old-vendor <dir>]` finds the project classes and
-Twig files that replace a file the fix changed. `<dir>` holds the old version of each package
-(default `state/vendor-baseline`). Exit 0: no unrecorded override. Exit 1: an override without the
-status `not fixed: project override <file>`.
+Twig files that replace a file the fix changed. `<dir>` holds the old version of each package as
+`<dir>/<vendor>/<name>/` (default `state/vendor-baseline/vendor`, which `twig-shadow-map.php snapshot`
+fills with the shadowed Twig files only). For PHP overrides, give a full copy of the old package. A
+file with no old copy counts as added. Exit 0: no unrecorded override. Exit 1: an override without
+the status `not fixed: project override <file>`, or a `fixed` package with no old copy or with a
+Twig-only old copy. Exit 2: no
+old copy folder.
 
 **Security fixes in project overrides.** For each `fixed` row in `security-fixes.md`, find the
 vendor files that the fix changed (the module's tag diff between the old and the new version). Find
