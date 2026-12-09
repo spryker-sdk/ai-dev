@@ -19,7 +19,8 @@
  * <state>/vendor-baseline) are the files the fix changed. A file without an old copy counts as added.
  * A project class under src/ that extends a changed class (through `use`, an alias or a full name), or
  * a file under src/<project namespace>/ at the path of a changed Twig file, is an override: the status
- * of that row must be `not fixed: project override <file>`. A `fixed` row whose installed package has
+ * of that row must be `not fixed: project override <file>`. A namespace list in config_default.php
+ * that cannot be read with certainty (a call, a block, `+=`) is exit 2. A `fixed` row whose installed package has
  * no old copy is a problem. A `not fixed` status on a package at the fixed version is right only as
  * `not fixed: project override <file>`.
  *
@@ -61,38 +62,13 @@ function sec_pairs(string $cell): ?array
 
 /**
  * The parent classes of the classes declared in a PHP file, as lower-case fully qualified names.
- * Resolves `use X as Y`, `use X`, a leading `\` and the file's own namespace.
+ * Resolves single, aliased and group `use` lines, a leading `\` and the file's own namespace.
  *
  * @return list<string>
  */
 function sec_parent_classes(string $code): array
 {
-    $code = (string)preg_replace(['~/\*.*?\*/~s', '~(?<![:"\'])//[^\n]*|#[^\n\[]*~'], '', $code);
-    $namespace = preg_match('/^\s*namespace\s+([A-Za-z0-9_\\\\]+)\s*;/m', $code, $m) ? $m[1] : '';
-    $uses = [];
-    if (preg_match_all('/^\s*use\s+\\\\?([A-Za-z0-9_\\\\]+)(?:\s+as\s+([A-Za-z0-9_]+))?\s*;/mi', $code, $all, PREG_SET_ORDER)) {
-        foreach ($all as $u) {
-            $alias = $u[2] ?? '';
-            $alias = $alias !== '' ? $alias : substr($u[1], (int)strrpos('\\' . $u[1], '\\'));
-            $uses[strtolower($alias)] = $u[1];
-        }
-    }
-    $parents = [];
-    if (preg_match_all('/\bclass\s+[A-Za-z0-9_]+\s+extends\s+(\\\\?[A-Za-z0-9_\\\\]+)/i', $code, $all)) {
-        foreach ($all[1] as $name) {
-            if ($name[0] === '\\') {
-                $fqcn = substr($name, 1);
-            } else {
-                $first = strtolower(explode('\\', $name)[0]);
-                $fqcn = isset($uses[$first])
-                    ? $uses[$first] . substr($name, strlen($first))
-                    : ($namespace === '' ? $name : $namespace . '\\' . $name);
-            }
-            $parents[] = strtolower($fqcn);
-        }
-    }
-
-    return $parents;
+    return spryker_upgrade_parent_classes($code);
 }
 
 function sec_has_php(string $dir): bool
@@ -177,7 +153,7 @@ if (!is_dir($oldVendor)) {
     fwrite(STDERR, "Old vendor copy not found: $oldVendor\n");
     exit(2);
 }
-$namespaces = spryker_upgrade_project_namespaces($root);
+$namespaces = spryker_upgrade_project_namespaces($root, true);
 $projectFiles = [];
 foreach (is_dir($root . '/src') ? new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/src', FilesystemIterator::SKIP_DOTS)) : [] as $f) {
     if ($f->isFile()) {

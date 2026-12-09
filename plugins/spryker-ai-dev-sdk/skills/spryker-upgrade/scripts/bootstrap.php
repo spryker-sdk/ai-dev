@@ -105,32 +105,261 @@ function spryker_upgrade_rel(string $path, string $projectRoot): string
 }
 
 /**
+ * Reads `KernelConstants::PROJECT_NAMESPACES` from PHP config code with the tokenizer, in order. A
+ * plain assignment of a list of string literals sets the list; `[] = '<Name>'` appends a name. Any
+ * other form (a call such as explode(getenv()), an assignment inside a block such as `if`, `+=`,
+ * `??=`) makes the list uncertain.
+ *
+ * @return array{found: bool, list: list<string>, uncertain: ?string} uncertain: the reason, with the line
+ */
+function spryker_upgrade_read_project_namespaces(string $code): array
+{
+    $tokens = array_values(array_filter(
+        token_get_all($code),
+        static fn ($t): bool => !is_array($t) || !in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT, T_OPEN_TAG], true)
+    ));
+    $text = static fn ($t): string => is_array($t) ? $t[1] : $t;
+    $result = ['found' => false, 'list' => [], 'uncertain' => null];
+    $depth = 0;
+    $n = count($tokens);
+    for ($i = 0; $i < $n; $i++) {
+        $t = $text($tokens[$i]);
+        if ($t === '{' || (is_array($tokens[$i]) && in_array($tokens[$i][0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) {
+            $depth++;
+            continue;
+        }
+        if ($t === '}') {
+            $depth = max(0, $depth - 1);
+            continue;
+        }
+        if (!preg_match('/(^|::)PROJECT_NAMESPACES$/', $t) || $text($tokens[$i + 1] ?? '') !== ']') {
+            continue;
+        }
+        $line = is_array($tokens[$i]) ? $tokens[$i][2] : 0;
+        $result['found'] = true;
+        $j = $i + 2;
+        $append = false;
+        if ($text($tokens[$j] ?? '') === '[' && $text($tokens[$j + 1] ?? '') === ']') {
+            $append = true;
+            $j += 2;
+        }
+        if ($text($tokens[$j] ?? '') !== '=') {
+            // A read (for example `$config[...PROJECT_NAMESPACES] ?? []`) is no assignment; other operators are uncertain.
+            $op = $text($tokens[$j] ?? '');
+            if (in_array($op, ['+=', '??=', '.='], true) || (is_array($tokens[$j] ?? null) && in_array($tokens[$j][0], [T_PLUS_EQUAL, T_COALESCE_EQUAL], true))) {
+                $result['uncertain'] = "line {$line}: `{$op}` on PROJECT_NAMESPACES";
+            }
+            continue;
+        }
+        if ($depth > 0) {
+            $result['uncertain'] = "line {$line}: an assignment inside a block (if, function, loop)";
+            continue;
+        }
+        $value = [];
+        for ($k = $j + 1; $k < $n && $text($tokens[$k]) !== ';'; $k++) {
+            $value[] = $tokens[$k];
+        }
+        $i = $k;
+        $names = [];
+        $shape = '';
+        foreach ($value as $v) {
+            if (is_array($v) && $v[0] === T_CONSTANT_ENCAPSED_STRING) {
+                $names[] = substr($v[1], 1, -1);
+                $shape .= 'S';
+            } else {
+                $shape .= $text($v) === ',' ? ',' : (in_array(strtolower($text($v)), ['[', ']', 'array', '(', ')'], true) ? strtolower($text($v)) : '?');
+            }
+        }
+        if ($append && $shape === 'S') {
+            $result['list'][] = $names[0];
+        } elseif (!$append && preg_match('/^(\[(S,)*S?,?\]|array\((S,)*S?,?\))$/', $shape)) {
+            $result['list'] = $names;
+            $result['uncertain'] = null;
+        } else {
+            $result['uncertain'] = "line {$line}: a value that is not a list of names";
+        }
+    }
+    $result['list'] = array_values(array_unique(array_filter($result['list'], static fn (string $s): bool => (bool)preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $s))));
+
+    return $result;
+}
+
+/**
  * The project's own namespaces: the `KernelConstants::PROJECT_NAMESPACES` entries of
- * config/Shared/config_default.php that have a `src/<Ns>/` directory, else `Pyz`.
+ * config/Shared/config_default.php that have a `src/<Ns>/` directory, else `Pyz`. With $strict, a
+ * list that cannot be read with certainty is exit 2 instead of `Pyz`.
  *
  * @return list<string>
  */
-function spryker_upgrade_project_namespaces(string $projectRoot): array
+function spryker_upgrade_project_namespaces(string $projectRoot, bool $strict = false): array
 {
     $configFile = $projectRoot . '/config/Shared/config_default.php';
-    $namespaces = [];
-    $code = '';
-    foreach (is_file($configFile) ? token_get_all((string)file_get_contents($configFile)) : [] as $token) {
-        if (!is_array($token) || !in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
-            $code .= is_array($token) ? $token[1] : $token;
-        }
+    $read = spryker_upgrade_read_project_namespaces(is_file($configFile) ? (string)file_get_contents($configFile) : '');
+    if ($strict && $read['uncertain'] !== null) {
+        fwrite(STDERR, "PROJECT_NAMESPACES in config/Shared/config_default.php cannot be read with certainty ({$read['uncertain']}).\n");
+        exit(2);
     }
-    // The last assignment counts; a commented-out one does not.
-    if (preg_match_all('/KernelConstants::PROJECT_NAMESPACES\]\s*=\s*(?:\[|array\()(.*?)(?:\]|\))\s*;/s', $code, $all)) {
-        preg_match_all('/[\'"]([A-Za-z_][A-Za-z0-9_]*)[\'"]/', (string)end($all[1]), $names);
-        foreach ($names[1] as $name) {
-            if (is_dir($projectRoot . '/src/' . $name)) {
-                $namespaces[] = $name;
+    $namespaces = array_values(array_filter($read['list'], static fn (string $name): bool => is_dir($projectRoot . '/src/' . $name)));
+
+    return $namespaces === [] ? ['Pyz'] : $namespaces;
+}
+
+/**
+ * The classes that `use` lines import, by lower-case alias: single, aliased, comma lists and group
+ * forms (`use A\{B as C, D}`). `use function` and `use const` are left out.
+ *
+ * @return array<string, string> lower-case alias => fully qualified name
+ */
+function spryker_upgrade_use_map(string $code): array
+{
+    $code = spryker_upgrade_strip_comments($code);
+    $map = [];
+    if (!preg_match_all('/^\s*use\s+(?!function\b|const\b)([^;]+);/mi', $code, $all)) {
+        return $map;
+    }
+    foreach ($all[1] as $statement) {
+        $statement = (string)preg_replace('/\s+/', ' ', trim($statement));
+        $items = [];
+        if (preg_match('/^\\\\?([A-Za-z0-9_\\\\]+?)\\\\?\s*\{(.*)\}$/', $statement, $g)) {
+            foreach (explode(',', $g[2]) as $item) {
+                if (trim($item) !== '') {
+                    $items[] = rtrim($g[1], '\\') . '\\' . trim($item);
+                }
             }
+        } else {
+            $items = array_map('trim', explode(',', $statement));
+        }
+        foreach ($items as $item) {
+            if (!preg_match('/^\\\\?([A-Za-z0-9_\\\\]+?)(?:\s+as\s+([A-Za-z0-9_]+))?$/i', trim($item), $u)) {
+                continue;
+            }
+            $fqcn = trim($u[1], '\\');
+            $alias = ($u[2] ?? '') !== '' ? $u[2] : substr($fqcn, (int)strrpos('\\' . $fqcn, '\\'));
+            $map[strtolower($alias)] = $fqcn;
         }
     }
 
-    return $namespaces === [] ? ['Pyz'] : array_values(array_unique($namespaces));
+    return $map;
+}
+
+/** PHP code without comments; strings stay. */
+function spryker_upgrade_strip_comments(string $code): string
+{
+    $out = '';
+    foreach (@token_get_all($code) as $token) {
+        if (is_array($token) && in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
+            $out .= str_repeat("\n", substr_count($token[1], "\n"));
+            continue;
+        }
+        $out .= is_array($token) ? $token[1] : $token;
+    }
+
+    return $out;
+}
+
+/** The namespace a class name means in a file: `\Full`, an imported alias (also as the first segment), or the file namespace. */
+function spryker_upgrade_resolve_class(string $name, array $uses, string $namespace): string
+{
+    if ($name[0] === '\\') {
+        return substr($name, 1);
+    }
+    $first = strtolower(explode('\\', $name)[0]);
+    if (isset($uses[$first])) {
+        return $uses[$first] . substr($name, strlen($first));
+    }
+
+    return $namespace === '' ? $name : $namespace . '\\' . $name;
+}
+
+/**
+ * Every class a PHP file names, as lower-case fully qualified names: the imported classes, the full
+ * names in the code, and names resolved through the `use` lines and the namespace. Comments and
+ * strings do not count.
+ *
+ * @return list<string>
+ */
+function spryker_upgrade_class_refs(string $code): array
+{
+    $uses = spryker_upgrade_use_map($code);
+    $namespace = preg_match('/^\s*namespace\s+([A-Za-z0-9_\\\\]+)\s*;/m', spryker_upgrade_strip_comments($code), $m) ? $m[1] : '';
+    $refs = array_map('strtolower', array_values($uses));
+    $tokens = @token_get_all($code);
+    $inUse = false;
+    foreach ($tokens as $index => $token) {
+        if (!is_array($token)) {
+            if ($token === ';') {
+                $inUse = false;
+            }
+            continue;
+        }
+        if ($token[0] === T_USE) {
+            $inUse = true;
+        }
+        if ($inUse || $token[0] === T_NAMESPACE) {
+            continue;
+        }
+        $kind = $token[0];
+        if ((defined('T_NAME_FULLY_QUALIFIED') && $kind === T_NAME_FULLY_QUALIFIED) || (defined('T_NAME_QUALIFIED') && $kind === T_NAME_QUALIFIED)) {
+            $refs[] = strtolower(spryker_upgrade_resolve_class($token[1], $uses, $namespace));
+        } elseif ($kind === T_STRING && isset($uses[strtolower($token[1])])) {
+            $refs[] = strtolower($uses[strtolower($token[1])]);
+        }
+    }
+
+    return array_values(array_unique($refs));
+}
+
+/**
+ * The parent classes of the classes a PHP file declares, as lower-case fully qualified names.
+ *
+ * @return list<string>
+ */
+function spryker_upgrade_parent_classes(string $code): array
+{
+    $clean = spryker_upgrade_strip_comments($code);
+    $uses = spryker_upgrade_use_map($clean);
+    $namespace = preg_match('/^\s*namespace\s+([A-Za-z0-9_\\\\]+)\s*;/m', $clean, $m) ? $m[1] : '';
+    $parents = [];
+    if (preg_match_all('/\bclass\s+[A-Za-z0-9_]+\s+extends\s+(\\\\?[A-Za-z0-9_\\\\]+)/i', $clean, $all)) {
+        foreach ($all[1] as $name) {
+            $parents[] = strtolower(spryker_upgrade_resolve_class($name, $uses, $namespace));
+        }
+    }
+
+    return $parents;
+}
+
+/**
+ * Why a file that is about to be written resolves outside the project root, or null. Each existing
+ * part of the path is resolved with its symlinks: a symlinked file, folder on the way, or a broken
+ * link is refused.
+ */
+function spryker_upgrade_outside_root(string $projectRoot, string $file): ?string
+{
+    $root = realpath($projectRoot);
+    if ($root === false) {
+        return "project root not found: {$projectRoot}";
+    }
+    $path = $file;
+    while (true) {
+        if (is_link($path) || file_exists($path)) {
+            $real = realpath($path);
+            if ($real === false) {
+                return "{$path} is a broken link";
+            }
+            if ($real !== $root && !str_starts_with($real . '/', $root . '/')) {
+                return "{$path} resolves to {$real}, outside the project root";
+            }
+            if (is_link($path) && $path === $file) {
+                return "{$path} is a symlink; a written file must not be one";
+            }
+        }
+        $parent = dirname($path);
+        if ($parent === $path || $path === $projectRoot) {
+            return null;
+        }
+        $path = $parent;
+    }
 }
 
 /**
@@ -205,39 +434,46 @@ function spryker_upgrade_record_base_ref(string $projectRoot, string $stateDir, 
 
 /**
  * The rows of the markdown tables in a file, as lists of trimmed cells. Separator rows, the header
- * row of a table (the row directly above its separator row) and rows whose first cell is a
- * `<placeholder>` are left out. An escaped `\|` stays inside its cell.
+ * row of a table (its first row, when a separator row follows it directly) and rows whose first cell
+ * is a `<placeholder>` are left out. An escaped `\|` stays inside its cell.
  *
  * @return list<list<string>>
  */
 function spryker_upgrade_md_rows(string $file): array
 {
     $rows = [];
-    $previousRowIndex = null;
+    $tableRows = 0;
+    $firstRowIndex = null;
     foreach (is_file($file) ? (file($file, FILE_IGNORE_NEW_LINES) ?: []) : [] as $line) {
         $line = trim($line);
         if ($line === '' || $line[0] !== '|') {
-            $previousRowIndex = null;
+            $tableRows = 0;
+            $firstRowIndex = null;
             continue;
         }
         if (preg_match('/^\|[\s:|-]+\|?$/', $line) && str_contains($line, '-')) {
-            if ($previousRowIndex !== null) {
-                unset($rows[$previousRowIndex]);
+            // Only the row directly above the separator, as the first row of its table, is a header.
+            if ($tableRows === 1 && $firstRowIndex !== null && $firstRowIndex >= 0) {
+                unset($rows[$firstRowIndex]);
             }
-            $previousRowIndex = null;
+            $tableRows++;
             continue;
         }
+        $tableRows++;
         $cells = array_map(
             static fn (string $cell): string => str_replace('\\|', '|', trim($cell)),
             preg_split('/(?<!\\\\)\|/', trim($line, '|')) ?: []
         );
-        $previousRowIndex = null;
         if (($cells[0] ?? '') === '' || $cells[0][0] === '<') {
-            $previousRowIndex = -1;
+            if ($tableRows === 1) {
+                $firstRowIndex = -1;
+            }
             continue;
         }
         $rows[] = $cells;
-        $previousRowIndex = array_key_last($rows);
+        if ($tableRows === 1) {
+            $firstRowIndex = array_key_last($rows);
+        }
     }
 
     return array_values($rows);
