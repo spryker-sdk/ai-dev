@@ -421,6 +421,20 @@ check('the same data under other ids, order and timestamps is equal; session tab
 [$exit, $output] = $copyRun(['--compare', 'deployed', 'short']);
 check('a missing row and changed storage content are named', $exit === 1 && str_contains($output, 'spy_glossary_key: 2 rows vs 1 rows') && str_contains($output, 'spy_x_storage: same row count (1), different content'));
 
+$schemaGet = static fn (string $mapping): callable => static fn (string $url): ?string => str_contains($url, '_mapping')
+    ? $mapping
+    : '{"idx":{"settings":{"index":{"creation_date":"1","uuid":"u","number_of_shards":"1"}}}}';
+$envSearch = ['SPRYKER_SEARCH_HOST' => 'es', 'SPRYKER_SEARCH_PORT' => '9200'];
+$schemaA = ds_dump_search_schema($envSearch, ['idx'], $schemaGet('{"idx":{"mappings":{"properties":{"a":{"type":"text"}}}}}'));
+$schemaB = ds_dump_search_schema($envSearch, ['idx'], $schemaGet('{"idx":{"mappings":{"properties":{"a":{"type":"keyword"}}}}}'));
+$redisA = ds_dump_redis([], static fn (): array => ['kv:product_abstract:de:1', 'kv:product_abstract:de:2', 'kv:url:x']);
+$redisB = ds_dump_redis([], static fn (): array => ['kv:product_abstract:de:7', 'kv:product_abstract:de:8', 'kv:url:x']);
+$redisC = ds_dump_redis([], static fn (): array => ['kv:product_abstract:de:7', 'kv:url:x']);
+check('redis keys are counted per prefix, ids ignored', $redisA === ['kv:product_abstract' => 2, 'kv:url' => 1] && $redisA === $redisB);
+check('redis and search schema: equal dumps give no difference', ds_compare(['redis' => $redisA, 'searchSchema' => $schemaA], ['redis' => $redisB, 'searchSchema' => $schemaA]) === []);
+$schemaDiff = ds_compare(['redis' => $redisA, 'searchSchema' => $schemaA], ['redis' => $redisC, 'searchSchema' => $schemaB]);
+check('redis key loss and a changed mapping are named', count($schemaDiff) === 2 && str_contains(implode("\n", $schemaDiff), 'kv:product_abstract: 2 vs 1') && str_contains(implode("\n", $schemaDiff), 'search index idx mappings/settings'));
+
 echo "check-dod\n";
 $dodProject = temp_dir('dod');
 $dodState = $dodProject . '/.ai-dev/feature-install/x';

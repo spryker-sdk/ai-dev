@@ -330,9 +330,9 @@ on the Phase 1.2 version and the same topology as the Phase 0 baseline. As soon 
 run the Back Office crawl (Phase 6.5 command): a vendor-to-vendor conflict breaks many pages at once,
 and this is the cheapest point to find it. "Could not boot" is only acceptable
 after `git submodule status` and `docker info` have been shown; then record which checks it costs.
-**Publish check:** once the same data is imported and the queues are drained, re-run the Phase 0 counts
-command with `--snapshot after`, then with `--compare before after`. Exit 1 is upgrade damage (a lost
-publisher, storage/search plugin or event subscriber): trace each table per
+**Publish check:** re-run the Phase 0 counts command with `--snapshot after`, then `--compare before after`.
+`--snapshot` exits 1 (`REFUSED`) while a queue holds messages, `--compare` when the `data/import` or store
+inputs changed: drain or fix, repeat. Compare exit 1 is upgrade damage (a lost publisher, plugin or subscriber): trace each table per
 [references/verification.md](references/verification.md), and re-check after Phase 5.5.
 
 ## Phase 5 — Regenerate artifacts & verify

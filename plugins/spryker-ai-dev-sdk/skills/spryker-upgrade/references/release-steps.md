@@ -32,10 +32,10 @@ queues are empty after each reset and after the deployment.
 | 2 | `docker/sdk reset` | production today |
 | 3 | Check out the upgrade branch. | |
 | 4 | Build the images and assets as the pipeline does, without data: `docker/sdk up --build --assets`. Then run only the normal deployment commands. | |
-| 5 | Dump the database, Redis and the search engine (documents, mappings, index settings). | **deployed** |
+| 5 | Copy `spryker-feature-install/scripts/dump-state.php` into `$STATE/`, then `docker/sdk cli php $STATE/dump-state.php --dump deployed`: tables, Redis key counts per prefix, search documents, mappings and settings. | **deployed** |
 | 6 | `docker/sdk reset` | |
-| 7 | Dump the same set as in step 5. | **fresh** |
-| 8 | Compare **deployed** with **fresh**. Ignore IDs, UUIDs and timestamps. | |
+| 7 | `docker/sdk cli php $STATE/dump-state.php --dump fresh` | **fresh** |
+| 8 | `php $STATE/dump-state.php --compare deployed fresh`: exit 0 `EQUAL`; exit 1 lists each difference. Ids and timestamps are left out by the script. | |
 
 **For each difference:**
 

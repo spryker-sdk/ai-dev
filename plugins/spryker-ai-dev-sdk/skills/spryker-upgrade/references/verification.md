@@ -110,9 +110,11 @@ label, timestamp, engine, database name, table count and total rows:
 
 - the same `data/import` set and the same stores;
 - a full import (`docker/sdk up --data`, or the same `data:import` configuration);
-- the publish queues drained before the snapshot: the worker idle and every queue at length 0
-  (`script -q /dev/null docker/sdk cli vendor/bin/console queue:worker:start --stop-when-empty`, then
-  the broker's management UI). A snapshot taken while events are still queued under-counts.
+- the publish queues drained before the snapshot (`script -q /dev/null docker/sdk cli vendor/bin/console
+  queue:worker:start --stop-when-empty`). `--snapshot` reads the queue lengths from the broker's management
+  API (`SPRYKER_BROKER_API_HOST`, `--broker-url`) and exits 1 with `REFUSED` when one is not 0, writing
+  nothing. It also stores a hash of `data/import/**/*.yml` and `config/Shared/stores.php`; `--compare`
+  exits 1 with `REFUSED` when the hashes differ.
 
 Reading `--compare` (`storage-search-counts-report.json`):
 

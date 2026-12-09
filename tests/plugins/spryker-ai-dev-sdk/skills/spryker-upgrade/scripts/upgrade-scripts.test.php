@@ -659,7 +659,13 @@ mkdir($countsState, 0777, true);
 copy(SCRIPT_DIR . '/storage-search-counts.php', $countsState . '/storage-search-counts.php');
 $sqliteFile = $counts . '/db.sqlite';
 $countsScript = $countsState . '/storage-search-counts.php';
-$runCounts = static function (array $args, array $env = []) use ($countsScript, $counts): array {
+$brokerDir = $counts . '/broker';
+mkdir($brokerDir . '/api', 0777, true);
+write_file($brokerDir . '/api/queues', '[{"name":"publish.page","messages":0},{"name":"event","messages":0}]');
+$runCounts = static function (array $args, array $env = []) use ($countsScript, $counts, $brokerDir): array {
+    if (in_array('--snapshot', $args, true) && !in_array('--broker-url', $args, true)) {
+        $args = array_merge($args, ['--broker-url', 'file://' . $brokerDir]);
+    }
     $process = proc_open(array_merge([PHP_BINARY, $countsScript], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $counts, array_merge(getenv(), $env));
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -695,6 +701,23 @@ if (extension_loaded('pdo_sqlite')) {
 } else {
     check('counts: pdo_sqlite available for the counting tests', false);
 }
+// publish precondition: queues drained, same inputs
+check('counts: queue lengths read through the replaceable probe', ssc_queue_lengths([], 'http://broker', static fn (string $u, ?string $c): string => '[{"name":"a","messages":2},{"name":"b","messages":0}]') === ['a' => 2, 'b' => 0]);
+check('counts: no broker host and no url -> null', ssc_queue_lengths([], null) === null);
+write_file($brokerDir . '/api/queues', '[{"name":"publish.page","messages":3}]');
+[$snapBusy, $snapBusyOut] = $runCounts(['--snapshot', 'busy', '--dsn', 'sqlite:' . $sqliteFile]);
+check('counts CLI: a queue with messages -> exit 1, no snapshot written', $snapBusy === 1 && str_contains($snapBusyOut, 'REFUSED') && !is_file($countsState . '/storage-search-counts-busy.json'));
+write_file($brokerDir . '/api/queues', '[{"name":"publish.page","messages":0}]');
+write_file($counts . '/data/import/common/a.yml', "data_entities: []\n");
+write_file($counts . '/config/Shared/stores.php', "<?php return [];\n");
+$runCounts(['--snapshot', 'in1', '--dsn', 'sqlite:' . $sqliteFile, '--project', $counts]);
+$runCounts(['--snapshot', 'in2', '--dsn', 'sqlite:' . $sqliteFile, '--project', $counts]);
+[$cmpInSame] = $runCounts(['--compare', 'in1', 'in2']);
+write_file($counts . '/config/Shared/stores.php', "<?php return ['DE' => []];\n");
+$runCounts(['--snapshot', 'in3', '--dsn', 'sqlite:' . $sqliteFile, '--project', $counts]);
+[$cmpInDiff, $cmpInDiffOut] = $runCounts(['--compare', 'in1', 'in3']);
+check('counts CLI: same inputs hash -> compare runs, exit 0', $cmpInSame === 0);
+check('counts CLI: changed store list -> compare refuses with exit 1', $cmpInDiff === 1 && str_contains($cmpInDiffOut, 'REFUSED'));
 [$snapNoLabel] = $runCounts(['--snapshot']);
 check('counts CLI: --snapshot without a label -> exit 2', $snapNoLabel === 2);
 [$snapNoEnv] = $runCounts(['--snapshot', 'x'], ['SPRYKER_DB_HOST' => '', 'SPRYKER_DB_DATABASE' => '']);

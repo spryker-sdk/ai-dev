@@ -28,8 +28,17 @@
  * The comparison is valid only when both snapshots ran on the same data/import set and the same
  * stores, after a full import, with the publish queues drained (worker idle, queue lengths 0).
  *
- * Exit: --snapshot 0 written, 2 usage or connection error. --compare 0 no table lost rows, 1 a table
- * lost rows, was emptied or disappeared, 2 usage error or a missing snapshot.
+ * --snapshot refuses (exit 1, nothing written) when a RabbitMQ queue holds messages. It reads the queue
+ * lengths from the management API (SPRYKER_BROKER_API_HOST or SPRYKER_BROKER_HOST, port
+ * SPRYKER_BROKER_API_PORT or 15672; user and password from SPRYKER_BROKER_API_USERNAME /
+ * SPRYKER_BROKER_API_PASSWORD, else SPRYKER_BROKER_USERNAME / SPRYKER_BROKER_PASSWORD; --broker-url
+ * overrides the base URL). It also records a hash of data/import/**\/*.yml and config/Shared/stores.php
+ * (the project root is two folders above this file, or --project); --compare refuses (exit 1) when the
+ * hashes differ.
+ *
+ * Exit: --snapshot 0 written, 1 a queue is not empty, 2 usage, connection or broker error. --compare
+ * 0 no table lost rows, 1 a table lost rows, was emptied or disappeared, or the inputs hash differs,
+ * 2 usage error or a missing snapshot.
  */
 
 declare(strict_types=1);
@@ -120,6 +129,61 @@ function ssc_count_tables(PDO $pdo, string $engine): array
     ksort($counts);
 
     return $counts;
+}
+
+/**
+ * Messages per queue from the RabbitMQ management API. Read-only.
+ *
+ * @param array<string, string> $env
+ * @param (callable(string, ?string): ?string)|null $fetch replaceable probe: (url, "user:password") => body
+ *
+ * @return array<string, int>|null null when the broker cannot be read
+ */
+function ssc_queue_lengths(array $env, ?string $baseUrl = null, ?callable $fetch = null): ?array
+{
+    $host = $env['SPRYKER_BROKER_API_HOST'] ?? ($env['SPRYKER_BROKER_HOST'] ?? '');
+    $baseUrl ??= $host === '' ? '' : sprintf('http://%s:%s', $host, $env['SPRYKER_BROKER_API_PORT'] ?? '15672');
+    if ($baseUrl === '') {
+        return null;
+    }
+    $credentials = ($env['SPRYKER_BROKER_API_USERNAME'] ?? ($env['SPRYKER_BROKER_USERNAME'] ?? 'guest')) . ':' . ($env['SPRYKER_BROKER_API_PASSWORD'] ?? ($env['SPRYKER_BROKER_PASSWORD'] ?? 'guest'));
+    $fetch ??= static function (string $url, ?string $userPassword): ?string {
+        $context = stream_context_create(['http' => ['timeout' => 15, 'header' => 'Authorization: Basic ' . base64_encode((string)$userPassword) . "\r\n", 'ignore_errors' => true]]);
+        $body = @file_get_contents($url, false, $context);
+
+        return $body === false ? null : $body;
+    };
+    $body = $fetch(rtrim($baseUrl, '/') . '/api/queues', $credentials);
+    $queues = $body === null ? null : json_decode($body, true);
+    if (!is_array($queues)) {
+        return null;
+    }
+    $lengths = [];
+    foreach ($queues as $queue) {
+        if (is_array($queue) && isset($queue['name'])) {
+            $lengths[(string)$queue['name']] = (int)($queue['messages'] ?? 0);
+        }
+    }
+    ksort($lengths);
+
+    return $lengths;
+}
+
+/**
+ * Hash of the import manifests and the store list: two snapshots are comparable only when equal.
+ */
+function ssc_inputs_hash(string $projectRoot): string
+{
+    $files = glob($projectRoot . '/data/import/*.yml') ?: [];
+    $files = array_merge($files, glob($projectRoot . '/data/import/*/*.yml') ?: [], glob($projectRoot . '/data/import/*/*/*.yml') ?: []);
+    $files[] = $projectRoot . '/config/Shared/stores.php';
+    sort($files);
+    $parts = [];
+    foreach ($files as $file) {
+        $parts[] = substr($file, strlen($projectRoot)) . ':' . (is_file($file) ? md5_file($file) : 'missing');
+    }
+
+    return md5(implode("\n", $parts));
 }
 
 /**
@@ -218,9 +282,9 @@ function ssc_parse_arguments(array $arguments): array
         $argument = $arguments[$i];
         if (in_array($argument, ['--snapshot', '--compare', '--help'], true)) {
             $mode = substr($argument, 2);
-        } elseif (in_array($argument, ['--dsn', '--user', '--password-env'], true) && isset($arguments[$i + 1])) {
+        } elseif (in_array($argument, ['--dsn', '--user', '--password-env', '--project', '--broker-url'], true) && isset($arguments[$i + 1])) {
             $options[substr($argument, 2)] = $arguments[++$i];
-        } elseif (preg_match('/^--(dsn|user|password-env)=(.*)$/', $argument, $m)) {
+        } elseif (preg_match('/^--(dsn|user|password-env|project|broker-url)=(.*)$/', $argument, $m)) {
             $options[$m[1]] = $m[2];
         } elseif (str_starts_with($argument, '--')) {
             return [null, [], [$argument]];
@@ -234,7 +298,7 @@ function ssc_parse_arguments(array $arguments): array
 
 function ssc_main(array $argv): int
 {
-    $usage = "Usage: php storage-search-counts.php --snapshot <label> [--dsn <dsn>] [--user <name>] [--password-env <VAR>]\n"
+    $usage = "Usage: php storage-search-counts.php --snapshot <label> [--dsn <dsn>] [--user <name>] [--password-env <VAR>] [--project <dir>] [--broker-url <url>]\n"
         . "       php storage-search-counts.php --compare <before> <after>\n";
     [$mode, $options, $positional] = ssc_parse_arguments(array_slice($argv, 1));
     if ($mode === 'help') {
@@ -251,6 +315,21 @@ function ssc_main(array $argv): int
             return 2;
         }
         $connection = ssc_connection($options, getenv());
+        $lengths = ssc_queue_lengths(getenv(), $options['broker-url'] ?? null);
+        if ($lengths === null) {
+            fwrite(STDERR, "Cannot read the queue lengths: set SPRYKER_BROKER_API_HOST (run inside the cli container) or pass --broker-url.\n");
+
+            return 2;
+        }
+        $busy = array_filter($lengths, static fn (int $n): bool => $n > 0);
+        if ($busy !== []) {
+            fwrite(STDOUT, sprintf("REFUSED: %d queue(s) are not empty; drain them and run again. No snapshot written.\n", count($busy)));
+            foreach (array_slice($busy, 0, 8, true) as $name => $n) {
+                fwrite(STDOUT, "  $name: $n\n");
+            }
+
+            return 1;
+        }
         if (!isset($options['dsn']) && ($connection['host'] === '' || $connection['database'] === '')) {
             fwrite(STDERR, "SPRYKER_DB_HOST / SPRYKER_DB_DATABASE are not set: run inside the cli container (docker/sdk cli php …) or pass --dsn.\n");
 
@@ -265,6 +344,7 @@ function ssc_main(array $argv): int
             return 2;
         }
         $snapshot = ssc_snapshot($label, $connection['engine'], $connection['database'], $connection['host'], $counts);
+        $snapshot['inputsHash'] = ssc_inputs_hash($options['project'] ?? dirname(__DIR__, 2));
         $file = __DIR__ . '/storage-search-counts-' . $label . '.json';
         file_put_contents($file, json_encode($snapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
         fwrite(STDOUT, sprintf(
@@ -305,6 +385,11 @@ function ssc_main(array $argv): int
             if (($before[$field] ?? null) !== ($after[$field] ?? null)) {
                 $notes[] = sprintf('%s differs: %s vs %s', $field, $before[$field] ?? '-', $after[$field] ?? '-');
             }
+        }
+        if (isset($before['inputsHash'], $after['inputsHash']) && $before['inputsHash'] !== $after['inputsHash']) {
+            fwrite(STDOUT, "REFUSED: the data/import manifests or the store list changed between the snapshots. Take both on the same data.\n");
+
+            return 1;
         }
         $reportFile = dirname((string)$files[1]) . '/storage-search-counts-report.json';
         file_put_contents($reportFile, json_encode([

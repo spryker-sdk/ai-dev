@@ -11,7 +11,11 @@
  * Per database table: the row count and a hash of the rows, with identifiers and timestamps left
  * out (columns `id_*`, `fk_*`, `*_at`, `uuid`, `key` of storage tables, and the same keys inside JSON
  * values), so that the same data imported in another order or under other ids compares equal. Per
- * search index: the document count. Tables that hold runtime state, not data (sessions, locks, queue
+ * search index: the document count and a hash of the mappings and settings (creation date, uuid,
+ * version and name left out). Per key-value storage (Redis): the number of keys for each key prefix
+ * (the first two segments, so the ids in the keys do not matter); SPRYKER_KEY_VALUE_STORE_HOST,
+ * SPRYKER_KEY_VALUE_STORE_PORT and SPRYKER_KEY_VALUE_STORE_PASSWORD, left out when the host is not
+ * set. The script only reads: SCAN, GET of index metadata. Tables that hold runtime state, not data (sessions, locks, queue
  * and OAuth tokens, migrations, change logs), are left out.
  *
  * The database is reachable only from the cli container, so the script is standalone: copy it into
@@ -114,18 +118,26 @@ function ds_dump_tables(PDO $pdo, string $engine): array
     return $result;
 }
 
+function ds_http_get(string $url): ?string
+{
+    $body = @file_get_contents($url, false, stream_context_create(['http' => ['timeout' => 20, 'ignore_errors' => true]]));
+
+    return $body === false ? null : $body;
+}
+
 /**
+ * @param (callable(string): ?string)|null $get replaceable probe: url => response body
+ *
  * @return array<string, int> index => document count; empty when no search engine is configured
  */
-function ds_dump_search(array $env): array
+function ds_dump_search(array $env, ?callable $get = null): array
 {
     $host = $env['SPRYKER_SEARCH_HOST'] ?? '';
-    if ($host === '' || !function_exists('curl_init')) {
+    if ($host === '') {
         return [];
     }
-    $handle = curl_init(sprintf('http://%s:%s/_cat/indices?format=json', $host, $env['SPRYKER_SEARCH_PORT'] ?? '9200'));
-    curl_setopt_array($handle, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20]);
-    $indices = json_decode((string)curl_exec($handle), true);
+    $get ??= ds_http_get;
+    $indices = json_decode((string)$get(sprintf('http://%s:%s/_cat/indices?format=json', $host, $env['SPRYKER_SEARCH_PORT'] ?? '9200')), true);
     $counts = [];
     foreach (is_array($indices) ? $indices : [] as $index) {
         if (isset($index['index']) && !str_starts_with((string)$index['index'], '.')) {
@@ -135,6 +147,134 @@ function ds_dump_search(array $env): array
     ksort($counts);
 
     return $counts;
+}
+
+/**
+ * Hash of the mappings and settings of each index, without the values that differ per install.
+ *
+ * @param (callable(string): ?string)|null $get
+ *
+ * @return array<string, string> index => hash
+ */
+function ds_dump_search_schema(array $env, array $indexNames, ?callable $get = null): array
+{
+    $get ??= ds_http_get;
+    $base = sprintf('http://%s:%s/', $env['SPRYKER_SEARCH_HOST'] ?? '', $env['SPRYKER_SEARCH_PORT'] ?? '9200');
+    $drop = ['creation_date', 'uuid', 'version', 'provided_name'];
+    $result = [];
+    foreach ($indexNames as $index) {
+        $parts = [];
+        foreach (['_mapping', '_settings'] as $part) {
+            $decoded = json_decode((string)$get($base . rawurlencode($index) . '/' . $part), true);
+            $body = is_array($decoded) ? (reset($decoded) ?: []) : [];
+            $parts[$part] = ds_strip_keys($body, $drop);
+        }
+        $result[$index] = md5((string)json_encode($parts));
+    }
+    ksort($result);
+
+    return $result;
+}
+
+function ds_strip_keys(mixed $value, array $drop): mixed
+{
+    if (!is_array($value)) {
+        return $value;
+    }
+    $clean = [];
+    foreach ($value as $key => $item) {
+        if (!in_array($key, $drop, true)) {
+            $clean[$key] = ds_strip_keys($item, $drop);
+        }
+    }
+    ksort($clean);
+
+    return $clean;
+}
+
+/**
+ * Key count per key prefix (first two segments of the key). Reads with SCAN only.
+ *
+ * @param (callable(): list<string>)|null $keys replaceable probe returning all key names
+ *
+ * @return array<string, int>
+ */
+function ds_dump_redis(array $env, ?callable $keys = null): array
+{
+    $host = $env['SPRYKER_KEY_VALUE_STORE_HOST'] ?? '';
+    if ($keys === null && $host === '') {
+        return [];
+    }
+    $names = $keys !== null ? $keys() : ds_redis_scan($host, (int)($env['SPRYKER_KEY_VALUE_STORE_PORT'] ?? 6379), $env['SPRYKER_KEY_VALUE_STORE_PASSWORD'] ?? '');
+    $counts = [];
+    foreach ($names as $name) {
+        $prefix = implode(':', array_slice(explode(':', $name), 0, 2));
+        $counts[$prefix] = ($counts[$prefix] ?? 0) + 1;
+    }
+    ksort($counts);
+
+    return $counts;
+}
+
+/**
+ * @return list<string>
+ */
+function ds_redis_scan(string $host, int $port, string $password): array
+{
+    $socket = @fsockopen($host, $port, $errorCode, $errorMessage, 5);
+    if ($socket === false) {
+        return [];
+    }
+    $send = static function (array $arguments) use ($socket): mixed {
+        $command = '*' . count($arguments) . "\r\n";
+        foreach ($arguments as $argument) {
+            $command .= '$' . strlen((string)$argument) . "\r\n" . $argument . "\r\n";
+        }
+        fwrite($socket, $command);
+        $read = static function () use (&$read, $socket): mixed {
+            $line = rtrim((string)fgets($socket), "\r\n");
+            $type = $line[0] ?? '';
+            $payload = substr($line, 1);
+            if ($type === '$') {
+                if ((int)$payload < 0) {
+                    return null;
+                }
+                $data = stream_get_contents($socket, (int)$payload + 2);
+
+                return substr((string)$data, 0, (int)$payload);
+            }
+            if ($type === '*') {
+                $items = [];
+                for ($i = 0; $i < (int)$payload; $i++) {
+                    $items[] = $read();
+                }
+
+                return $items;
+            }
+
+            return $type === ':' ? (int)$payload : $payload;
+        };
+
+        return $read();
+    };
+    if ($password !== '') {
+        $send(['AUTH', $password]);
+    }
+    $names = [];
+    $cursor = '0';
+    do {
+        $reply = $send(['SCAN', $cursor, 'COUNT', '1000']);
+        if (!is_array($reply) || count($reply) < 2) {
+            break;
+        }
+        $cursor = (string)$reply[0];
+        foreach ((array)$reply[1] as $name) {
+            $names[(string)$name] = (string)$name;
+        }
+    } while ($cursor !== '0');
+    fclose($socket);
+
+    return array_values($names);
 }
 
 /**
@@ -166,6 +306,21 @@ function ds_compare(array $a, array $b): array
         }
     }
 
+    foreach (['redis' => 'key-value prefix %s: %s vs %s keys', 'searchSchema' => 'search index %s mappings/settings: hash %s vs %s'] as $section => $format) {
+        if (!isset($a[$section]) && !isset($b[$section])) {
+            continue;
+        }
+        $names = array_unique(array_merge(array_keys($a[$section] ?? []), array_keys($b[$section] ?? [])));
+        sort($names);
+        foreach ($names as $name) {
+            $left = $a[$section][$name] ?? null;
+            $right = $b[$section][$name] ?? null;
+            if ($left !== $right) {
+                $differences[] = sprintf($format, $name, $left ?? 'none', $right ?? 'none');
+            }
+        }
+    }
+
     return $differences;
 }
 
@@ -188,7 +343,7 @@ function ds_main(array $argv): int
         }
         $differences = ds_compare($a, $b);
         fwrite(STDOUT, $differences === []
-            ? sprintf("EQUAL: %s and %s hold the same data (%d tables, %d search indices).\n", $argv[2], $argv[3], count($a['tables'] ?? []), count($a['search'] ?? []))
+            ? sprintf("EQUAL: %s and %s hold the same data (%d tables, %d search indices, %d key prefixes).\n", $argv[2], $argv[3], count($a['tables'] ?? []), count($a['search'] ?? []), count($a['redis'] ?? []))
             : sprintf("%d difference(s) between %s and %s:\n  %s\n", count($differences), $argv[2], $argv[3], implode("\n  ", $differences)));
 
         return $differences === [] ? 0 : 1;
@@ -221,9 +376,11 @@ function ds_main(array $argv): int
         return 2;
     }
     $dump = ['label' => $label, 'createdAt' => date('c'), 'tables' => ds_dump_tables($pdo, $engine), 'search' => ds_dump_search($env)];
+    $dump['searchSchema'] = $dump['search'] === [] ? [] : ds_dump_search_schema($env, array_keys($dump['search']));
+    $dump['redis'] = ds_dump_redis($env);
     $file = __DIR__ . '/state-' . $label . '.json';
     file_put_contents($file, json_encode($dump, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
-    fwrite(STDOUT, sprintf("%s: %d tables, %d search indices -> %s\n", $label, count($dump['tables']), count($dump['search']), $file));
+    fwrite(STDOUT, sprintf("%s: %d tables, %d search indices, %d key prefixes -> %s\n", $label, count($dump['tables']), count($dump['search']), count($dump['redis']), $file));
 
     return 0;
 }
