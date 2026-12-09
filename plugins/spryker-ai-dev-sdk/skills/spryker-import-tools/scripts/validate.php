@@ -5120,10 +5120,11 @@ needs a manual check.
 TXT,
         'parent-refs' => <<<'TXT'
 `parent-refs [<yml>…] [--ref HEAD] [--all] [--base dir]` — for each generic-key relation in the table
-(`product-label-store`/`product-label-product-abstract` -> `product-label` `name`, `stock-address`/
-`stock-store`/`product-stock` -> `stock` `name`, `product-management-attribute`/`product-search-attribute` ->
-`product-attribute-key` `key`) whose parent file differs from the git ref, every child value must exist in the
-parent. `--all` checks every relation. `checked` and `skipped` (with the reason) are in the output. Exit 2 on
+(`product_label_store` `name` -> `product_label` `name`, `warehouse_address`/`warehouse_store` `warehouse_name`
+and `product_stock` `name` -> `warehouse` `name`, `product_management_attribute`/`product_search_attribute` `key`
+-> `product_attribute_key` `attribute_key`) whose parent or child file differs from the git ref, every child
+value must exist in the parent. A file with none of the relation's column names is a finding (not compared).
+`--all` checks every relation and needs no git; without it, a ref git cannot read is exit 2. `checked` and `skipped` (with the reason) are in the output. Exit 2 on
 an orphan.
 TXT,
         '_general' => <<<'TXT'
@@ -5623,23 +5624,29 @@ function validate_importer_hazard(array $sources, string $base, callable $show):
     return $findings;
 }
 
-/** Generic-key parent relations: child entity, child column, parent entity, parent column. @return list<array{0:string,1:string,2:string,3:string}> */
+/**
+ * Generic-key parent relations: child entity, child column candidates, parent entity, parent column
+ * candidates. The first candidate is the demo-shop name (b2b and b2c demo shops); the others are older names.
+ *
+ * @return list<array{0:string,1:list<string>,2:string,3:list<string>}>
+ */
 function validate_parent_relations(): array
 {
     return [
-        ['product-label-store', 'label_name', 'product-label', 'name'],
-        ['product-label-product-abstract', 'label_name', 'product-label', 'name'],
-        ['stock-address', 'warehouse_name', 'stock', 'name'],
-        ['stock-store', 'name', 'stock', 'name'],
-        ['product-stock', 'name', 'stock', 'name'],
-        ['product-management-attribute', 'key', 'product-attribute-key', 'key'],
-        ['product-search-attribute', 'key', 'product-attribute-key', 'key'],
+        ['product-label-store', ['name', 'label_name', 'product_label_name'], 'product-label', ['name']],
+        ['product-label-product-abstract', ['label_name', 'name', 'product_label_name'], 'product-label', ['name']],
+        ['stock-address', ['warehouse_name', 'name'], 'stock', ['name']],
+        ['stock-store', ['warehouse_name', 'name'], 'stock', ['name']],
+        ['product-stock', ['name', 'warehouse_name'], 'stock', ['name']],
+        ['product-management-attribute', ['key'], 'product-attribute-key', ['attribute_key', 'key']],
+        ['product-search-attribute', ['key'], 'product-attribute-key', ['attribute_key', 'key']],
     ];
 }
 
 /**
- * parent-refs — for each relation in the table whose parent file differs from the reference
- * (or all of them), every child value must exist in the parent.
+ * parent-refs — for each relation in the table whose parent or child file differs from the reference
+ * (or all of them), every child value must exist in the parent. A file with none of the column names of
+ * the relation is a finding: the relation could not be compared.
  *
  * @param list<array{data_entity:string, file:string, exists:bool}> $entries
  * @param callable(string):?string $show file text at the reference
@@ -5653,66 +5660,66 @@ function validate_parent_refs(array $entries, string $base, callable $show, bool
             $byEntity[$e['data_entity']][] = $e['file'];
         }
     }
-    $values = static function (array $files, string $col): ?array {
+    $pick = static fn (array $header, array $candidates): ?string => array_values(array_intersect($candidates, $header))[0] ?? null;
+    $values = static function (array $rows, string $col): array {
         $set = [];
-        $seen = false;
-        foreach ($files as $f) {
-            $d = validate_read_csv($f);
-            if (!in_array($col, $d['header'], true)) {
-                continue;
-            }
-            $seen = true;
-            foreach ($d['rows'] as $r) {
-                if (($r[$col] ?? '') !== '') {
-                    $set[$r[$col]] = true;
-                }
+        foreach ($rows as $r) {
+            if (($r[$col] ?? '') !== '') {
+                $set[$r[$col]] = true;
             }
         }
 
-        return $seen ? $set : null;
+        return $set;
+    };
+    $changed = static function (string $file) use ($show, $base): bool {
+        $old = $show(validate_relative_path($file, $base));
+
+        return $old === null || validate_parse_csv_text($old)['rows'] !== validate_read_csv($file)['rows'];
     };
     $findings = [];
     $checked = [];
     $skipped = [];
-    foreach (validate_parent_relations() as [$child, $childCol, $parent, $parentCol]) {
-        $label = "{$child}.{$childCol} -> {$parent}.{$parentCol}";
+    foreach (validate_parent_relations() as [$child, $childCols, $parent, $parentCols]) {
+        $label = "{$child}." . $childCols[0] . " -> {$parent}." . $parentCols[0];
         if (!isset($byEntity[$child], $byEntity[$parent])) {
             $skipped[] = $label . ' (entity not in the manifest)';
             continue;
         }
-        $parentSet = $values($byEntity[$parent], $parentCol);
-        if ($parentSet === null) {
-            $skipped[] = $label . ' (parent column absent)';
+        $parentSet = [];
+        $parentOk = true;
+        foreach ($byEntity[$parent] as $pf) {
+            $d = validate_read_csv($pf);
+            $col = $pick($d['header'], $parentCols);
+            if ($col === null) {
+                $findings[] = ['relation' => $label, 'file' => $pf, 'row' => 'header', 'value' => '', 'problem' => 'no column of: ' . implode(', ', $parentCols) . ' — not compared'];
+                $parentOk = false;
+                continue;
+            }
+            $parentSet += $values($d['rows'], $col);
+        }
+        if (!$parentOk) {
             continue;
         }
         if (!$all) {
-            $replaced = false;
-            foreach ($byEntity[$parent] as $pf) {
-                $old = $show(validate_relative_path($pf, $base));
-                if ($old === null) {
-                    $replaced = true;
-                    continue;
-                }
-                $oldSet = [];
-                foreach (validate_parse_csv_text($old)['rows'] as $r) {
-                    $oldSet[$r[$parentCol] ?? ''] = true;
-                }
-                $replaced = $replaced || $oldSet !== $parentSet;
+            $any = false;
+            foreach (array_merge($byEntity[$parent], $byEntity[$child]) as $f) {
+                $any = $any || $changed($f);
             }
-            if (!$replaced) {
-                $skipped[] = $label . ' (parent unchanged)';
+            if (!$any) {
+                $skipped[] = $label . ' (parent and child unchanged)';
                 continue;
             }
         }
         $checked[] = $label;
         foreach ($byEntity[$child] as $cf) {
             $d = validate_read_csv($cf);
-            if (!in_array($childCol, $d['header'], true)) {
-                $skipped[] = $label . ' (child column absent in ' . basename($cf) . ')';
+            $col = $pick($d['header'], $childCols);
+            if ($col === null) {
+                $findings[] = ['relation' => $label, 'file' => $cf, 'row' => 'header', 'value' => '', 'problem' => 'no column of: ' . implode(', ', $childCols) . ' — not compared'];
                 continue;
             }
             foreach ($d['rows'] as $i => $r) {
-                $v = $r[$childCol] ?? '';
+                $v = $r[$col] ?? '';
                 if ($v !== '' && !isset($parentSet[$v])) {
                     $findings[] = ['relation' => $label, 'file' => $cf, 'row' => $i + 2, 'value' => $v];
                 }

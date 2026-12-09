@@ -1377,10 +1377,10 @@ $entries = [
 $prShow = static fn (string $rel): ?string => match (basename($rel)) {
     'labels.csv' => "name,is_active\nNew,1\nOld,1\n",
     'stock.csv' => "name\nWarehouse1\n",
-    default => null,
+    default => (string) @file_get_contents($b3 . '/' . $rel),
 };
 $pr = validate_parent_refs($entries, $b3, $prShow, false);
-check('parent-refs: a replaced parent is checked and its orphan found, an unchanged parent is skipped', array_column($pr['findings'], 'value') === ['Old'] && count($pr['checked']) === 1 && str_contains(implode(' ', $pr['skipped']), 'parent unchanged'));
+check('parent-refs: a replaced parent is checked and its orphan found, an unchanged parent is skipped', array_column($pr['findings'], 'value') === ['Old'] && count($pr['checked']) === 1 && str_contains(implode(' ', $pr['skipped']), 'parent and child unchanged'));
 $prAll = validate_parent_refs($entries, $b3, $prShow, true);
 check('parent-refs --all: every relation in the manifest is checked', array_column($prAll['findings'], 'value') === ['Old', 'Warehouse2']);
 check('parent-refs: children that all resolve → no finding', validate_parent_refs([$entries[2], $entries[2]], $b3, static fn (string $r): ?string => null, true)['findings'] === []);
