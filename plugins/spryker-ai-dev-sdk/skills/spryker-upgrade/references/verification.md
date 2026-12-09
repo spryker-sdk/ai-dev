@@ -259,7 +259,8 @@ shows the shape. Required sections:
 needs the 12 headings, each starting with its name above (a number before it is allowed); the line
 `Majors: <N>` in section 1 (`lock-diff-report.json` must exist); every line of
 `failing-tests-baseline.txt` written as a whole name; and, in section 12, the label of every check from
-`check-upgrade-report.php unproven` on a line that says it did not run ("not run", "not proven",
-"skipped"). Exit 0: no problem. Exit 1: a problem; detail in `report-check.txt`. Exit 2: no report file.
+`check-upgrade-report.php unproven` in one of these forms: `<label>: not run …`, `Not run: <label>,
+…`, or a heading `<label>` with `Not run …` on the next line ("did not run" and "not proven" also
+count). Exit 0: no problem. Exit 1: a problem; detail in `report-check.txt`. Exit 2: no report file.
 
 Ask before committing; the pull requests to deliver are in SKILL.md § Phase 7.
