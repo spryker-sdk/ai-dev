@@ -41,6 +41,11 @@
  * SPRYKER_SEARCH_PORT for the search engine (left out when not set). --dsn, --user and
  * --password-env override the database settings.
  *
+ * --compare also writes state-compare-report.json next to this file: {createdAt, dumps: [{file, label,
+ * createdAt}] x 2, verdict: equal|different, differences: [...], notCompared: [...]} — notCompared
+ * names the relation columns and the parts (database, key-value storage, search engine) that a dump
+ * does not hold. It is the evidence that check-upgrade-report.php needs for a `verified` release step.
+ *
  * Exit: --dump 0 written, 2 usage, a label that is not [A-Za-z0-9_.-]+, a connection error, a
  * configured search or key-value host that does not answer (or refuses AUTH), or a failed write.
  * --compare 0 equal, 1 differences (listed), 2 usage, a dump without tables, or the same file twice.
@@ -50,6 +55,7 @@ declare(strict_types=1);
 
 const DS_SKIP_TABLES = '/^(propel_migration|spy_queue_process|spy_.*_lock|spy_oauth_(access|refresh)_token|spy_session.*|spy_event_behavior_entity_change|spy_.*_log|spy_customer_session|spy_.*_history_log)$/';
 const DS_SKIP_COLUMN = '/^(id_.*|.*_at|uuid|created|updated|reference)$/';
+const DS_COMPARE_REPORT = 'state-compare-report.json';
 const DS_PUBLISH_TABLE = '/_(storage|search)$/';
 const DS_SKIP_JSON_KEY = '/^(id|uuid|fk.*|id[A-Z_].*|.*Id|.*_id|.*At|.*_at|_timestamp|key)$/';
 
@@ -515,6 +521,27 @@ function ds_main(array $argv): int
         if ($notCompared !== []) {
             $differences[] = 'not compared (no table has the id column): ' . implode(', ', $notCompared) . ' — the dumps cannot be called equal';
         }
+        // The result as evidence for the release-step proof, next to the dumps.
+        $partsMissing = [];
+        foreach ([$argv[2] => $a, $argv[3] => $b] as $name => $dump) {
+            foreach (['database' => 'the database', 'keyValue' => 'the key-value storage', 'search' => 'the search engine'] as $part => $what) {
+                if (($dump['parts'][$part] ?? false) !== true) {
+                    $partsMissing[] = "{$what} not dumped in {$name}" . ($part === 'database' ? '' : ' (its host was not set)');
+                }
+            }
+        }
+        $report = [
+            'createdAt' => date('c'),
+            'dumps' => array_map(static fn (string $file, array $dump): array => ['file' => basename($file), 'label' => $dump['label'] ?? null, 'createdAt' => $dump['createdAt'] ?? null], [$fileA, $fileB], [$a, $b]),
+            'verdict' => $differences === [] ? 'equal' : 'different',
+            'differences' => $differences,
+            'notCompared' => array_merge($notCompared, $partsMissing),
+        ];
+        if (@file_put_contents(__DIR__ . '/' . DS_COMPARE_REPORT, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n") === false) {
+            fwrite(STDERR, 'cannot write ' . DS_COMPARE_REPORT . "\n");
+
+            return 2;
+        }
         fwrite(STDOUT, $differences === []
             ? sprintf("EQUAL: %s and %s hold the same data (%d tables, %d search indices, %d key prefixes).\n", $argv[2], $argv[3], count($a['tables'] ?? []), count($a['search'] ?? []), count($a['redis'] ?? []))
             : sprintf("%d difference(s) between %s and %s:\n  %s\n", count($differences), $argv[2], $argv[3], implode("\n  ", $differences)));
@@ -570,6 +597,8 @@ function ds_main(array $argv): int
     $dump['notCompared'] = $skipped;
     $dump['searchSchema'] = $search === [] ? [] : ds_dump_search_schema($env, array_keys($search));
     $dump['redis'] = $redis;
+    // Which parts were dumped: a part whose host is not set is not dumped.
+    $dump['parts'] = ['database' => true, 'keyValue' => ($env['SPRYKER_KEY_VALUE_STORE_HOST'] ?? '') !== '', 'search' => ($env['SPRYKER_SEARCH_HOST'] ?? '') !== ''];
     $file = __DIR__ . '/state-' . $label . '.json';
     if (@file_put_contents($file, json_encode($dump, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n") === false) {
         fwrite(STDERR, "cannot write $file\n");
