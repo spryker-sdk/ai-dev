@@ -34,7 +34,7 @@ const REBUILD_WRAPPERS = [
 const REBUILD_WRAPPER_POSITIONAL = ['timeout' => 1];
 
 /** Shell keywords: the next word starts a simple command. */
-const REBUILD_KEYWORDS = ['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', '(', 'time', 'fi', 'done', 'esac'];
+const REBUILD_KEYWORDS = ['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', '(', 'time', 'coproc', 'fi', 'done', 'esac'];
 
 /** Shells: `-c <string>` is a command line, and a heredoc or here-string without `-c` is the script. */
 const REBUILD_SHELLS = ['bash', 'sh', 'zsh', 'dash', 'ksh'];
@@ -70,6 +70,7 @@ function rebuild_parse(string $line, bool $top = true, int $depth = 0): array
     $word = null;
     $redirect = false;
     $stdin = '';
+    $pipeFrom = null;
     $heredocs = [];
     $n = strlen($line);
     $finishWord = static function () use (&$word, &$words, &$redirect, &$stdin): void {
@@ -83,13 +84,14 @@ function rebuild_parse(string $line, bool $top = true, int $depth = 0): array
         }
         $word = null;
     };
-    $finishCommand = static function () use (&$words, &$commands, &$stdin, $top, $finishWord): void {
+    $finishCommand = static function () use (&$words, &$commands, &$stdin, &$pipeFrom, $top, $finishWord): void {
         $finishWord();
         if ($words !== []) {
-            $commands[] = ['words' => $words, 'top' => $top, 'stdin' => $stdin];
+            $commands[] = ['words' => $words, 'top' => $top, 'stdin' => $stdin, 'pipeFrom' => $pipeFrom];
         }
         $words = [];
         $stdin = '';
+        $pipeFrom = null;
     };
     $nested = static function (string $inner) use (&$commands, $depth): void {
         foreach (rebuild_parse($inner, false, $depth + 1) as $c) {
@@ -241,6 +243,9 @@ function rebuild_parse(string $line, bool $top = true, int $depth = 0): array
                 continue;
             }
             $finishCommand();
+            if ($c === '|' && ($line[$i + 1] ?? '') !== '|' && ($line[$i - 1] ?? '') !== '|' && $commands !== []) {
+                $pipeFrom = array_key_last($commands); // the next command reads this one's output
+            }
             continue;
         }
         if ($c === ' ' || $c === "\t") {
@@ -419,6 +424,11 @@ function rebuild_simple_verb(array $words, int $depth = 0, bool $xargs = false):
         }
         if ($sub === 'cli') {
             $items = count($rest) === 1 && preg_match('/\s/', $rest[0]) ? rebuild_items_of_line($rest[0], $depth) : rebuild_unwrap($rest, '', $depth + 1);
+            foreach ($items as $k => $item) {
+                if (isset($item['line'])) {
+                    $items = array_merge($items, rebuild_items_of_line($item['line'], $depth + 1)); // `docker/sdk cli bash -c "…"`
+                }
+            }
             foreach ($items as $item) {
                 if (isset($item['words']) && ($v = rebuild_simple_verb($item['words'], $depth + 1)) !== null) {
                     return $v;
@@ -472,8 +482,12 @@ function rebuild_find(string $command, string $cwd, int $depth = 0): ?array
         return null;
     }
     $dir = $cwd;
-    foreach (rebuild_parse($command, true, $depth) as $c) {
+    $commands = rebuild_parse($command, true, $depth);
+    foreach ($commands as $c) {
         $words = $c['words'];
+        if ($c['stdin'] === '' && isset($c['pipeFrom'], $commands[$c['pipeFrom']])) {
+            $c['stdin'] = rebuild_printed_text($commands[$c['pipeFrom']]);
+        }
         if ($c['top'] && in_array($words[0] ?? '', ['cd', 'pushd'], true)) {
             $target = array_values(array_filter(array_slice($words, 1), static fn (string $w): bool => !str_starts_with($w, '-') || $w === '-'))[0] ?? '~';
             $dir = rebuild_cd($dir, $target);
@@ -494,6 +508,34 @@ function rebuild_find(string $command, string $cwd, int $depth = 0): ?array
     }
 
     return null;
+}
+
+/**
+ * The text a pipeline stage prints, when the hook can read it: `echo`, `printf` and `cat` of a heredoc.
+ * Any other producer (a file, `curl`, a script) gives '' and its output is not checked.
+ *
+ * @param array{words: list<string>, stdin: string} $producer
+ */
+function rebuild_printed_text(array $producer): string
+{
+    $words = $producer['words'];
+    $program = basename($words[0] ?? '');
+    $args = array_slice($words, 1);
+    if ($program === 'echo') {
+        while ($args !== [] && preg_match('/^-[neE]+$/', $args[0]) === 1) {
+            array_shift($args);
+        }
+
+        return implode(' ', $args) . "\n";
+    }
+    if ($program === 'printf' && $args !== []) {
+        return str_replace(['\\n', '\\t'], ["\n", "\t"], implode(' ', $args)) . "\n";
+    }
+    if ($program === 'cat' && $args === [] && $producer['stdin'] !== '') {
+        return $producer['stdin'];
+    }
+
+    return '';
 }
 
 /** The project folder named by the program path (`/p/docker/sdk`, `../docker/sdk`, `/p/vendor/bin/console`), or null. @param list<string> $words */

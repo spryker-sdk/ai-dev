@@ -46,8 +46,8 @@ check('harvest: the first source wins, the disagreeing one is listed as a confli
 ob_start();
 $code = translate_main(['translate.php', 'harvest', '--locale', 'pl_PL'], $root, ['git' => $git]);
 $out = (string) ob_get_clean();
-$map = translate_parse_csv((string) file_get_contents($root . '/.ai-dev/translation-harvest.pl_PL.csv'));
-check('harvest CLI: exit 0, map under .ai-dev with source,target,origin, conflicts file, at most 12 lines', $code === 0 && $map['header'] === ['source', 'target', 'origin'] && count($map['rows']) === 5 && is_file($root . '/.ai-dev/translation-harvest.pl_PL.conflicts.csv') && substr_count($out, "\n") <= 12);
+$map = translate_parse_csv((string) file_get_contents($root . '/.ai-dev/translate/translation-harvest.pl_PL.csv'));
+check('harvest CLI: exit 0, map under .ai-dev with source,target,origin, conflicts file, at most 12 lines', $code === 0 && $map['header'] === ['source', 'target', 'origin'] && count($map['rows']) === 5 && is_file($root . '/.ai-dev/translate/translation-harvest.pl_PL.conflicts.csv') && substr_count($out, "\n") <= 12);
 ob_start();
 $none = translate_main(['translate.php', 'harvest', '--locale', 'xx_XX'], $root, ['git' => $git]);
 ob_end_clean();
@@ -67,11 +67,11 @@ $run = static function (array $argv, ?string $cwd = null) use (&$ran): array {
 ob_start();
 $c = translate_main(['translate.php', 'url-map', '--locale', 'pl_PL'], $root, ['run' => $run]);
 $out = (string) ob_get_clean();
-$um = translate_parse_csv((string) file_get_contents($root . '/.ai-dev/urlmap.pl_PL.csv'));
+$um = translate_parse_csv((string) file_get_contents($root . '/.ai-dev/translate/urlmap.pl_PL.csv'));
 check('url-map CLI: reads through docker/sdk cli, writes source,target, prints the apply command and does not run it', $c === 0 && $ran[0][0] === 'docker/sdk' && count($ran) === 1 && $um['header'] === ['source', 'target'] && count($um['rows']) === 2 && str_contains($out, 'apply-translations') && !str_contains($out, 'secret'));
 file_put_contents($root . '/red.csv', "url,to_url\n/pl/x,/pl/x\n");
 ob_start();
-$c1 = translate_main(['translate.php', 'url-map', '--locale', 'pl_PL', '--redirects', $root . '/red.csv', '--out', '.ai-dev/m.csv'], $root, ['run' => $run]);
+$c1 = translate_main(['translate.php', 'url-map', '--locale', 'pl_PL', '--redirects', $root . '/red.csv', '--out', '.ai-dev/translate/m.csv'], $root, ['run' => $run]);
 ob_end_clean();
 check('url-map CLI: no changed redirect → exit 1', $c1 === 1);
 $fail = static fn (array $a, ?string $c = null): array => ['code' => 1, 'out' => ''];
@@ -141,7 +141,7 @@ $gitOld = static fn (array $a): ?string => match (true) {
     default => null,
 };
 [$c] = $q(['t', 'harvest', '--locale', 'it_IT'], $proj, ['git' => $gitOld]);
-$hm = translate_parse_csv((string) @file_get_contents($proj . '/.ai-dev/translation-harvest.it_IT.csv'))['rows'];
+$hm = translate_parse_csv((string) @file_get_contents($proj . '/.ai-dev/translate/translation-harvest.it_IT.csv'))['rows'];
 check('harvest: glossary.en_US.csv + glossary.it_IT.csv of the work tree are joined by key, and the work tree wins', $c === 0 && ($hm[0]['target'] ?? '') === 'Carrello' && str_starts_with($hm[0]['origin'] ?? '', 'tree:'));
 // not a project
 @mkdir($root . '/empty');
@@ -150,7 +150,7 @@ check('harvest: no data/import and no git → exit 2', $c === 2);
 // url-map: chains, other locales, header case
 file_put_contents($proj . '/r.csv', "URL,TO_URL\n/it/a,/it/b\n/it/b,/it/c\n/en/components,/en/parts\n");
 [$c, $o] = $q(['t', 'url-map', '--locale', 'it_IT', '--redirects', $proj . '/r.csv'], $proj, []);
-$um = translate_parse_csv((string) @file_get_contents($proj . '/.ai-dev/urlmap.it_IT.csv'))['rows'];
+$um = translate_parse_csv((string) @file_get_contents($proj . '/.ai-dev/translate/urlmap.it_IT.csv'))['rows'];
 check('url-map: header case ignored, chains resolved to the end, other locale prefixes dropped', $c === 0 && $um === [['source' => '/it/a', 'target' => '/it/c'], ['source' => '/it/b', 'target' => '/it/c']]);
 [$c] = $q(['t', 'url-map', '--locale', 'it_IT', '--redirects', $proj . '/r.csv', '--out', '../url-out.csv'], $proj, []);
 check('url-map: --out outside the project → exit 2', $c === 2 && !is_file($root . '/url-out.csv'));
@@ -189,8 +189,19 @@ $before = (string) file_get_contents($proj . '/data/import/common/category.csv')
 check('harvest: --out onto a project data file → exit 2, the file is unchanged', $c === 2 && file_get_contents($proj . '/data/import/common/category.csv') === $before);
 [$c] = $q(['t', 'harvest', '--locale', 'it_IT', '--out', 'data/import/x.csv'], $proj, ['git' => $gitOld]);
 check('harvest: --out outside .ai-dev/ (new file under data/import) → exit 2', $c === 2 && !is_file($proj . '/data/import/x.csv'));
-[$c] = $q(['t', 'harvest', '--locale', 'it_IT', '--out', '.ai-dev/sub/h.csv'], $proj, ['git' => $gitOld]);
-check('harvest: --out under .ai-dev/ → written', $c === 0 && is_file($proj . '/.ai-dev/sub/h.csv'));
+[$c] = $q(['t', 'harvest', '--locale', 'it_IT', '--out', '.ai-dev/translate/sub/h.csv'], $proj, ['git' => $gitOld]);
+check('harvest: --out under .ai-dev/ → written', $c === 0 && is_file($proj . '/.ai-dev/translate/sub/h.csv'));
+// --out: its own folder, never a state file it did not write
+@mkdir($proj . '/.ai-dev', 0777, true);
+file_put_contents($proj . '/.ai-dev/gate-baseline.json', '{"baseline":1}');
+[$c] = $q(['t', 'harvest', '--locale', 'it_IT', '--out', '.ai-dev/gate-baseline.json'], $proj, ['git' => $gitOld]);
+check('harvest: --out onto .ai-dev/gate-baseline.json → exit 2, the file is unchanged', $c === 2 && file_get_contents($proj . '/.ai-dev/gate-baseline.json') === '{"baseline":1}');
+file_put_contents($proj . '/.ai-dev/translate/notes.csv', "a,b\n1,2\n");
+[$c] = $q(['t', 'harvest', '--locale', 'it_IT', '--out', '.ai-dev/translate/notes.csv'], $proj, ['git' => $gitOld]);
+check('harvest: --out onto an existing CSV it did not write → exit 2', $c === 2 && file_get_contents($proj . '/.ai-dev/translate/notes.csv') === "a,b\n1,2\n");
+[$c] = $q(['t', 'harvest', '--locale', 'it_IT'], $proj, ['git' => $gitOld]);
+[$c2] = $q(['t', 'harvest', '--locale', 'it_IT'], $proj, ['git' => $gitOld]);
+check('harvest: run twice → its own map is overwritten, exit 0', $c === 0 && $c2 === 0);
 // help length
 [$c, $o] = $q(['t', '--help'], $proj, []);
 check('--help: at most 12 lines', $c === 0 && substr_count($o, "\n") <= 12);
