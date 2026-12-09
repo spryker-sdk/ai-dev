@@ -4372,6 +4372,10 @@ function validate_cli(array $argv): int
                     return validate_report_check($check, $t['unknown'], ['locale' => $locale, 'translate' => $t['translate'], 'never' => $t['never']], false);
                 }
                 if ($check === 'banner-locale-set') {
+                    if (validate_files_of_stem($files, 'content_banner') === []) {
+                        return validate_report(2, $check, [], ['banner-locale-set: no content_banner file among the sources — nothing compared']);
+                    }
+
                     return validate_report_check($check, validate_banner_locale_set($files), ['filesChecked' => count($files)], true);
                 }
                 if ($check === 'locale-paths') {
@@ -4384,6 +4388,10 @@ function validate_cli(array $argv): int
                     return validate_report_check($check, validate_locale_paths($files, $locale), ['locale' => $locale, 'mode' => 'form'], true);
                 }
                 $preserve = isset($opts['preserve']) && is_file((string) $opts['preserve']) ? array_values(array_filter(array_map('trim', file((string) $opts['preserve']) ?: []), static fn (string $v): bool => $v !== '')) : [];
+                $tdFrom = (string) ($opts['from'] ?? 'en_US');
+                if (!validate_locale_present($files, $tdFrom)) {
+                    return validate_report(2, $check, [], ["translation-done: no source rows or columns for --from {$tdFrom} (no glossary row and no <base>.{$tdFrom} column) — nothing compared"]);
+                }
 
                 return validate_report_check($check, validate_translation_done($files, $locale, (string) ($opts['from'] ?? 'en_US'), $preserve), ['locale' => $locale, 'from' => $opts['from'] ?? 'en_US'], true);
 
@@ -4480,7 +4488,7 @@ function validate_usage_lines(): array
 {
     return [
                     'usage: validate.php <gate|inventory|sku-coverage|preflight|paths|manifest-refs|threshold-glossary|orphan-files|refs|required|unique|absent|product-refs|manifest-diff|known-set|import-order|store-coverage|locale-coverage|translation-coverage|duplicate-keys|cms-block-store|attribute-glossary|bundle-stock|tree-scope|demo-needs|boot-log|translation-targets|locale-paths|translation-done|banner-locale-set|importer-hazard|business-screens|parent-refs> ...',
-                    'import-order [<yml>...] [--base dir]  — an action must not precede an action it depends on (GATE, gating)',
+                    'import-order [<yml>...] [--base dir]  — an action must not precede an action it depends on (gating, not in gate)',
                     'store-coverage [<yml>...] [--base dir] [--stores a,b]  — a declared store with zero rows where other stores have rows (GATE, warning)',
                     'locale-coverage [<yml>...] [--base dir] [--locales a,b]  — a project locale with zero rows where other locales have rows (GATE, warning)',
                     'translation-coverage --from <locale> --to <locale> [--preserve <file>] [<yml>|<dir>|<csv>...]  — per-locale glossary files (glossary.<from>.csv vs glossary.<to>.csv, by key) too; exit 2 when nothing was compared; <base>.<to> cells identical to <base>.<from> (not in gate: it needs the two locales named)',
@@ -4493,8 +4501,8 @@ function validate_usage_lines(): array
                     'gate [<import-config.yml> ...] [--locales a,b] [--base dir] [--baseline <gate-or-preflight.json>] [--root dir]... [--strict] [--save <path>] [--quiet]  — one verdict over paths+preflight+manifest-refs+threshold-glossary+duplicate-keys+cms-block-store (gating), orphan-files (gating only with --strict) and sku-coverage+store-coverage+locale-coverage+attribute-glossary+bundle-stock+tree-scope (warnings); --save writes the report AFTER the run (the only safe way to capture a baseline — never `>`); auto-discovers the booted regions\' data/import/local/full_*.yml + the install recipe\'s --config manifests, the project locales, and .ai-dev/gate-baseline.json (else preflight-baseline.json)',
                     'translation-targets --locale <l> [<yml>|<dir>|<csv>...]  — each column of the files: display text to translate, key to leave alone, or unknown (listed as findings) (not in gate)',
                     'locale-paths --locale <l> [--referents] [--store S] [<yml>|<dir>|<csv>...]  — url.<l>/click_url.<l> cells and glossary path values start with /<lang>/ (gating); --referents: the locale is in locale_store and each page.* path has a cms_page url.<l> (warning)',
-                    'translation-done --locale <l> [--from en_US] [--preserve <file>] [<yml>|<dir>|<csv>...]  — glossary, navigation_node, content_banner and cms_page carry the locale\'s label and URL columns, non-empty and not identical to the source (GATE, gating)',
-                    'banner-locale-set [<yml>|<dir>|<csv>...]  — per content_banner row and locale, title/subtitle/click_url/imageUrl/altText are all filled or all empty (GATE, gating)',
+                    'translation-done --locale <l> [--from en_US] [--preserve <file>] [<yml>|<dir>|<csv>...]  — glossary, navigation_node, content_banner and cms_page carry the locale\'s label and URL columns, non-empty and not identical to the source (gating, not in gate)',
+                    'banner-locale-set [<yml>|<dir>|<csv>...]  — per content_banner row and locale, title/subtitle/click_url/image_url/alt_text are all filled or all empty (gating, not in gate)',
                     'importer-hazard [<yml>...] [--ref HEAD] [--base dir]  — a changed template on an existing cms_block key, a block moved across slots or a deleted row, against the file at the git ref: the insert-only importers cannot apply it (warning, not in gate)',
                     'business-screens [--base dir]  — each business widget or route in src/*/Yves twig is inside an isCompanyUser / SeeCompanyMenuPermissionPlugin guard; the company-user expander is registered (warning, not in gate)',
                     'parent-refs [<yml>...] [--ref HEAD] [--all] [--base dir]  — generic-key relations (product-label-store -> product-label by name, stock-address -> stock, ...) for each parent file that differs from the git ref (gating, not in gate)',
@@ -5076,13 +5084,16 @@ TXT,
         'translation-done' => <<<'TXT'
 `translation-done --locale <l> [--from en_US] [--preserve <file>] [<yml>|<dir>|<csv>…]` — the four files
 carry the locale: glossary `translation` per key, `navigation_node` `title`/`url`, `content_banner`
-`title`/`subtitle`/`click_url`/`imageUrl`/`altText`, `cms_page` `name`/`url`. Each cell is non-empty and, for
-labels and URLs, not identical to the `--from` locale's cell. `--preserve` names keys or source values (one per
+`title`/`subtitle`/`click_url`/`image_url`/`alt_text`, `cms_page` `name`/`url`. Each cell is non-empty and, for
+labels and URLs, not identical to the `--from` locale's cell. A `label` navigation node needs no URL; a banner
+row with the locale left fully empty passes. A `--from` locale with no rows or columns exits 2. `--preserve` names keys or source values (one per
 line) left identical on purpose. A missing file or column is a finding. Exit 2 on a finding.
 TXT,
         'banner-locale-set' => <<<'TXT'
-`banner-locale-set [<yml>|<dir>|<csv>…]` — per `content_banner` row and locale, the five columns are all
-filled or all empty; a partial set fails the import with `This value should not be blank`. Exit 2.
+`banner-locale-set [<yml>|<dir>|<csv>…]` — per `content_banner` row and locale, the five columns
+(`title`, `subtitle`, `click_url`, `image_url`, `alt_text`) are all filled or all empty; a partial set fails the
+import with `This value should not be blank`. A banner file with none of these columns, a camelCase column
+(`imageUrl`, `altText`) and no `content_banner` file at all are exit 2 too.
 TXT,
         'importer-hazard' => <<<'TXT'
 `importer-hazard [<yml>…] [--ref HEAD] [--base dir]` — compares the `cms-block` and `cms-slot-block` sources
@@ -5346,7 +5357,7 @@ function validate_translation_done(array $files, string $locale, string $from, a
     // stem => [column bases needing a value, bases that must also differ from the source]
     $plan = [
         'navigation_node' => [['title', 'url'], ['title', 'url']],
-        'content_banner' => [['title', 'subtitle', 'click_url', 'imageUrl', 'altText'], ['title', 'subtitle', 'click_url', 'altText']],
+        'content_banner' => [validate_banner_bases(), ['title', 'subtitle', 'click_url', 'alt_text']],
         'cms_page' => [['name', 'url'], ['name', 'url']],
     ];
     foreach ($plan as $stem => [$bases, $differ]) {
@@ -5357,6 +5368,14 @@ function validate_translation_done(array $files, string $locale, string $from, a
         }
         foreach ($found as $file) {
             $data = validate_read_csv($file);
+            // content_banner: a row with the locale left fully empty is allowed (banner-locale-set rule).
+            $skipRow = [];
+            if ($stem === 'content_banner') {
+                foreach ($data['rows'] as $i => $row) {
+                    $filled = array_filter($bases, static fn (string $b): bool => trim($row[$b . '.' . $locale] ?? '') !== '');
+                    $skipRow[$i] = $filled === [];
+                }
+            }
             foreach ($bases as $b) {
                 $col = $b . '.' . $locale;
                 if (!in_array($col, $data['header'], true)) {
@@ -5366,9 +5385,12 @@ function validate_translation_done(array $files, string $locale, string $from, a
                 foreach ($data['rows'] as $i => $row) {
                     $v = trim($row[$col] ?? '');
                     $sv = trim($row[$b . '.' . $from] ?? '');
+                    if (($skipRow[$i] ?? false) || ($stem === 'navigation_node' && $b === 'url' && $v === '' && strtolower(trim($row['node_type'] ?? '')) === 'label')) {
+                        continue; // a label node has no URL by design
+                    }
                     if ($v === '') {
                         $findings[] = ['file' => $file, 'where' => $col . ' row ' . ($i + 2), 'problem' => 'empty'];
-                    } elseif (in_array($b, $differ, true) && $v === $sv && ($b === 'title' || $b === 'subtitle' || $b === 'name' || $b === 'altText' ? $letters($v) >= 3 : validate_is_path_value($v)) && !isset($keep[$v])) {
+                    } elseif (in_array($b, $differ, true) && $v === $sv && ($b === 'title' || $b === 'subtitle' || $b === 'name' || $b === 'alt_text' ? $letters($v) >= 3 : validate_is_path_value($v)) && !isset($keep[$v])) {
                         $findings[] = ['file' => $file, 'where' => $col . ' row ' . ($i + 2), 'problem' => 'identical to ' . $from];
                     }
                 }
@@ -5387,10 +5409,13 @@ function validate_translation_done(array $files, string $locale, string $from, a
  */
 function validate_banner_locale_set(array $files): array
 {
-    $bases = ['title', 'subtitle', 'click_url', 'imageUrl', 'altText'];
+    $bases = validate_banner_bases();
     $findings = [];
     foreach (validate_files_of_stem($files, 'content_banner') as $file) {
         $data = validate_read_csv($file);
+        foreach (validate_banner_header_findings($file, $data['header']) as $f) {
+            $findings[] = $f;
+        }
         $locales = [];
         foreach ($data['header'] as $column) {
             if (preg_match('/^(?:' . implode('|', $bases) . ')\.(.+)$/', $column, $m) === 1) {
@@ -5401,7 +5426,7 @@ function validate_banner_locale_set(array $files): array
             foreach (array_keys($locales) as $loc) {
                 $empty = [];
                 foreach ($bases as $b) {
-                    if (trim($row[$b . '.' . $loc] ?? '') === '') {
+                    if (($row[$b . '.' . $loc] ?? '') === '') { // a space is a value for the importer (the demo shops use it)
                         $empty[] = $b;
                     }
                 }
@@ -5413,6 +5438,47 @@ function validate_banner_locale_set(array $files): array
     }
 
     return $findings;
+}
+
+/** The per-locale columns of a content_banner row, as the importer and the demo shops name them. @return list<string> */
+function validate_banner_bases(): array
+{
+    return ['title', 'subtitle', 'click_url', 'image_url', 'alt_text'];
+}
+
+/** A banner header with none of the importer columns, or with a camelCase name the importer does not read. @param list<string> $header @return list<array<string,string|int>> */
+function validate_banner_header_findings(string $file, array $header): array
+{
+    $findings = [];
+    $known = preg_grep('/^(?:' . implode('|', validate_banner_bases()) . ')\./', $header) ?: [];
+    if ($known === []) {
+        $findings[] = ['file' => $file, 'row' => 'header', 'locale' => '*', 'empty' => 'none of the columns ' . implode('/', validate_banner_bases()) . '.<locale> — nothing compared'];
+    }
+    foreach (preg_grep('/^(?:imageUrl|altText|clickUrl)\./', $header) ?: [] as $col) {
+        $findings[] = ['file' => $file, 'row' => 'header', 'locale' => (string) substr($col, strpos($col, '.') + 1), 'empty' => "{$col} is not an importer column (image_url, alt_text, click_url)"];
+    }
+
+    return $findings;
+}
+
+/** Does any file carry the locale (a glossary row or a `<base>.<locale>` column)? @param list<string> $files */
+function validate_locale_present(array $files, string $locale): bool
+{
+    if ((validate_glossary_map($files, $locale) ?? []) !== []) {
+        return true;
+    }
+    foreach ($files as $file) {
+        if (preg_match('/^glossary/i', basename($file)) === 1) {
+            continue;
+        }
+        foreach (validate_read_csv($file)['header'] as $col) {
+            if (str_ends_with($col, '.' . $locale)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 /** `git show <ref>:<path>` in $base; null when the file is not at that ref. */

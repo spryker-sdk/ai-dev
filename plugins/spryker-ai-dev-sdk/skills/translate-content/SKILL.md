@@ -56,14 +56,14 @@ Repeat per column family and per file group. Because apply is one command over m
 **Completion is per FILE, not per column family — name the files or the sweep stops at the glossary.** The families above say *what* to translate and never say *where*, and a finished glossary leaves **the other link-bearing files still English** unless they are named. A locale is done only when all four are consistent for it — **label AND URL columns both**:
 - `glossary.<locale>.csv` — `translation`, including the path values (§ Glossary).
 - `navigation_node.csv` — `title.<locale>` **and** `url.<locale>`. Typical miss: English titles and `/en/` URLs left in the target-locale columns of the footer legal and "Sell on Spryker" nodes.
-- `content_banner.csv` — `title`, `subtitle`, `click_url`, `imageUrl`, `altText`, **per locale**. Typical miss: `click_url.<locale>` left empty, which falls back silently to `/en/demo-landing-page`.
+- `content_banner.csv` — `title`, `subtitle`, `click_url`, `image_url`, `alt_text`, **per locale**. Typical miss: `click_url.<locale>` left empty, which falls back silently to `/en/demo-landing-page`.
 - `cms_page.csv` — `name.<locale>` **and** `url.<locale>`. The shipped file is `en_US`-only, so every localized footer legal link 404s until the page is localized (§ Glossary, path precondition).
 
 `php "$VALIDATE" translation-done --locale <locale> [--from en_US] [--preserve <file>] <manifest>` checks all four files: label and URL columns non-empty and not identical to the source (exit 0 done, 2 not done; `--preserve` lists the keys or texts left identical on purpose).
 
 **`project-data`'s catalog/category localization does not cover any of these** — it localizes catalog and category nodes only. Don't infer coverage from "adapt already localized things."
 
-**`content_banner`'s per-locale column set is all-or-nothing.** Touching any single `X.<locale>` flips that locale bucket from absent to present, and the importer then rejects the row for the remaining blanks — filling only `click_url.it_IT` fails with `This value should not be blank`. Fill the complete set (`title`, `subtitle`, `click_url`, `imageUrl`, `altText`) or leave the locale entirely absent. `php "$VALIDATE" banner-locale-set <manifest>` finds every partial set (exit 2). Same shape as the `product-concrete` localized-attribute rule, which is the general case (`../project-data/references/generate.md`, C9).
+**`content_banner`'s per-locale column set is all-or-nothing.** Touching any single `X.<locale>` flips that locale bucket from absent to present, and the importer then rejects the row for the remaining blanks — filling only `click_url.it_IT` fails with `This value should not be blank`. Fill the complete set (`title`, `subtitle`, `click_url`, `image_url`, `alt_text`) or leave the locale entirely absent. `php "$VALIDATE" banner-locale-set <manifest>` finds every partial set (exit 2). Same shape as the `product-concrete` localized-attribute rule, which is the general case (`../project-data/references/generate.md`, C9).
 
 ## What every translator prompt must carry
 

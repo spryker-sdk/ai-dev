@@ -1315,7 +1315,7 @@ check('locale-paths --referents: served locale and existing page → exit 0', $l
 $w('d/glossary.en_US.csv', "key,translation,locale\nk1,Sign in,en_US\nk2,Brand,en_US\nk3,Shop now,en_US\npage.terms.url,/en/gtc,en_US\n");
 $w('d/glossary.it_IT.csv', "key,translation,locale\nk1,Accedi,it_IT\nk2,Brand,it_IT\nk3,Shop now,it_IT\npage.terms.url,/it/gtc,it_IT\n");
 $w('d/navigation_node.csv', "node_key,title.en_US,url.en_US,title.it_IT,url.it_IT\nn,Home,/en/home,Casa,/it/casa\n");
-$w('d/content_banner.csv', "key,title.en_US,subtitle.en_US,click_url.en_US,imageUrl.en_US,altText.en_US,title.it_IT,subtitle.it_IT,click_url.it_IT,imageUrl.it_IT,altText.it_IT\nb,Big sale,Now,/en/s,/a.png,Sale,Grande,Ora,/it/s,/a.png,Saldi\n");
+$w('d/content_banner.csv', "key,title.en_US,subtitle.en_US,click_url.en_US,image_url.en_US,alt_text.en_US,title.it_IT,subtitle.it_IT,click_url.it_IT,image_url.it_IT,alt_text.it_IT\nb,Big sale,Now,/en/s,/a.png,Sale,Grande,Ora,/it/s,/a.png,Saldi\n");
 $w('d/cms_page.csv', "name.en_US,url.en_US,name.it_IT,url.it_IT\nTerms,/en/gtc,Termini,/it/gtc\n");
 $w('d/preserve.txt', "k2\nk3\n");
 [$td, $tdc] = $cli('translation-done --locale it_IT --from en_US --preserve d/preserve.txt d');
@@ -1325,16 +1325,16 @@ check('translation-done: identical glossary values are findings without the pres
 $w('d2/glossary.en_US.csv', "key,translation,locale\nk1,Sign in,en_US\n");
 $w('d2/glossary.it_IT.csv', "key,translation,locale\nk1,Sign in,it_IT\n");
 $w('d2/navigation_node.csv', "node_key,title.en_US,url.en_US,title.it_IT,url.it_IT\nn,Home,/en/home,Home,/en/home\n");
-$w('d2/content_banner.csv', "key,title.en_US,subtitle.en_US,click_url.en_US,imageUrl.en_US,altText.en_US,title.it_IT,subtitle.it_IT,click_url.it_IT,imageUrl.it_IT,altText.it_IT\nb,Big sale,Now,/en/s,/a.png,Sale,Grande,Ora,,/a.png,Saldi\n");
+$w('d2/content_banner.csv', "key,title.en_US,subtitle.en_US,click_url.en_US,image_url.en_US,alt_text.en_US,title.it_IT,subtitle.it_IT,click_url.it_IT,image_url.it_IT,alt_text.it_IT\nb,Big sale,Now,/en/s,/a.png,Sale,Grande,Ora,,/a.png,Saldi\n");
 [$td3, $td3c] = $cli('translation-done --locale it_IT d2');
 $tdProblems = array_map(static fn (array $f): string => $f['problem'], $td3['findings'] ?? []);
 check('translation-done: English left in glossary/navigation, empty banner URL, missing cms_page → exit 2', $td3c === 2 && in_array('identical to en_US', $tdProblems, true) && in_array('empty', $tdProblems, true) && in_array('not among the sources', $tdProblems, true));
 
 // banner-locale-set
-$w('bn/content_banner.csv', "key,title.it_IT,subtitle.it_IT,click_url.it_IT,imageUrl.it_IT,altText.it_IT\nok,T,S,/it/x,/i.png,A\nnone,,,,,\npartial,,,/it/x,,\n");
+$w('bn/content_banner.csv', "key,title.it_IT,subtitle.it_IT,click_url.it_IT,image_url.it_IT,alt_text.it_IT\nok,T,S,/it/x,/i.png,A\nnone,,,,,\npartial,,,/it/x,,\n");
 [$bn, $bnc] = $cli('banner-locale-set bn');
-check('banner-locale-set: a partial locale set is a finding (all-filled and all-empty rows pass), exit 2', $bnc === 2 && $bn['findingCount'] === 1 && $bn['findings'][0]['row'] === 4 && $bn['findings'][0]['empty'] === 'title,subtitle,imageUrl,altText');
-$w('bn2/content_banner.csv', "key,title.it_IT,subtitle.it_IT,click_url.it_IT,imageUrl.it_IT,altText.it_IT\nok,T,S,/it/x,/i.png,A\n");
+check('banner-locale-set: a partial locale set is a finding (all-filled and all-empty rows pass), exit 2', $bnc === 2 && $bn['findingCount'] === 1 && $bn['findings'][0]['row'] === 4 && $bn['findings'][0]['empty'] === 'title,subtitle,image_url,alt_text');
+$w('bn2/content_banner.csv', "key,title.it_IT,subtitle.it_IT,click_url.it_IT,image_url.it_IT,alt_text.it_IT\nok,T,S,/it/x,/i.png,A\n");
 [, $bnOk] = $cli('banner-locale-set bn2');
 check('banner-locale-set: complete → exit 0', $bnOk === 0);
 
@@ -1365,7 +1365,7 @@ file_put_contents($base . '/data/import/cms_block.csv', "block_key,block_name,te
 check('CLI importer-hazard: a changed template against git HEAD → exit 1', $ih2c === 1 && $ih2['findingCount'] === 1);
 
 $w('pr/labels.csv', "name,is_active\nNew,1\nSale,1\n");
-$w('pr/label_store.csv', "label_name,store_name\nNew,DE\nOld,DE\n");
+$w('pr/label_store.csv', "name,store_name\nNew,DE\nOld,DE\n");
 $w('pr/stock.csv', "name\nWarehouse1\n");
 $w('pr/stock_address.csv', "warehouse_name,city\nWarehouse1,Berlin\nWarehouse2,Paris\n");
 $entries = [
@@ -1394,14 +1394,14 @@ check('business-screens: an unguarded include, a token in the else branch and a 
 @mkdir($b3 . '/s/src/Pyz/Yves/Shop', 0777, true);
 @mkdir($b3 . '/s/src/Pyz/Zed/Customer', 0777, true);
 file_put_contents($b3 . '/s/src/Pyz/Yves/Shop/header.twig', $open);
-file_put_contents($b3 . '/s/src/Pyz/Zed/Customer/CustomerDependencyProvider.php', '<?php // CustomerTransferCompanyUserExpanderPlugin');
+file_put_contents($b3 . '/s/src/Pyz/Zed/Customer/CustomerDependencyProvider.php', '<?php return [new CustomerTransferCompanyUserExpanderPlugin()];');
 [$bs, $bsc] = $cli('business-screens --base s');
 check('CLI business-screens: unguarded includes → exit 1, expander registered', $bsc === 1 && $bs['findingCount'] === 3 && $bs['expanderRegistered'] === true);
 file_put_contents($b3 . '/s/src/Pyz/Yves/Shop/header.twig', $guarded);
 unlink($b3 . '/s/src/Pyz/Zed/Customer/CustomerDependencyProvider.php');
 [$bs2, $bs2c] = $cli('business-screens --base s');
 check('CLI business-screens: guarded Twig but no expander → exit 1 naming the plugin', $bs2c === 1 && str_contains($bs2['findings'][0]['token'], 'CustomerTransferCompanyUserExpanderPlugin'));
-file_put_contents($b3 . '/s/src/Pyz/Zed/Customer/CustomerDependencyProvider.php', '<?php // CustomerTransferCompanyUserExpanderPlugin');
+file_put_contents($b3 . '/s/src/Pyz/Zed/Customer/CustomerDependencyProvider.php', '<?php return [new CustomerTransferCompanyUserExpanderPlugin()];');
 [, $bs3c] = $cli('business-screens --base s');
 check('CLI business-screens: guarded and registered → exit 0', $bs3c === 0);
 
@@ -1437,6 +1437,123 @@ check('inventory --classify: every source classified → exit 0', $icc3 === 0);
 check('inventory --classify: evidence file missing → exit 2', $icc4 === 2);
 [, , $help3] = $cli('--help parent-refs');
 check('--help for the new checks prints the explanation', str_contains($help3, 'product-label') && str_contains($help3, 'Exit 2') || str_contains($help3, 'exit 2') || str_contains($help3, 'Exit'));
+
+// --- defects of the check run (data checks) ---
+$BH = 'key,name,description,title.default,title.en_US,title.it_IT,subtitle.default,subtitle.en_US,subtitle.it_IT,image_url.default,image_url.en_US,image_url.it_IT,click_url.default,click_url.en_US,click_url.it_IT,alt_text.default,alt_text.en_US,alt_text.it_IT';
+// banner-locale-set: demo-shop column names
+$w('bx/content_banner.csv', $BH . "\nbr-1,B,D,T,T,T,S,S,S,/i.jpg,/i.jpg,/i.jpg,/x,/en/x,/it/x,A,A,A\nbr-2,B2,D,T,T,,S,S,,/i.jpg,/i.jpg,https://x/b.jpg,/x,/en/x,,A,A,Bild\n");
+[$bx, $bxc] = $cli('banner-locale-set bx');
+check('banner-locale-set: image_url/alt_text (demo-shop names) only filled for it_IT → exit 2', $bxc === 2 && $bx['findingCount'] === 1 && $bx['findings'][0]['locale'] === 'it_IT' && $bx['findings'][0]['empty'] === 'title,subtitle,click_url');
+$w('bx2/content_banner.csv', $BH . "\nbr-1,B,D,T,T,T,S,S,S,/i.jpg,/i.jpg,/i.jpg,/x,/en/x,/it/x,A,A,A\nbr-3,B,D,T,T,,S,S,,/i.jpg,/i.jpg,,/x,/en/x,,A,A,\n");
+[, $bx2c] = $cli('banner-locale-set bx2');
+check('banner-locale-set: complete rows and a fully empty locale with demo-shop names → exit 0', $bx2c === 0);
+$w('bx3/content_banner.csv', "key,headline.it_IT,picture.it_IT\nb,H,P\n");
+[$bx3, $bx3c] = $cli('banner-locale-set bx3');
+check('banner-locale-set: a banner file with none of the known columns → exit 2, not ok', $bx3c === 2 && $bx3['status'] !== 'ok');
+$w('bx4/cms_page.csv', "url.it_IT\n/it/x\n");
+[$bx4, $bx4c] = $cli('banner-locale-set bx4/cms_page.csv');
+check('banner-locale-set: no content_banner file → exit 2', $bx4c === 2 && str_contains(implode(' ', $bx4['errors'] ?? []), 'content_banner'));
+// translation-done
+$w('td/glossary.en_US.csv', "key,translation,locale\ncart.title,Shopping cart,en_US\n");
+$w('td/glossary.it_IT.csv', "key,translation,locale\ncart.title,Carrello,it_IT\n");
+$w('td/navigation_node.csv', "navigation_key,node_key,parent_node_key,node_type,title.en_US,url.en_US,css_class.en_US,title.it_IT,url.it_IT,css_class.it_IT,valid_from,valid_to\nM,n1,,category,Stationery,/en/stationery,,Cancelleria,/it/cancelleria,,,\nM,n2,,label,Brands,,,Marchi,,,,\n");
+$w('td/content_banner.csv', $BH . "\nbr-1,B,D,T,Big sale,Saldi,S,Now,Ora,/i.jpg,/i.jpg,/i.jpg,/x,/en/x,/it/x,A,Sale,Svendita\nbr-3,B,D,T,T,,S,S,,/i.jpg,/i.jpg,,/x,/en/x,,A,A,\n");
+$w('td/cms_page.csv', "template_name,is_searchable,is_active,publish,page_key,url.it_IT,url.en_US,name.it_IT,name.en_US\nt,1,1,1,p1,/it/termini,/en/terms,Termini,Terms\n");
+[$tdx, $tdxc] = $cli('translation-done --locale it_IT --from en_US td');
+check('translation-done: a complete locale with demo-shop names, a label node without URL and a banner row with the locale left out → exit 0', $tdxc === 0 && $tdx['findingCount'] === 0);
+[$tdy, $tdyc] = $cli('translation-done --locale it_IT --from en_us td');
+check('translation-done: a --from locale with no glossary rows and no column → exit 2 with an error, not ok', $tdyc === 2 && str_contains(implode(' ', $tdy['errors'] ?? []), 'en_us'));
+[$tdz, $tdzc] = $cli('translation-done --locale it_IT --from fr_FR td');
+check('translation-done: --from fr_FR (absent) → exit 2', $tdzc === 2 && str_contains(implode(' ', $tdz['errors'] ?? []), 'fr_FR'));
+// translation-coverage glossary diff
+$w('gx/glossary.en_US.csv', "key,translation,locale\nk1,Shopping cart,en_US\nk2,Sign in,en_US\nk3,Checkout,en_US\nk4,Wishlist,en_US\n");
+$w('gx/glossary.it_IT.csv', "key,translation,locale\nk1,,it_IT\nk2,,it_IT\nk3,,it_IT\nk4,,it_IT\n");
+[$gx, $gxc] = $cli('translation-coverage --from en_US --to it_IT gx/glossary.en_US.csv gx/glossary.it_IT.csv');
+check('translation-coverage: a target glossary with only empty values → finding, not ok', $gxc !== 0 && $gx['findingCount'] >= 1);
+$w('gy/glossary.en_US.csv', "key,translation,locale\nk1,Shopping cart,en_US\nk2,Sign in,en_US\nk3,Checkout,en_US\nk4,Wishlist,en_US\n");
+$w('gy/glossary.it_IT.csv', "key,translation,locale\nk1,Carrello,it_IT\n");
+[$gy, $gyc] = $cli('translation-coverage --from en_US --to it_IT gy');
+check('translation-coverage: 3 of 4 keys missing in the target glossary → finding', $gyc !== 0 && str_contains(json_encode($gy['findings']), '"missing":3'));
+$w('gz/glossary.en_US.csv', "key,translation,locale\nk1,Shopping cart,en_US\n");
+$w('gz/glossary.it_IT.csv', "key,translation,locale\nk1,\"Shopping cart \",it_IT\n");
+[$gz, $gzc] = $cli('translation-coverage --from en_US --to it_IT gz');
+check('translation-coverage: an English copy with a trailing space counts as identical', $gzc !== 0 && ($gz['findings'][0]['identical'] ?? 0) === 1);
+// locale-paths: upper case and trailing space
+$w('lp/glossary.it_IT.csv', "key,translation,locale\npage.imprint.url,/IT/impronta,it_IT\ncheckout.success.to_orders.url,\"/en/customer/order \",it_IT\npage.ok.url,/it/ok,it_IT\n");
+[$lpx, $lpxc] = $cli('locale-paths --locale it_IT lp');
+check('locale-paths: /IT/… and a path with a trailing space are findings', $lpxc === 2 && array_column($lpx['findings'], 'where') === ['page.imprint.url', 'checkout.success.to_orders.url']);
+// translation-targets: placeholder.link and is_searchable
+$w('tt2/cms_block.csv', "block_key,block_name,template_name,template_path,active,placeholder.title.de_DE,placeholder.link.de_DE,placeholder.imageUrl.de_DE\nb,B,t,p,1,T,/de/x,/i.png\n");
+$w('tt2/cms_page.csv', "template_name,is_searchable,page_key,is_searchable.de_DE,name.de_DE\nt,1,p,1,N\n");
+[$ttx] = $cli('translation-targets --locale de_DE tt2');
+check('translation-targets: placeholder.link and is_searchable.<l> are never', in_array('cms_block.csv:placeholder.link.de_DE', $ttCols($ttx['never']), true) && in_array('cms_page.csv:is_searchable.de_DE', $ttCols($ttx['never']), true) && !in_array('cms_block.csv:placeholder.link.de_DE', $ttCols($ttx['translate']), true));
+// importer-hazard: wrong ref, no git
+[$ihx, $ihxc] = $cli('importer-hazard h/data/import/local/full.yml --base h --ref nosuchref');
+check('importer-hazard: a --ref that does not exist → exit 2', $ihxc === 2 && str_contains(implode(' ', $ihx['errors'] ?? []), 'nosuchref'));
+@mkdir($b3 . '/hn/data/import/local', 0777, true);
+copy($base . '/data/import/cms_block.csv', $b3 . '/hn/data/import/cms_block.csv');
+copy($base . '/data/import/local/full.yml', $b3 . '/hn/data/import/local/full.yml');
+copy($base . '/data/import/cms_slot_block.csv', $b3 . '/hn/data/import/cms_slot_block.csv');
+putenv('GIT_CEILING_DIRECTORIES=' . $b3);
+[$ihn, $ihnc] = $cli('importer-hazard hn/data/import/local/full.yml --base hn');
+check('importer-hazard: no git repository → exit 2', $ihnc === 2);
+// parent-refs: demo-shop column names
+$w('px/product_label.csv', "name,is_active,is_dynamic,is_exclusive,front_end_reference,valid_from,valid_to,name.en_US,name.de_DE,product_abstract_skus,priority\nTOPX,1,0,0,,,,Top,Top,,1\n");
+$w('px/product_label_store.csv', "name,store_name\nTOP,DE\n");
+$w('px/warehouse.csv', "name,is_active\nWarehouse1,1\n");
+$w('px/warehouse_store.csv', "\"warehouse_name\",\"store_name\"\nWarehouse1,DE\nWarehouse9,DE\n");
+$w('px/product_attribute_key.csv', "attribute_key,is_super\ncolor,1\n");
+$w('px/product_management_attribute.csv', "key,input_type,allow_input,is_multiple,values,key_translation.en_US,key_translation.de_DE,value_translations.en_US,value_translations.de_DE\nfarbe,text,no,no,,Color,Farbe,,\n");
+$w('px/product_search_attribute.csv', "key,filter_type,position,key.en_US,key.de_DE\ncolor,multi-select,1,Color,Farbe\n");
+$pxEntries = [];
+foreach (['product-label' => 'product_label', 'product-label-store' => 'product_label_store', 'stock' => 'warehouse', 'stock-store' => 'warehouse_store', 'product-attribute-key' => 'product_attribute_key', 'product-management-attribute' => 'product_management_attribute', 'product-search-attribute' => 'product_search_attribute'] as $ent => $file) {
+    $pxEntries[] = ['data_entity' => $ent, 'file' => $b3 . '/px/' . $file . '.csv', 'exists' => true];
+}
+$px = validate_parent_refs($pxEntries, $b3, static fn (string $r): ?string => null, true);
+check('parent-refs: demo-shop columns (name, warehouse_name, attribute_key) → orphans TOP, Warehouse9, farbe found, nothing skipped for a column', array_column($px['findings'], 'value') === ['TOP', 'Warehouse9', 'farbe'] && !str_contains(implode(' ', $px['skipped']), 'absent'));
+$w('pz/product_label.csv', "title,is_active\nTOP,1\n");
+$w('pz/product_label_store.csv', "name,store_name\nTOP,DE\n");
+$pz = validate_parent_refs([['data_entity' => 'product-label', 'file' => $b3 . '/pz/product_label.csv', 'exists' => true], ['data_entity' => 'product-label-store', 'file' => $b3 . '/pz/product_label_store.csv', 'exists' => true]], $b3, static fn (string $r): ?string => null, true);
+check('parent-refs: a parent file with none of the known columns → finding, not a skip', count($pz['findings']) === 1 && str_contains((string) json_encode($pz['findings'][0]), 'column'));
+$pc = validate_parent_refs($pxEntries, $b3, static fn (string $r): ?string => str_ends_with($r, 'product_label_store.csv') ? "name,store_name\nTOPX,DE\n" : (string) @file_get_contents($b3 . '/' . $r), false);
+check('parent-refs: a changed child (parent unchanged) is checked too', in_array('TOP', array_column($pc['findings'], 'value'), true));
+// business-screens: negated guards, else of a negated guard, multi-line tag, comment, set
+$W = "{% widget 'QuoteApprovalWidget' %}";
+foreach (['{% if not data.isCompanyUser %}', '{% if isCompanyUser == false %}', '{% if isCompanyUser is not defined or not isCompanyUser %}', '{% if not  isCompanyUser %}', '{% if not(isCompanyUser) %}', '{% set isCompanyUser = true %}{% if isCompanyUser %}'] as $i => $open) {
+    check('business-screens: negated or constant guard ' . ($i + 1) . ' is a finding', count(validate_business_screens($open . $W . '{% endif %}', 'neg.twig')) === 1);
+}
+check('business-screens: the else branch of a negated guard is guarded', validate_business_screens('{% if not isCompanyUser %}x{% else %}' . $W . '{% endif %}', 'fa1.twig') === []);
+check('business-screens: an if tag over two lines is read', validate_business_screens("{% if\n  isCompanyUser %}\n" . $W . "\n{% endif %}", 'fa2.twig') === []);
+check('business-screens: a token in a twig comment is not a finding', validate_business_screens("{# {% widget 'QuoteApprovalWidget' %} #}", 'fa3.twig') === []);
+check('business-screens: findWidget in a set that feeds a guard is not a finding', validate_business_screens("{% set w = findWidget('MenuItemCompanyWidget') %}\n{% if w and isCompanyUser %}{% widget w %}{% endif %}", 'fw.twig') === []);
+check('business-screens: a template of the widget itself (@SprykerShop:X, molecule(…, X)) is not a finding', validate_business_screens("{% extends template('widget', '@SprykerShop:QuoteApprovalWidget') %}\n{% include molecule('quote-approval', 'QuoteApprovalWidget') only %}", 'src/Pyz/Yves/QuoteApprovalWidget/Theme/default/views/x.twig') === []);
+check('business-screens: guarded is still clean, and the line of a finding after a multi-line tag is right', validate_business_screens("{% if\n isCompanyUser %}{% endif %}\n" . $W, 'l.twig')[0]['line'] === 3);
+@mkdir($b3 . '/bx/src/Pyz/Zed/Customer', 0777, true);
+@mkdir($b3 . '/bx/src/Pyz/Yves/Shop', 0777, true);
+file_put_contents($b3 . '/bx/src/Pyz/Zed/Customer/CustomerDependencyProvider.php', '<?php // CustomerTransferCompanyUserExpanderPlugin removed');
+[$bsx] = $cli('business-screens --base bx');
+check('business-screens: the expander named only in a comment is not registered', ($bsx['expanderRegistered'] ?? null) === false);
+[, $bsnc] = $cli('business-screens --base nonexist');
+check('business-screens: a --base that is not a project → exit 2', $bsnc === 2);
+// inventory --classify
+$w('i/evidence.md', "- i/a.csv — project\n- i/b.csv: generic-plumbing\nNotes: i/c.csv still open, see project-data step 4.\n");
+[$icx, $icxc] = $cli('inventory i/full.yml --classify i/evidence.md');
+check('inventory --classify: `project-data` after the path is not the class project', $icxc === 2 && ($icx['findings'][0]['source'] ?? '') === 'i/c.csv');
+$w('i/evidence.md', "| i/a.csv | project |\n| i/b.csv | generic-plumbing |\n| i/c.csv | TODO: project or demo-leftover? |\n");
+[$icy, $icyc] = $cli('inventory i/full.yml --classify i/evidence.md');
+check('inventory --classify: a question in the class cell is not a class', $icyc === 2 && ($icy['findings'][0]['source'] ?? '') === 'i/c.csv');
+$w('i/evidence.md', "| i/a.csv | project |\n| i/b.csv | generic-plumbing |\n| i/c.csv | project |\n");
+[, $icz] = $cli('inventory i/full.yml --classify i/evidence.md');
+check('inventory --classify: a table with one class cell per source → exit 0', $icz === 0);
+@mkdir($b3 . '/.ai-dev/evidence', 0777, true);
+copy($b3 . '/i/evidence.md', $b3 . '/.ai-dev/evidence/project-data.md');
+[, $icw] = $cli('inventory --classify i/full.yml');
+check('inventory --classify <manifest>: the manifest is not read as the evidence file', $icw === 0);
+[, , $helpInv] = $cli('--help inventory');
+check('inventory --help states the path form (from the project root)', str_contains($helpInv, 'from the project root'));
+// usage: the gate markers agree with validate_gate
+[, , $usage] = $cli('');
+check('usage: translation-done and banner-locale-set are not marked as part of the gate', !preg_match('/translation-done[^\n]*\(GATE/', $usage) && !preg_match('/banner-locale-set[^\n]*\(GATE/', $usage) && !preg_match('/import-order[^\n]*\(GATE/', $usage));
 
 $tmpIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($tmpIt as $entry) {
