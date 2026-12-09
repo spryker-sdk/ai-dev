@@ -256,8 +256,10 @@ shows the shape. Required sections:
     name it and the matrix row it would have caught.
 
 `php $UP/check-upgrade-report.php developer <report>` checks the report against the state files. It
-needs the line `Majors: <N>` in section 1, every line of `failing-tests-baseline.txt` written in the
-report, and the label of every check from `check-upgrade-report.php unproven` in section 12. Exit 0:
-no problem. Exit 1: a problem; detail in `report-check.txt`.
+needs the 12 headings, each starting with its name above (a number before it is allowed); the line
+`Majors: <N>` in section 1 (`lock-diff-report.json` must exist); every line of
+`failing-tests-baseline.txt` written as a whole name; and, in section 12, the label of every check from
+`check-upgrade-report.php unproven` on a line that says it did not run ("not run", "not proven",
+"skipped"). Exit 0: no problem. Exit 1: a problem; detail in `report-check.txt`. Exit 2: no report file.
 
 Ask before committing; the pull requests to deliver are in SKILL.md § Phase 7.

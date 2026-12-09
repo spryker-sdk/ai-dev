@@ -2,7 +2,8 @@
 
 An illustrative report in the shape Phase 7 asks for. The project is a placeholder, the counts are
 rounded examples, and the module names and release facts are the kind a 202410 → 202606 upgrade meets.
-Copy the section headings; replace the content. Each section says which phase produces it.
+Copy the twelve numbered section headings (`check-upgrade-report.php developer` finds them by name);
+replace the content. Each section says which phase produces it.
 
 Branch: `upgrade/202606.0`, one commit per phase or lane. **Status:** resolves, boots, all checks at
 or better than baseline; three items open for the developer (see *Open items*).
@@ -42,7 +43,14 @@ pricing, cart and checkout. Ten functional tests were added through `PriceProduc
 before the upgrade branch diverged. No Factory, Config or DependencyProvider tests. The remaining
 lanes are reported as statically verified only.
 
-## Tooling, Docker SDK and deploy files (Phase 1.2)
+## 1. Versions moved (Phase 2)
+
+Majors: 170
+
+Full `composer update` in the container, 0 problems. Lock diff against the baseline: 170 major,
+600 minor/patch, 20 new, 2 removed Spryker packages.
+
+## 2. Tooling, Docker SDK and deploy files (Phase 1.2)
 
 Reference: `b2b-demo-marketplace` at `202606.0`, cloned into `.spryker-upgrade/state/reference/`.
 
@@ -71,11 +79,6 @@ from new rules, the sniffer 5 — none of them counted as upgrade damage.
 | Root constraints merged in from `<upstream-repo>` via composer-merge-plugin | fixed upstream, providing package installed alone first, then the release group |
 | `<eco-package>` — no release supports `spryker/gui` 5 | Lane 5: the developer chose **drop** (see Lane 5) |
 
-## Composer update (Phase 2)
-
-Full `composer update` in the container, 0 problems. Lock diff against the baseline: 170 major,
-600 minor/patch, 20 new, 2 removed Spryker packages.
-
 ## Migration guides (Lane 0)
 
 The majors collapse into a few coordinated platform migrations plus one functional module major:
@@ -93,7 +96,7 @@ tag diff (the real diff is Twig/JS only) — the diff was followed. Two JS libra
 `gui` 4 → 5 without a guide: `sweetalert` → `sweetalert2` and `datatables.net` 1.11 → 2.x; 5 project
 JS files were ported.
 
-## Damage found and resolved (Lanes 1–4)
+## 3. Damage found and resolved (Lanes 1–4)
 
 | Lane | Found | Resolved |
 |---|---|---|
@@ -121,7 +124,7 @@ Core changed or removed the value under three of them:
 | `<Module>Config::BATCH_SIZE` | class | 4 | `100` → `200` | `500` | kept — a setting core still supports |
 | `<Module>Constants::HOST_KEY` (extends the core `<Module>Constants`) | interface | 4 | `'<MODULE>:HOST'` → removed | `'<MODULE>:HOST'` | core renamed the key to `<Module>Constants::HOST_URL`; project constant deleted, `config_default.php` entries moved to the new key |
 
-## Deprecations (Lane 3, gate #3)
+## 4. Deprecations (Lane 3, gate #3)
 
 | Item | Replacement | Difference | Consequences | Developer's choice |
 |---|---|---|---|---|
@@ -132,7 +135,7 @@ Core changed or removed the value under three of them:
 
 Applied: 10. Deferred: 5. Kept: 5. Deferred and kept items stay listed here for the next upgrade.
 
-## Static checks against baseline (Phase 5)
+## 5. Static checks against baseline (Phase 5)
 
 | Check | Result |
 |---|---|
@@ -141,9 +144,9 @@ Applied: 10. Deferred: 5. Kept: 5. Deferred and kept items stay listed here for 
 | Sniffer | changed files auto-fixed (`-f`); 0 new violations |
 | Evaluator | 0 new findings |
 | `check-added-comments.php` | exit 0 |
-| `propel:diff` | 2 migrations pending — answered against a database imported from the pre-upgrade lock |
+| `propel:diff` | 2 migrations pending (see *Pending DB migrations*) |
 
-## Tests (Phase 5.5)
+## 6. Tests (Phase 5.5)
 
 600 tests in the container with the pinned invocation: 590 green, 10 red. 3 suites skipped (no
 webdriver). Every test added at gate #1 is green. Failures that are not in the baseline:
@@ -158,10 +161,11 @@ webdriver). Every test added at gate #1 is green. Failures that are not in the b
 These 10 fail identically on `codecept-baseline.txt` and are not upgrade damage (most assert core
 behaviour the project customises):
 
-- `PyzTest\Zed\<Module>\...` — 6 tests
-- `PyzTest\Yves\<Module>\...` — 4 tests
+- `PyzTest\Zed\<Module>\Business\<Name>FacadeTest::test<Behaviour>`
+- `PyzTest\Yves\<Module>\Controller\<Name>ControllerCest::test<Behaviour>`
+- … one line for each line of `failing-tests-baseline.txt`, with its full name
 
-## Back Office crawl and verifier (Phase 4.9, Phase 6.5)
+## 7. Back Office crawl and verifier (Phase 4.9, Phase 6.5)
 
 | Check | Result |
 |---|---|
@@ -169,7 +173,7 @@ behaviour the project customises):
 | Final crawl | 0 problems outside the baseline; the 2 `inBaseline` pages still fail (pre-existing) |
 | `spryker-verifier` | 14 criteria: 13 PASS, 1 BLOCKED (a Merchant Portal page needs a merchant user not in the seed data) |
 
-## Publish check (Phase 0, Phase 4.9, Phase 5.5)
+## 8. Publish check (Phase 0, Phase 4.9, Phase 5.5)
 
 `storage-search-counts.php --compare before after`. Both snapshots meet the validity conditions: the
 same `data/import` set and the same stores, a full import (`docker/sdk up --data`), and the
@@ -189,7 +193,12 @@ length 0).
 
 Final comparison: exit 0 — no table dropped, emptied or disappeared.
 
-## New features (gate #4) and removed packages
+## 9. Pending DB migrations (Phase 5)
+
+`propel:diff`: 2 migrations pending — `spy_<entity>.<column>` added, one index on `spy_<table>`. The
+question was answered against a database imported from the pre-upgrade lock, not a fresh one.
+
+## 10. New features (gate #4) and removed packages
 
 20 NEW packages listed; the developer chose none for now. The performance guideline fixes are not
 offered at this gate; they are under *Performance fixes*. REMOVED: `spryker-shop/customer-reorder-widget`
@@ -203,7 +212,7 @@ in two Back Office modules and their templates. Removed in one commit (revertabl
 form field whose only link to the package was a `template_path` hook; the form fields wrapped in
 the package's `{% embed %}` were unwrapped with their markup intact.
 
-## Performance fixes (Phase 6.2)
+## 11. Performance fixes (Phase 6.2)
 
 Guidelines read from `spryker/spryker-docs` at `<commit>` (`performance-fixes.json`);
 `check-performance.php --verify`: exit 0 — `<N>` pages: `<n>` derived, `<n>` no-fix; `<M>` fixes:
@@ -254,14 +263,15 @@ The fixes the developer deferred (`check-performance.php --backlog`):
 Proposals for the developer (the `not-applied` fixes): `<page-a>-3`, … — each with the change it
 proposes, as in the rows above. To pass on (`operator:`): `<page-c>-1`, …
 
-## What is proven and what is not
+## 12. What is proven and what is not
 
 - Proven in the container: composer resolves, the console boots, the Zed and Glue functional suites
   match the baseline, every Back Office page answers as in the baseline, and every storage and search
   table holds at least the rows it held before on the same data.
 - Proven statically only: the modules outside pricing, cart and checkout (the developer declined
   tests there at gate #1).
-- Not run: acceptance suites (no webdriver) — matrix #23 behaviour changes in the storefront remain
+- Not run: each check that `check-upgrade-report.php unproven` lists, by its label, with its matrix
+  rows. Here: acceptance suites (no webdriver) — matrix #23 behaviour changes in the storefront remain
   unproven there; the verifier covered the pages listed in its report.
 
 ## Open items

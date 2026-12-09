@@ -9,9 +9,13 @@
  *   php $UP/check-upgrade-report.php unproven                 the checks without evidence file, with the matrix rows
  *
  * Report formats the checks read:
- *   - the section 1 of the developer report has the line `Majors: <N>`;
- *   - the red tests are the lines of failing-tests-baseline.txt, each written in the report;
- *   - the section "What is proven and what is not" names each unproven check by its label.
+ *   - each of the 12 section headings starts with its name (after an optional number);
+ *   - the section "Versions moved" has the line `Majors: <N>`; no lock-diff-report.json is a problem;
+ *   - the red tests are the lines of failing-tests-baseline.txt, each written in the report as a whole name;
+ *   - the section "What is proven and what is not" names each unproven check by its label, on a line
+ *     that says it did not run (not run, not proven, skipped, missing, ...).
+ * Handover: issue ids, `<where>` values and fix ids match as whole tokens; a finding status is one of
+ * the five statuses (free text only for the area `unused code`); a release step is `verified` or `not needed`.
  *
  * Exit codes: 0 no problem, 1 problems (detail in report-check.txt or unproven.txt), 2 usage error.
  */
@@ -20,13 +24,16 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
 
+/** section => heading pattern; a heading counts when it starts with the name (after an optional number) */
 const CUR_SECTIONS = [
-    'Versions moved' => '/version/i', 'Tooling' => '/tooling|docker/i', 'Damage' => '/damage/i',
-    'Deprecations' => '/deprecat/i', 'Static checks' => '/static check/i', 'Tests' => '/^tests\b/i',
-    'Back Office crawl and verifier' => '/back office|verifier/i', 'Publish check' => '/publish check/i',
-    'Pending DB migrations' => '/migration/i', 'Features' => '/feature/i', 'Performance' => '/performance/i',
-    'What is proven' => '/proven/i',
+    'Versions moved' => 'versions moved', 'Tooling' => 'tooling', 'Damage found' => 'damage found',
+    'Deprecations' => 'deprecations', 'Static checks' => 'static checks', 'Tests' => 'tests',
+    'Back Office crawl and verifier' => 'back office crawl', 'Publish check' => 'publish check',
+    'Pending DB migrations' => 'pending db migrations', 'Features' => '(?:new )?features', 'Performance fixes' => 'performance fixes',
+    'What is proven' => 'what is proven',
 ];
+/** words that mark a line of section 12 as "did not run" */
+const CUR_NOT_RUN = '/\b(not run|did not run|not proven|unproven|not checked|skipped|missing|no evidence|not reached)\b/i';
 const CUR_FINDING_STATUSES = [
     'Current behavior covered by a test', 'Current behavior partly covered by a test',
     'Current behavior not covered by a test', 'Fixed in the tests pull request', 'Fixed in the upgrade pull request',
@@ -36,8 +43,8 @@ const CUR_EVIDENCE = [
     'backoffice-smoke-report.json' => ['Back Office crawl', 'backoffice-smoke'],
     'storage-search-counts-report.json' => ['Publish check', 'storage-search-counts'],
     'codecept-final.txt' => ['Final test run', 'codecept'],
-    'verifier-report.md' => ['Verifier', 'verifier'],
-    'tool-runs-final.json' => ['Static checks after the upgrade', 'compare-tool-runs'],
+    'verifier-report.md' => ['Verifier', 'Pure behavior change'],
+    'tool-runs-final.json' => ['Static checks after the upgrade', 'PHPStan'],
     'security-fixes.md' => ['Security fixes', 'security'],
 ];
 
@@ -71,46 +78,85 @@ function cur_unproven(string $stateDir, string $matrixFile): array
     return $result;
 }
 
-function cur_headings(string $text): array
+/** @return list<array{level: int, title: string, start: int, end: int}> headings with the body range up to the next heading of the same or a higher level */
+function cur_sections(string $text): array
 {
-    preg_match_all('/^#{1,4}\s*(?:\d+[.)]\s*)?(.+?)\s*$/m', $text, $m);
+    preg_match_all('/^(#{1,4})\s*(?:\d+[.)]\s*)?(.+?)\s*$/m', $text, $m, PREG_OFFSET_CAPTURE | PREG_SET_ORDER);
+    $sections = [];
+    foreach ($m as $i => $h) {
+        $level = strlen($h[1][0]);
+        $end = strlen($text);
+        for ($j = $i + 1; $j < count($m); $j++) {
+            if (strlen($m[$j][1][0]) <= $level) {
+                $end = $m[$j][0][1];
+                break;
+            }
+        }
+        $sections[] = ['level' => $level, 'title' => $h[2][0], 'start' => $h[0][1] + strlen($h[0][0]), 'end' => $end];
+    }
 
-    return $m[1];
+    return $sections;
+}
+
+/** The body of the first section whose heading starts with the pattern, or null. */
+function cur_section_body(string $text, string $pattern): ?string
+{
+    foreach (cur_sections($text) as $section) {
+        if (preg_match('/^' . $pattern . '\b/i', $section['title'])) {
+            return substr($text, $section['start'], $section['end'] - $section['start']);
+        }
+    }
+
+    return null;
 }
 
 function cur_developer(string $text, string $stateDir, string $matrixFile): array
 {
     $problems = [];
-    $headings = cur_headings($text);
     foreach (CUR_SECTIONS as $name => $pattern) {
-        if (array_filter($headings, static fn (string $h): bool => (bool)preg_match($pattern, $h)) === []) {
+        if (cur_section_body($text, $pattern) === null) {
             $problems[] = 'section missing: ' . $name;
         }
     }
     $lock = is_file($stateDir . '/lock-diff-report.json') ? json_decode((string)file_get_contents($stateDir . '/lock-diff-report.json'), true) : null;
-    if (is_array($lock) && isset($lock['major'])) {
+    if (!is_array($lock) || !is_array($lock['major'] ?? null)) {
+        $problems[] = 'lock-diff-report.json missing or without "major": the Majors count is not checked';
+    } else {
         $expected = count($lock['major']);
-        if (!preg_match('/^\s*Majors:\s*(\d+)/mi', $text, $m)) {
-            $problems[] = 'line "Majors: <N>" missing (state: ' . $expected . ')';
+        $versions = (string)cur_section_body($text, CUR_SECTIONS['Versions moved']);
+        if (!preg_match('/^\s*[-*]?\s*Majors:\s*(\d+)/mi', $versions, $m)) {
+            $problems[] = 'line "Majors: <N>" missing in section "Versions moved" (state: ' . $expected . ')';
         } elseif ((int)$m[1] !== $expected) {
             $problems[] = 'Majors is ' . $m[1] . ', lock-diff-report.json has ' . $expected;
         }
     }
     $red = is_file($stateDir . '/failing-tests-baseline.txt') ? (file($stateDir . '/failing-tests-baseline.txt', FILE_IGNORE_NEW_LINES) ?: []) : [];
     foreach (array_filter(array_map('trim', $red)) as $test) {
-        if (!str_contains($text, $test)) {
+        if (!preg_match('/(?<![\w\\\\])' . preg_quote($test, '/') . '(?![\w])/', $text)) {
             $problems[] = 'red test not in the report: ' . $test;
         }
     }
-    $pos = preg_match('/^#{1,4}\s*(?:\d+[.)]\s*)?.*proven.*$/mi', $text, $m, PREG_OFFSET_CAPTURE) ? $m[0][1] : null;
-    $proven = $pos === null ? '' : substr($text, $pos);
+    $proven = (string)cur_section_body($text, CUR_SECTIONS['What is proven']);
     foreach (cur_unproven($stateDir, $matrixFile) as $check) {
-        if (stripos($proven, $check['label']) === false) {
-            $problems[] = 'unproven check not named: ' . $check['label'] . ' (' . $check['why'] . ')';
+        $named = false;
+        foreach (preg_split('/\R|(?<=[.;])\s+/u', $proven) ?: [] as $line) {
+            if (stripos($line, $check['label']) !== false && preg_match(CUR_NOT_RUN, $line)) {
+                $named = true;
+                break;
+            }
+        }
+        if (!$named) {
+            $problems[] = 'unproven check not named as not run in "What is proven": ' . $check['label'] . ' (' . $check['why'] . ')';
         }
     }
 
     return $problems;
+}
+
+/** Whole-token match: the needle is not part of a longer id or path. */
+function cur_has_token(string $text, string $needle): bool
+{
+    return $needle !== '' && (bool)preg_match('/(?<![\w\/.:-])' . preg_quote($needle, '/') . '(?![\w\/])/', $text);
 }
 
 function cur_handover(string $text, string $stateDir): array
@@ -118,27 +164,29 @@ function cur_handover(string $text, string $stateDir): array
     $text = html_entity_decode(strip_tags($text));
     $problems = [];
     foreach (spryker_upgrade_md_rows($stateDir . '/security-fixes.md') as $row) {
-        if (!str_contains($text, $row[0])) {
+        if (!cur_has_token($text, $row[0])) {
             $problems[] = 'security issue not in the report: ' . $row[0];
         }
     }
     foreach (spryker_upgrade_md_rows($stateDir . '/findings.md') as $row) {
-        if (count($row) < 4 || !in_array($row[3], CUR_FINDING_STATUSES, true) && !preg_match('/^[a-z]/i', $row[3])) {
-            $problems[] = 'finding row has no status: ' . ($row[1] ?? $row[0]);
-        } elseif (!str_contains($text, $row[2] ?? $row[0])) {
+        $unused = strcasecmp(trim($row[0]), 'unused code') === 0;
+        if (count($row) < 4 || (!in_array($row[3], CUR_FINDING_STATUSES, true) && !($unused && trim($row[3]) !== ''))) {
+            $problems[] = 'finding row has no status of the list: ' . ($row[1] ?? $row[0]);
+        } elseif (!cur_has_token($text, $row[2])) {
             $problems[] = 'finding not in the report: ' . ($row[2] ?? $row[0]);
         }
     }
     foreach (spryker_upgrade_md_rows($stateDir . '/release-steps.md') as $row) {
-        if (($row[2] ?? '') === 'to verify') {
-            $problems[] = 'release step not verified: ' . $row[0];
+        $status = strtolower(trim(str_replace('`', '', $row[2] ?? '')));
+        if (!in_array($status, ['verified', 'not needed'], true)) {
+            $problems[] = 'release step not verified (status "' . ($row[2] ?? '') . '"): ' . $row[0];
         }
     }
     $fixes = is_file($stateDir . '/performance-fixes.json') ? json_decode((string)file_get_contents($stateDir . '/performance-fixes.json'), true) : [];
     foreach ((array)($fixes['pages'] ?? []) as $page) {
         foreach ((array)($page['fixes'] ?? []) as $fix) {
             $id = (string)($fix['id'] ?? '');
-            if ($id !== '' && in_array($fix['status'] ?? '', ['deferred', 'not-applied', 'skipped'], true) && !str_contains($text, $id)) {
+            if ($id !== '' && in_array(strtolower((string)($fix['status'] ?? '')), ['deferred', 'not-applied', 'skipped'], true) && !cur_has_token($text, $id)) {
                 $problems[] = 'performance fix not in the report: ' . $id;
             }
         }
@@ -152,6 +200,10 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
     if ($mode === '--help' || $mode === '-h' || !in_array($mode, ['developer', 'handover', 'unproven'], true)) {
         fwrite($mode === '--help' ? STDOUT : STDERR, "Usage: check-upgrade-report.php developer <report> | handover <report> | unproven\n");
         exit($mode === '--help' ? 0 : 2);
+    }
+    if ($mode !== 'unproven' && !is_file($argv[2] ?? '')) {
+        fwrite(STDERR, 'Report file not found: ' . ($argv[2] ?? '') . "\n");
+        exit(2);
     }
     $root = spryker_upgrade_project_root();
     $stateDir = spryker_upgrade_state_dir($root);

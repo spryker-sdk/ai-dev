@@ -79,8 +79,8 @@ For the handover report, also:
   point each cross-reference ("Part 4") at the rendered number.
 
 `php $UP/check-upgrade-report.php handover <file>` checks that every security issue, every finding
-(its `<where>`) and every deferred performance fix is in the report, and that no release step is
-still `to verify`. Exit 0: no problem. Exit 1: a problem; detail in `report-check.txt`.
+(its `<where>`) and every deferred performance fix is in the report, as whole ids; that each finding
+has a status of the list below; and that each release step is `verified` or `not needed`. Exit 0: no problem. Exit 1: a problem; detail in `report-check.txt`.
 
 ## The findings log
 

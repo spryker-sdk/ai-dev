@@ -40,11 +40,17 @@ function project(): string
 }
 
 $sections = ['Versions moved', 'Tooling and deploy', 'Damage found', 'Deprecations', 'Static checks', 'Tests', 'Tests already red', 'Back Office crawl and verifier', 'Publish check', 'Pending DB migrations', 'Features', 'Performance fixes', 'What is proven and what is not'];
-$report = "Majors: 1\n";
+$report = "";
 foreach ($sections as $s) {
     $report .= "## $s\n";
+    if ($s === 'Versions moved') {
+        $report .= "Majors: 1\n";
+    }
+    if ($s === 'Tests already red') {
+        $report .= "- FooTest::testBar\n";
+    }
 }
-$report .= "FooTest::testBar\nBack Office crawl: not run. Publish check: not run.\n";
+$report .= "- Back Office crawl: not run. Publish check: not run.\n";
 
 $dir = project();
 $state = $dir . '/.spryker-upgrade/state';
@@ -76,5 +82,79 @@ check('handover: all rows present passes', $code === 0);
 put($dir . '/h2.md', "nothing\n");
 [$code, $out] = run_script('check-upgrade-report.php', ['handover', $dir . '/h2.md'], $dir);
 check('handover: dropped security row and finding fail', $code === 1 && str_contains($out, 'SA-1'));
+
+// developer: the "What is proven" check
+$dev = fn (string $name, string $text): array => (put($dir . '/' . $name, $text) ?? true) ? run_script('check-upgrade-report.php', ['developer', $dir . '/' . $name], $dir) : [];
+[$code] = $dev('claim.md', str_replace('- Back Office crawl: not run. Publish check: not run.', "- Back Office crawl: passed, all pages green.\n- Publish check: not run.", $report));
+check('developer: a label named as passed does not count', $code === 1);
+[$code] = $dev('early.md', str_replace(['## Damage found', '- Back Office crawl: not run. Publish check: not run.'], ['## 3. Damage found (unproven risks)', ''], $report) . "\n");
+check('developer: a "proven" word in another heading is not section 12', $code === 1);
+[$code] = $dev('place.md', str_replace(['## What is proven and what is not', '- Back Office crawl: not run. Publish check: not run.'], ["## Damage found extra\n- Back Office crawl: not run. Publish check: not run.\n## What is proven and what is not", ''], $report));
+check('developer: the label outside section 12 does not count', $code === 1);
+// near misses
+put($state . '/failing-tests-baseline.txt', "FooTest::testBar\n");
+[$code] = $dev('nm2.md', str_replace('FooTest::testBar', 'FooTest::testBarBaz', $report));
+check('developer: a longer test name is not the red test', $code === 1);
+[$code] = $dev('nm1.md', str_replace("Majors: 1\n", '', $report) . "Majors: 1\n");
+check('developer: Majors outside "Versions moved" fails', $code === 1);
+rename($state . '/lock-diff-report.json', $state . '/lock-diff-report.json.off');
+[$code, $out] = $dev('nolock.md', $report);
+check('developer: no lock-diff-report.json is a problem', $code === 1 && str_contains($out, 'not checked'));
+rename($state . '/lock-diff-report.json.off', $state . '/lock-diff-report.json');
+
+// the skill's example report passes the check with the same state
+$example = (string)file_get_contents(SCRIPT_DIR . '/../EXAMPLE-UPGRADE-REPORT.md');
+put($state . '/failing-tests-baseline.txt', "PyzTest\\Zed\\<Module>\\Business\\<Name>FacadeTest::test<Behaviour>\n");
+put($state . '/backoffice-smoke-report.json', '[]');
+put($state . '/lock-diff-report.json', json_encode(['major' => array_fill(0, 170, ['package' => 'x'])]));
+[$code, $out] = $dev('example.md', $example);
+check('developer: EXAMPLE-UPGRADE-REPORT.md passes', $code === 0);
+if ($code !== 0) { echo $out; }
+put($state . '/failing-tests-baseline.txt', "FooTest::testBar\n");
+put($state . '/lock-diff-report.json', json_encode(['major' => [['package' => 'spryker/a']]]));
+
+// handover: header rows, release step status, finding status, whole tokens
+put($state . '/security-fixes.md', "| Issue | Affected modules | Extra steps | Status |\n|---|---|---|---|\n| SA-1 | spryker/a: 1.0.0 | none | fixed |\n");
+put($state . '/findings.md', "| Area | Finding | Where | Status |\n|---|---|---|---|\n| orders | wrong total | src/Pyz/X.php:10 | Current behavior not covered by a test |\n");
+[$code] = run_script('check-upgrade-report.php', ['handover', $dir . '/h.md'], $dir);
+check('handover: table header rows are not data rows', $code === 0);
+foreach (['To verify', 'not verified', '`to verify`'] as $status) {
+    put($state . '/release-steps.md', "| vendor/bin/console queue:setup | new queue | $status |\n");
+    [$code] = run_script('check-upgrade-report.php', ['handover', $dir . '/h.md'], $dir);
+    check("handover: release step status '$status' fails", $code === 1);
+}
+put($state . '/release-steps.md', "| vendor/bin/console queue:setup | new queue | `Verified` |\n| x | y | not needed |\n");
+[$code] = run_script('check-upgrade-report.php', ['handover', $dir . '/h.md'], $dir);
+check('handover: verified and not needed pass', $code === 0);
+put($state . '/performance-fixes.json', json_encode(['pages' => [['fixes' => [['id' => 'p-1', 'status' => 'Deferred']]]]]));
+[$code] = run_script('check-upgrade-report.php', ['handover', $dir . '/h.md'], $dir);
+check('handover: a missing Deferred fix fails', $code === 1);
+put($state . '/performance-fixes.json', '{"pages":{}}');
+put($state . '/findings.md', "| orders | wrong total | src/Pyz/X.php:10 | TODO |\n");
+[$code] = run_script('check-upgrade-report.php', ['handover', $dir . '/h.md'], $dir);
+check('handover: a finding status outside the list fails', $code === 1);
+put($state . '/findings.md', "| unused code | old controller | src/Pyz/X.php:10 | route removed in 2023 |\n");
+[$code] = run_script('check-upgrade-report.php', ['handover', $dir . '/h.md'], $dir);
+check('handover: unused code takes a free reason', $code === 0);
+put($state . '/findings.md', "| orders | wrong total | src/Pyz/X.php:10 | Current behavior not covered by a test |\n");
+put($dir . '/h3.md', "SA-10 fixed. See src/Pyz/X.php:100\n");
+[$code] = run_script('check-upgrade-report.php', ['handover', $dir . '/h3.md'], $dir);
+check('handover: SA-10 and X.php:100 do not match SA-1 and X.php:10', $code === 1);
+
+// unproven: every check finds matrix rows
+$empty = project();
+[$code, $out] = run_script('check-upgrade-report.php', ['unproven'], $empty);
+check('unproven: every check names matrix rows', $code === 1 && !str_contains($out, 'rows: none'));
+// a usage error writes nothing
+$fresh = project();
+[$code] = run_script('check-upgrade-report.php', ['developer', 'missing.md'], $fresh);
+check('developer: missing report is exit 2 and writes nothing', $code === 2 && !is_dir($fresh . '/.spryker-upgrade'));
+// the state override outside the project writes no .gitignore outside
+$outside = sys_get_temp_dir() . '/up-outside-' . bin2hex(random_bytes(4));
+$env = array_merge(getenv(), ['SPRYKER_PROJECT_ROOT' => $fresh, 'SPRYKER_UPGRADE_STATE_DIR' => $outside . '/state']);
+$p = proc_open([PHP_BINARY, SCRIPT_DIR . '/check-upgrade-report.php', 'unproven'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $fresh, $env);
+stream_get_contents($pipes[1]);
+proc_close($p);
+check('state override outside the project: no .gitignore outside', !is_file($outside . '/.gitignore'));
 
 exit($failures === 0 ? 0 : 1);
