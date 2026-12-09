@@ -107,6 +107,86 @@ check('kv-check CLI: a stale value → exit 1 with the publish command', $k2 ===
 $k3 = (static function () use ($root, $kv): int { $r = @translate_main(['translate.php', 'kv-check', '--resource', 'translation', '--key', 'a', '--locales', 'de_DE'], $root, ['run' => $kv]); return $r; })();
 check('kv-check CLI: no --db → exit 2', $k3 === 2);
 
+// --- defects of the check run ---
+$q = static function (array $argv, string $cwd, array $probes = []): array { ob_start(); $c = @translate_main($argv, $cwd, $probes); $o = (string) ob_get_clean(); return [$c, $o]; };
+$noGit = static fn (array $a): ?string => null;
+// writes outside the project
+$proj = $root . '/proj';
+@mkdir($proj . '/data/import/common', 0777, true);
+file_put_contents($proj . '/data/import/common/glossary.en_US.csv', "key,translation,locale\ncart.title,Shopping cart,en_US\n");
+file_put_contents($proj . '/data/import/common/glossary.it_IT.csv', "key,translation,locale\ncart.title,Carrello,it_IT\n");
+[$c] = $q(['t', 'harvest', '--locale', 'it_IT', '--out', '../outside-harvest.csv'], $proj, ['git' => $noGit]);
+check('harvest: --out ../x outside the project → exit 2, nothing written', $c === 2 && !is_file($root . '/outside-harvest.csv'));
+[$c] = $q(['t', 'harvest', '--locale', 'it_IT', '--out', $root . '/abs/h.csv'], $proj, ['git' => $noGit]);
+check('harvest: absolute --out outside the project → exit 2', $c === 2 && !is_dir($root . '/abs'));
+[$c] = $q(['t', 'url-map', '--locale', '/../../../url-escape', '--redirects', $root . '/red.csv'], $proj, []);
+check('url-map: a locale that is not xx_XX → exit 2', $c === 2 && !is_file(dirname($root) . '/url-escape.csv'));
+[$c] = $q(['t', 'harvest', '--locale', '../it'], $proj, ['git' => $noGit]);
+check('harvest: a locale that is not xx_XX → exit 2', $c === 2);
+@mkdir($root . '/linktarget');
+$proj2 = $root . '/proj2';
+@mkdir($proj2 . '/data/import', 0777, true);
+copy($proj . '/data/import/common/glossary.en_US.csv', $proj2 . '/data/import/glossary.en_US.csv');
+copy($proj . '/data/import/common/glossary.it_IT.csv', $proj2 . '/data/import/glossary.it_IT.csv');
+symlink($root . '/linktarget', $proj2 . '/.ai-dev');
+[$c] = $q(['t', 'harvest', '--locale', 'it_IT'], $proj2, ['git' => $noGit]);
+check('harvest: .ai-dev is a symlink to a folder outside the project → exit 2, nothing written there', $c === 2 && glob($root . '/linktarget/*') === []);
+// per-locale glossary files of the work tree
+$oldIt = "key,translation,locale\ncart.title,Shopping cart,en_US\ncart.title,Carrello acquisti,it_IT\n";
+$gitOld = static fn (array $a): ?string => match (true) {
+    $a[0] === 'rev-parse' => "main\n",
+    $a[0] === 'for-each-ref' => "main\nold-it\n",
+    $a[0] === 'ls-tree' => "data/import/glossary.csv\n",
+    $a[0] === 'show' => $oldIt,
+    default => null,
+};
+[$c] = $q(['t', 'harvest', '--locale', 'it_IT'], $proj, ['git' => $gitOld]);
+$hm = translate_parse_csv((string) @file_get_contents($proj . '/.ai-dev/translation-harvest.it_IT.csv'))['rows'];
+check('harvest: glossary.en_US.csv + glossary.it_IT.csv of the work tree are joined by key, and the work tree wins', $c === 0 && ($hm[0]['target'] ?? '') === 'Carrello' && str_starts_with($hm[0]['origin'] ?? '', 'tree:'));
+// not a project
+@mkdir($root . '/empty');
+[$c] = $q(['t', 'harvest', '--locale', 'it_IT'], $root . '/empty', ['git' => $noGit]);
+check('harvest: no data/import and no git → exit 2', $c === 2);
+// url-map: chains, other locales, header case
+file_put_contents($proj . '/r.csv', "URL,TO_URL\n/it/a,/it/b\n/it/b,/it/c\n/en/components,/en/parts\n");
+[$c, $o] = $q(['t', 'url-map', '--locale', 'it_IT', '--redirects', $proj . '/r.csv'], $proj, []);
+$um = translate_parse_csv((string) @file_get_contents($proj . '/.ai-dev/urlmap.it_IT.csv'))['rows'];
+check('url-map: header case ignored, chains resolved to the end, other locale prefixes dropped', $c === 0 && $um === [['source' => '/it/a', 'target' => '/it/c'], ['source' => '/it/b', 'target' => '/it/c']]);
+[$c] = $q(['t', 'url-map', '--locale', 'it_IT', '--redirects', $proj . '/r.csv', '--out', '../url-out.csv'], $proj, []);
+check('url-map: --out outside the project → exit 2', $c === 2 && !is_file($root . '/url-out.csv'));
+// url-map: --db-name into a shell string
+$seen = [];
+$probe = static function (array $argv, ?string $cwd = null) use (&$seen): array { $seen[] = $argv; return ['code' => 0, 'out' => "/it/a\t/it/b\n"]; };
+[$c] = $q(['t', 'url-map', '--locale', 'it_IT', '--db-name', 'spryker; rm -rf data #'], $proj, ['run' => $probe]);
+check('url-map: --db-name with shell characters → exit 2, nothing run', $c === 2 && $seen === []);
+// url-map: the printed command works on demo-shop files
+file_put_contents($proj . '/data/import/common/navigation_node.csv', "navigation_key,node_key,parent_node_key,node_type,title.en_US,url.en_US,css_class.en_US,title.it_IT,url.it_IT,css_class.it_IT,valid_from,valid_to\nMAIN,n1,,link,Furniture,/en/furniture,,Mobili,/it/a,,,\n");
+file_put_contents($proj . '/data/import/common/content_banner.csv', "key,name,description,title.default,title.it_IT,subtitle.default,subtitle.it_IT,image_url.default,image_url.it_IT,click_url.default,click_url.it_IT,alt_text.default,alt_text.it_IT\nbr-1,B,D,T,T,S,S,/i.jpg,/i.jpg,/en/x,/it/a,A,A\n");
+file_put_contents($proj . '/data/import/common/category.csv', "category_key,parent_category_key,name.it_IT\nc1,,Mobili\n");
+[$c, $o] = $q(['t', 'url-map', '--locale', 'it_IT', '--redirects', $proj . '/r.csv'], $proj, []);
+check('url-map: the printed apply commands name the column that holds the links in each file, and not category.csv', $c === 0 && str_contains($o, 'navigation_node.csv --source-column url.it_IT --target-column url.it_IT') && str_contains($o, 'content_banner.csv --source-column click_url.it_IT --target-column click_url.it_IT') && !str_contains($o, 'category.csv'));
+$csvTool = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts/csv.php';
+$ok = true;
+foreach (explode("\n", $o) as $line) {
+    if (preg_match('/^\s+php <CSV> (.*)$/', $line, $m)) {
+        $cmd = 'cd ' . escapeshellarg($proj) . ' && php ' . escapeshellarg($csvTool) . ' ' . $m[1] . ' 2>&1';
+        exec($cmd, $lines, $rc);
+        $ok = $ok && $rc === 0;
+    }
+}
+check('url-map: each printed command runs on the files (exit 0) and rewrites the banner link', $ok && str_contains((string) file_get_contents($proj . '/data/import/common/content_banner.csv'), '/it/c') && str_contains((string) file_get_contents($proj . '/data/import/common/navigation_node.csv'), '/it/c'));
+// kv-check: --glossary that matches nothing
+$kvIt = static fn (array $a, ?string $c = null): array => $a[1] === 'ps' ? ['code' => 0, 'out' => "x_key_value_store_1\n"] : ['code' => 0, 'out' => '{"value":"Shopping cart","_timestamp":1765270000}'];
+[$c, $o] = $q(['t', 'kv-check', '--resource', 'translation', '--key', 'cart.title', '--locales', 'it_IT', '--db', '1', '--glossary', 'nosuchdir'], $proj, ['run' => $kvIt]);
+check('kv-check: --glossary with no matching file → exit 2, not ok', $c === 2 && !preg_match('/it_IT\s+ok/', $o));
+@mkdir($proj . '/gl');
+file_put_contents($proj . '/gl/glossary.csv', "key,translation,locale\ncart.title,Carrello,it_IT\n");
+[$c, $o] = $q(['t', 'kv-check', '--resource', 'translation', '--key', 'cart.title', '--locales', 'it_IT', '--db', '1', '--glossary', 'gl'], $proj, ['run' => $kvIt]);
+check('kv-check: an interleaved glossary.csv is read too → stale, exit 1', $c === 1 && str_contains($o, 'value differs from the glossary'));
+// help length
+[$c, $o] = $q(['t', '--help'], $proj, []);
+check('--help: at most 12 lines', $c === 0 && substr_count($o, "\n") <= 12);
+
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $e) {
     $e->isDir() ? @rmdir($e->getPathname()) : @unlink($e->getPathname());
