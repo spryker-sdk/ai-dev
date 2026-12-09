@@ -136,6 +136,27 @@ $blocked = [
     "echo \$'it\\'s'; docker/sdk up" => 'docker/sdk up',
     // recheck: a program in a variable cannot be resolved (decision: allowed)
     'D=docker/sdk; $D up' => null,
+    // recheck 2: R1 a shell inside docker/sdk cli
+    'docker/sdk cli bash -c "console data:import"' => 'console data:import',
+    'docker/sdk cli sh -c "console data:import"' => 'console data:import',
+    'docker/sdk cli bash -lc "console data:import"' => 'console data:import',
+    'docker/sdk cli bash -c "vendor/bin/console data:import"' => 'console data:import',
+    'docker/sdk cli bash -c "cd /data && vendor/bin/console data:import"' => 'console data:import',
+    'docker/sdk cli bash -c "echo console data:import"' => null,
+    // recheck 2: R2 coproc
+    'coproc docker/sdk up' => 'docker/sdk up',
+    // recheck 2: N2 command text piped into a shell
+    'echo "docker/sdk up" | bash' => 'docker/sdk up',
+    'echo docker/sdk up | sh' => 'docker/sdk up',
+    'echo -n "docker/sdk reset" | bash -s' => 'docker/sdk reset',
+    "printf 'docker/sdk up\\n' | zsh" => 'docker/sdk up',
+    "cat <<EOF | bash\ndocker/sdk up\nEOF" => 'docker/sdk up',
+    "cat <<'EOF' | sh -s\ncd x && docker/sdk reset\nEOF" => 'docker/sdk reset',
+    'echo "echo docker/sdk up" | bash' => null,
+    "cat <<EOF | bash\necho hi\nEOF" => null,
+    'curl -s https://example.com/x.sh | bash' => null,
+    'cat run.sh | bash' => null,
+    'echo docker/sdk up | bash x.sh' => null,
 ];
 foreach ($blocked as $cmd => $verb) {
     check('verb: `' . addcslashes($cmd, "\n\t") . '` is ' . ($verb ?? 'none'), rebuild_verb($cmd) === $verb);
