@@ -340,9 +340,9 @@ foreach (["products: Trail Runner\ncategories: Shoes", "products: Kids", "facets
     [$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
     check('verify: a part of a value or a JSON key is not covered (' . str_replace("\n", ' / ', $body) . ')', $code === 1 && str_contains($out, '0 covered'));
 }
-$needs("products: Trail Runner Kids, J100\ncategories: Kids shoes, shoes/kids\nfacets: Shoes > Kids");
+$needs("products: Trail Runner Kids, J100\ncategories: Kids shoes, shoes/kids, Shoes > Kids");
 [$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
-check('verify: whole values of name, key, category name and path, and a product value as facet are covered', $code === 0 && str_contains($out, '5 covered'));
+check('verify: whole values of name, key, category name and path, and a product breadcrumb are covered', $code === 0 && str_contains($out, '5 covered'));
 $needs("products: Trail Runner Kids\n**categories:** Hiking boots");
 [$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
 check('verify: a bold key `**categories:**` is read and its item checked', $code === 1 && str_contains($out, 'uncovered category (beat B1): Hiking boots'));
@@ -369,6 +369,37 @@ check('verify: an image need whose what differs from the selected file is uncove
 file_put_contents($vCwd . '/.ai-dev/demo-prep.md', "## Needs\n### B1: x\nproducts: Trail Runner Kids\n");
 [$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
 check('verify: the beat id without a trailing colon', $code === 0 && is_file($hv . '/out/coverage-check.txt'));
+
+// the harvest output as the run writes it: master, variant, breadcrumb, sizes; products.csv key = master-variant
+$rh = $tmp . '/verify-real';
+@mkdir($rh . '/out', 0777, true);
+file_put_contents($rh . '/out/products.json', json_encode([['master' => 'J100', 'variant' => 'navy', 'name' => 'Hero Jacket', 'colourName' => 'Navy', 'breadcrumb' => ['Women', 'Jackets'], 'details' => ['Material' => 'Wool'], 'currency' => 'EUR', 'sizes' => [['key' => 'J100-navy-S', 'size' => 'S']], 'images' => [['label' => 'Lifestyle', 'role' => 'action']]]]));
+file_put_contents($rh . '/out/products.csv', "key,master,variant,name\nJ100-navy,J100,navy,Hero Jacket\n");
+file_put_contents($rh . '/out/categories.json', '[["Women","Jackets"],["Men","Jackets"]]');
+$cases = [
+    'before phase 5 (names)' => "story: Anna buys a jacket\nproducts: Hero Jacket\ncategories: Jackets\nfacets: Navy, S, Wool",
+    'after phase 5 (SKUs, keys, paths)' => "actor: anna@acme.example\nproducts: J100, J100-navy\ncategories: Women > Jackets, women/jackets",
+    'prose lines around the key lines' => "Important: show the cart first\nSource: https://shop.example.test/p/J100\nproducts: Hero Jacket",
+];
+foreach ($cases as $name => $body) {
+    $needs($body);
+    [$code, $out] = run($vCwd, ['verify', '--root', $rh], null);
+    check("verify, harvest as written by the run: {$name} -> exit 0", $code === 0 && str_contains($out, '0 uncovered') && !str_contains($out, 'not read'));
+}
+foreach (['facets: Lifestyle' => 'an image label as facet', 'facets: EUR' => 'the currency as facet', 'products: J100-navy-S' => 'a size key as product'] as $body => $name) {
+    $needs($body);
+    [$code] = run($vCwd, ['verify', '--root', $rh], null);
+    check("verify: {$name} is not covered", $code === 1);
+}
+$needs("products: Hero Jacket\nproduct list: Hero Coat");
+[$code, $out] = run($vCwd, ['verify', '--root', $rh], null);
+check('verify: a near miss of a read key is named', $code === 1 && str_contains($out, '`product list:` is not read'));
+foreach (["- B1 needs Hiking boots — the source has none; options: …", "Hiking boots: the source has none", "- Hiking boots: none; 1. drop 2. change 3. state"] as $line) {
+    file_put_contents($rh . '/README.md', "# Harvest\n\n## Gaps\n{$line}\n");
+    $needs('products: Hiking boots');
+    [$code, $out] = run($vCwd, ['verify', '--root', $rh], null);
+    check('verify: gap line form "' . mb_substr($line, 0, 30) . '…" is on the gap list', $code === 0 && str_contains($out, '1 on the gap list'));
+}
 
 echo "the script itself\n";
 $script = (string) file_get_contents(SCRIPT_DIR . '/harvest.php');

@@ -78,13 +78,17 @@ select  copies one editorial file to out/editorial/selected/<NN-slug>/<what>_<W>
 verify  reads the needs list (`## Needs` of --needs, default .ai-dev/demo-prep.md: each `### <id>`
         beat with `products:`, `categories:`, `facets:`, `blocks:`/`strings:` and `imagery:` lines,
         also bold or as list items, items split on `,` and `;`). An item is covered when it equals,
-        in lower case with letters and digits only: for a product the name, title, key or SKU of a
-        record of out/products.json; for a category a name, key, title or path of out/categories.json;
-        for a facet a value of a product record; for a block a phrase of whole words in a product,
+        in lower case with letters and digits only: for a product the name, title, key, SKU or master
+        of a record of out/products.json, its master-variant, or a key or SKU of products.csv; for a
+        category a name, key, title or path (joined with `>` or `/`) of out/categories.json or of a
+        product breadcrumb; for a facet a colour, size, detail, brand or material value of a product
+        record; for a block a phrase of whole words in a product,
         category or manifest value; for an image its "what" (without a ratio such as 16:9 or a size
         such as 1600x900) equal to the what of a selected file (<what>_<W>x<H>), a selected folder
         (<NN>-<what>) or a manifest file. Else the item is on the gap list when it equals the name of
-        a line of the README `## Gaps` section (any case; the text before the first `:`). Prints the
+        a line of the README `## Gaps` section (any case): the text before the first `:` or dash, or
+        the item of `<id> needs <item> — …`. A `key:` line that is not read is named only when the key
+        looks like a read key (`product list:`, `categorie:`); other prose lines are ignored. Prints the
         counts, the first uncovered items and each `key:` line of a beat that is not read; the full
         list is out/coverage-check.txt. Exit 0 every item covered or on the gap list and every key
         line read, 1 uncovered items or a key line not read, 2 no needs list, no items or no out/ folder.
@@ -1281,6 +1285,12 @@ function hv_flat(string $text): string
     return trim((string) preg_replace('/[^a-z0-9]+/', ' ', mb_strtolower($text)));
 }
 
+/** Fields of a product record that name the product (after phase 5 the needs list names the import's SKUs and keys; `master`-`variant` is the key of products.csv). */
+const HV_PRODUCT_FIELDS = ['name', 'title', 'key', 'sku', 'abstractSku', 'abstract_sku', 'concreteSku', 'concrete_sku', 'master', 'id'];
+
+/** Fields of a product record that hold facet values (plus sizes[].size). */
+const HV_FACET_FIELDS = ['colourname', 'colorname', 'colour', 'color', 'colourcode', 'size', 'details', 'brand', 'material', 'attributes'];
+
 /** Keys of a needs-list line that are read as items, singular forms included. */
 const HV_NEED_KINDS = ['products' => 'product', 'product' => 'product', 'categories' => 'category', 'category' => 'category', 'facets' => 'facet', 'facet' => 'facet', 'blocks' => 'block', 'block' => 'block', 'strings' => 'block', 'string' => 'block', 'imagery' => 'image', 'image' => 'image', 'images' => 'image'];
 
@@ -1315,7 +1325,7 @@ function hv_needs_items(string $markdown): array
         }
         $key = strtolower(trim($m[1]));
         if (!isset(HV_NEED_KINDS[$key])) {
-            if (!in_array($key, HV_NEED_OTHER_KEYS, true) && !str_contains($key, ' ')) {
+            if (hv_near_key($key)) {
                 $unread[] = "beat {$beat}: `{$key}:` is not read (keys read: products, categories, facets, blocks, strings, imagery)";
             }
             continue;
@@ -1331,6 +1341,20 @@ function hv_needs_items(string $markdown): array
     }
 
     return ['items' => $items, 'unread' => $unread];
+}
+
+/** A key that is not read but looks like a read key: a word of it is a read key or one or two letters from one. */
+function hv_near_key(string $key): bool
+{
+    foreach (preg_split('/[\s_]+/', $key) ?: [] as $word) {
+        foreach (array_keys(HV_NEED_KINDS) as $kind) {
+            if ($word === $kind || (strlen($word) >= 4 && levenshtein($word, $kind) <= 2)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 /**
@@ -1372,15 +1396,51 @@ function hv_image_what(string $name): string
  */
 function hv_candidates(string $root): array
 {
-    $products = hv_values(json_decode((string) @file_get_contents("{$root}/out/products.json"), true));
-    $categories = hv_values(json_decode((string) @file_get_contents("{$root}/out/categories.json"), true));
-    $nameFields = ['name', 'title', 'key', 'sku', 'abstractsku', 'abstract_sku', 'concretesku', 'concrete_sku', 'id'];
+    $records = json_decode((string) @file_get_contents("{$root}/out/products.json"), true);
+    $records = is_array($records) ? array_values(array_filter($records, 'is_array')) : [];
+    $categoryTree = json_decode((string) @file_get_contents("{$root}/out/categories.json"), true);
+    $categories = hv_values($categoryTree);
+    $flat = static fn (array $l): array => array_map(static fn ($v): string => hv_flat((string) $v), $l);
+    $product = [];
+    $facet = [];
+    foreach ($records as $record) {
+        foreach (HV_PRODUCT_FIELDS as $field) {
+            is_scalar($record[$field] ?? null) && $product[] = (string) $record[$field];
+        }
+        if (is_scalar($record['master'] ?? null) && is_scalar($record['variant'] ?? null)) {
+            $product[] = $record['master'] . '-' . $record['variant'];
+        }
+        foreach ($record as $field => $value) {
+            if (in_array(strtolower((string) $field), HV_FACET_FIELDS, true)) {
+                $facet = array_merge($facet, array_column(hv_values($value), 1));
+            }
+        }
+        foreach ((array) ($record['sizes'] ?? []) as $size) {
+            is_array($size) && is_scalar($size['size'] ?? null) && $facet[] = (string) $size['size'];
+        }
+        foreach (['breadcrumb', 'categoryPath', 'category_path'] as $field) {
+            $path = $record[$field] ?? null;
+            is_array($path) && $categories[] = ['path', implode(' > ', array_filter($path, 'is_scalar'))];
+            is_string($path) && $categories[] = ['path', $path];
+        }
+    }
+    foreach (hv_read_csv("{$root}/out/products.csv") as $row) {
+        foreach (['key', 'sku', 'master'] as $field) {
+            ($row[$field] ?? '') !== '' && $product[] = $row[$field];
+        }
+    }
+    foreach (is_array($categoryTree) ? $categoryTree : [] as $entry) {
+        if (is_array($entry) && array_is_list($entry) && array_filter($entry, 'is_string') === $entry) {
+            $categories[] = ['path', implode(' > ', $entry)];
+        }
+    }
+    $nameFields = ['name', 'title', 'key', 'sku', 'id'];
     $pick = static fn (array $values, array $fields): array => array_map(static fn (array $v): string => hv_flat($v[1]), array_values(array_filter($values, static fn (array $v): bool => in_array(strtolower($v[0]), $fields, true))));
     $c = [
-        'product' => $pick($products, $nameFields),
+        'product' => $flat($product),
         'category' => array_merge($pick($categories, array_merge($nameFields, ['path', ''])), array_map(static fn (array $v): string => hv_flat(str_replace('/', ' ', $v[1])), array_filter($categories, static fn (array $v): bool => strtolower($v[0]) === 'path'))),
-        'facet' => array_map(static fn (array $v): string => hv_flat($v[1]), $products),
-        'block' => array_map(static fn (array $v): string => ' ' . hv_flat($v[1]) . ' ', array_merge($products, $categories)),
+        'facet' => $flat($facet),
+        'block' => array_map(static fn (array $v): string => ' ' . hv_flat($v[1]) . ' ', array_merge(hv_values($records), $categories)),
         'image' => [],
     ];
     foreach (hv_read_csv("{$root}/out/editorial/manifest.csv") as $row) {
@@ -1426,10 +1486,12 @@ function hv_gap_names(string $readme): array
     }
     $names = [];
     foreach (preg_split('/\R/', $m[1]) ?: [] as $line) {
-        if (!preg_match('/^\s*[-*+]\s+(.+)$/', $line, $l)) {
+        $line = trim((string) preg_replace('/^\s*[-*+]\s+/', '', $line));
+        if ($line === '' || str_starts_with($line, '<!--')) {
             continue;
         }
-        $name = str_contains($l[1], ':') ? substr($l[1], 0, (int) strpos($l[1], ':')) : $l[1];
+        // `<item>: <what the source has>; <options>` (SKILL §5), or `<id> needs <item> — <what the source has>`.
+        $name = preg_match('/^\S+\s+needs\s+(.+?)\s*(?:[—–:;]|\s-\s|$)/u', $line, $n) ? $n[1] : (string) preg_split('/\s*(?:[:—–]|\s-\s)/u', $line, 2)[0];
         foreach (preg_split('/[,;]/', $name) ?: [] as $part) {
             $part = hv_flat($part);
             $part !== '' && $names[] = $part;
