@@ -143,6 +143,14 @@ function spryker_upgrade_read_project_namespaces(string $code): array
             $append = true;
             $j += 2;
         }
+        // The list passed to a function (array_unshift, array_push, array_splice, unset, by reference) cannot be evaluated.
+        for ($k = $i - 1; $k >= 0 && $text($tokens[$k]) !== '['; $k--) {
+        }
+        $before = $text($tokens[$k - 2] ?? '');
+        if (in_array($before, ['(', ',', '&'], true)) {
+            $result['uncertain'] = "line {$line}: PROJECT_NAMESPACES passed to a function";
+            continue;
+        }
         if ($text($tokens[$j] ?? '') !== '=') {
             // A read (for example `$config[...PROJECT_NAMESPACES] ?? []`) is no assignment; other operators are uncertain.
             $op = $text($tokens[$j] ?? '');
@@ -301,6 +309,9 @@ function spryker_upgrade_class_refs(string $code): array
         $kind = $token[0];
         if ((defined('T_NAME_FULLY_QUALIFIED') && $kind === T_NAME_FULLY_QUALIFIED) || (defined('T_NAME_QUALIFIED') && $kind === T_NAME_QUALIFIED)) {
             $refs[] = strtolower(spryker_upgrade_resolve_class($token[1], $uses, $namespace));
+        } elseif ($kind === T_CONSTANT_ENCAPSED_STRING && preg_match('/^[\'"]\\\\{0,2}((?:[A-Za-z_]\w*\\\\{1,2})+[A-Za-z_]\w*)[\'"]$/', $token[1], $str)) {
+            // A full class name in a string (`new $class()`, `$class::create()`).
+            $refs[] = strtolower((string)preg_replace('/\\\\+/', '\\', $str[1]));
         } elseif ($kind === T_STRING && isset($uses[strtolower($token[1])])) {
             $refs[] = strtolower($uses[strtolower($token[1])]);
         } elseif ($kind === T_STRING && $namespace !== '' && spryker_upgrade_class_position($tokens, $index)) {

@@ -12,9 +12,9 @@
  *   - each of the 12 section headings starts with its name (after an optional number);
  *   - the section "Versions moved" has the line `Majors: <N>`; no lock-diff-report.json is a problem;
  *   - the red tests are the lines of failing-tests-baseline.txt, each written in the report as a whole name;
- *   - the section "What is proven and what is not" says of each unproven check that it did not run,
- *     in a fixed form: `<label>: not run`, `Not run: <label>, ...`, or a heading `<label>` with
- *     `not run` at the start of the next line (also `did not run`, `not proven`).
+ *   - the section "What is proven and what is not" holds one line `- not-run: <id> — <reason>` for
+ *     each check that `unproven` lists (it prints the lines); the set of ids must be equal: a
+ *     missing id, an extra id, an unknown id or an id of a check that ran is a problem.
  * Handover: issue ids, `<where>` values and fix ids match as whole tokens; a finding status is one of
  * the five statuses (free text only for the area `unused code`); a release step is `verified` or `not needed`.
  *
@@ -33,47 +33,47 @@ const CUR_SECTIONS = [
     'Pending DB migrations' => 'pending (?:db|database) migrations', 'Features' => '(?:new )?features', 'Performance fixes' => 'performance fixes',
     'What is proven' => 'what is proven',
 ];
-/** the marker that says a check did not run; it counts only at a fixed position (see cur_named_not_run) */
-const CUR_NOT_RUN = '(?:not run|did not run|not proven)';
+/** A line of section 12 that names a check without evidence: `- not-run: <id> — <reason>`. Only these lines count. */
+const CUR_NOT_RUN_LINE = '/^\s*[-*]\s+`?not-run:\s*([a-z0-9-]+)`?(?=$|\s|[.,;:—–])/m';
 const CUR_FINDING_STATUSES = [
     'Current behavior covered by a test', 'Current behavior partly covered by a test',
     'Current behavior not covered by a test', 'Fixed in the tests pull request', 'Fixed in the upgrade pull request',
 ];
-/** evidence file => [label, pattern that finds the matrix rows] */
+/** evidence file => [id, label, pattern that finds the matrix rows] */
 const CUR_EVIDENCE = [
-    'backoffice-smoke-report.json' => ['Back Office crawl', 'backoffice-smoke'],
-    'storage-search-counts-report.json' => ['Publish check', 'storage-search-counts'],
-    'codecept-final.txt' => ['Final test run', 'codecept'],
-    'verifier-report.md' => ['Verifier', 'Pure behavior change'],
-    'tool-runs-final.json' => ['Static checks after the upgrade', 'PHPStan'],
-    'security-fixes.md' => ['Security fixes', 'security'],
+    'backoffice-smoke-report.json' => ['backoffice-crawl', 'Back Office crawl', 'backoffice-smoke'],
+    'storage-search-counts-report.json' => ['publish-check', 'Publish check', 'storage-search-counts'],
+    'codecept-final.txt' => ['final-tests', 'Final test run', 'codecept'],
+    'verifier-report.md' => ['verifier', 'Verifier', 'Pure behavior change'],
+    'tool-runs-final.json' => ['static-checks', 'Static checks after the upgrade', 'PHPStan'],
+    'security-fixes.md' => ['security-fixes', 'Security fixes', 'security'],
 ];
 
-/** @return list<array{label: string, why: string, rows: list<string>}> */
+/** @return list<array{id: string, label: string, why: string, rows: list<string>}> */
 function cur_unproven(string $stateDir, string $matrixFile): array
 {
     $missing = [];
-    foreach (CUR_EVIDENCE as $file => [$label, $pattern]) {
+    foreach (CUR_EVIDENCE as $file => [$id, $label, $pattern]) {
         if (!is_file($stateDir . '/' . $file)) {
-            $missing[] = [$label, $file . ' is missing', $pattern];
+            $missing[] = [$id, $label, $file . ' is missing', $pattern];
         }
     }
     $fixes = is_file($stateDir . '/performance-fixes.json') ? json_decode((string)file_get_contents($stateDir . '/performance-fixes.json'), true) : null;
     if (!is_array($fixes)) {
-        $missing[] = ['Performance fixes', 'performance-fixes.json is missing', 'check-performance'];
+        $missing[] = ['performance-fixes', 'Performance fixes', 'performance-fixes.json is missing', 'check-performance'];
     } elseif (str_contains((string)json_encode($fixes), '"not-checked"')) {
-        $missing[] = ['Performance fixes', 'a page is not-checked', 'check-performance'];
+        $missing[] = ['performance-fixes', 'Performance fixes', 'a page is not-checked', 'check-performance'];
     }
     $matrix = is_file($matrixFile) ? (file($matrixFile, FILE_IGNORE_NEW_LINES) ?: []) : [];
     $result = [];
-    foreach ($missing as [$label, $why, $pattern]) {
+    foreach ($missing as [$id, $label, $why, $pattern]) {
         $rows = [];
         foreach ($matrix as $line) {
             if (preg_match('/^\|\s*(\d+)\s*\|/', $line, $m) && stripos($line, $pattern) !== false) {
                 $rows[] = $m[1];
             }
         }
-        $result[] = ['label' => $label, 'why' => $why, 'rows' => $rows];
+        $result[] = ['id' => $id, 'label' => $label, 'why' => $why, 'rows' => $rows];
     }
 
     return $result;
@@ -138,45 +138,31 @@ function cur_developer(string $text, string $stateDir, string $matrixFile): arra
         }
     }
     $proven = (string)cur_section_body($text, CUR_SECTIONS['What is proven']);
+    // The set of ids on `- not-run: <id>` lines of section 12 must equal the set of checks without
+    // evidence in the state files. No other text decides it.
+    $expected = [];
     foreach (cur_unproven($stateDir, $matrixFile) as $check) {
-        if (!cur_named_not_run($proven, $check['label'])) {
-            $problems[] = 'unproven check not named as not run in "What is proven": ' . $check['label'] . ' (' . $check['why'] . ')';
+        $expected[$check['id']] = $check;
+    }
+    $known = array_merge(array_column(CUR_EVIDENCE, 0), ['performance-fixes']);
+    preg_match_all(CUR_NOT_RUN_LINE, $proven, $found);
+    $named = array_count_values($found[1]);
+    foreach ($expected as $id => $check) {
+        if (!isset($named[$id])) {
+            $problems[] = "not-run line missing in \"What is proven\": - not-run: {$id} — {$check['label']} ({$check['why']})";
+        }
+    }
+    foreach ($named as $id => $count) {
+        if (!in_array($id, $known, true)) {
+            $problems[] = "unknown id on a not-run line: {$id} (ids: " . implode(', ', $known) . ')';
+        } elseif (!isset($expected[$id])) {
+            $problems[] = "not-run line for a check that ran (its evidence file exists): {$id}";
+        } elseif ($count > 1) {
+            $problems[] = "not-run line repeated: {$id}";
         }
     }
 
     return $problems;
-}
-
-/**
- * Whether section 12 says that the check did not run, in one of three fixed forms:
- *   `<label>: not run …` (the marker right after the label, `:` or a dash between them allowed);
- *   `Not run: …, <label>, …` (the marker at the start of the line, a list after it);
- *   a heading with the label, and the marker at the start of the next non-empty line.
- * Words such as "missing" or "skipped" elsewhere in a line do not count.
- */
-function cur_named_not_run(string $section, string $label): bool
-{
-    $lines = preg_split('/\r\n|\n|\r/', $section) ?: [];
-    $l = preg_quote($label, '/');
-    $lead = '^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__)?';
-    foreach ($lines as $i => $line) {
-        $line = str_replace(['**', '__'], '', $line);
-        if (preg_match('/(?<![\w])' . $l . '\s*(?:[:—–-]\s*|\s+)' . CUR_NOT_RUN . '\b/iu', $line)) {
-            return true;
-        }
-        if (preg_match('/' . $lead . CUR_NOT_RUN . '\s*:(.*)$/i', $line, $m) && preg_match('/(?<![\w])' . $l . '(?![\w])/i', $m[1])) {
-            return true;
-        }
-        if (preg_match('/^#{1,6}\s*(?:\d+[.)]\s*)?' . $l . '\s*$/i', trim($line))) {
-            for ($j = $i + 1; $j < count($lines) && trim($lines[$j]) === ''; $j++) {
-            }
-            if (isset($lines[$j]) && preg_match('/' . $lead . CUR_NOT_RUN . '\b/i', str_replace(['**', '__'], '', $lines[$j]))) {
-                return true;
-            }
-        }
-    }
-
-    return false;
 }
 
 /**
@@ -185,6 +171,7 @@ function cur_named_not_run(string $section, string $label): bool
  */
 function cur_has_token(string $text, string $needle): bool
 {
+    $needle = cur_plain_quotes($needle);
     $needle = trim((string)preg_replace('/\s+/u', ' ', $needle));
     if ($needle === '') {
         return false;
@@ -195,10 +182,16 @@ function cur_has_token(string $text, string $needle): bool
     return (bool)preg_match('/' . $before . preg_quote($needle, '/') . '(?![\w\/])/u', $text);
 }
 
+/** Typographic quotes and a no-break space compare as their plain forms. */
+function cur_plain_quotes(string $text): string
+{
+    return str_replace(['’', '‘', '‛', '“', '”', '„', "\u{00A0}"], ["'", "'", "'", '"', '"', '"', ' '], $text);
+}
+
 function cur_handover(string $text, string $stateDir): array
 {
     // A tag becomes a space, so that adjacent cells (`<td>a</td><td>b</td>`) do not join.
-    $text = html_entity_decode((string)preg_replace('/<[^>]*>/', ' ', $text), ENT_QUOTES | ENT_HTML5);
+    $text = cur_plain_quotes(html_entity_decode((string)preg_replace('/<[^>]*>/', ' ', $text), ENT_QUOTES | ENT_HTML5));
     $problems = [];
     foreach (spryker_upgrade_md_rows($stateDir . '/security-fixes.md') as $row) {
         if (!cur_has_token($text, $row[0])) {
@@ -248,10 +241,10 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
     if ($mode === 'unproven') {
         $lines = [];
         foreach (cur_unproven($stateDir, $matrix) as $c) {
-            $lines[] = $c['label'] . ' did not run (' . $c['why'] . '); matrix rows: ' . ($c['rows'] === [] ? 'none' : implode(', ', $c['rows']));
+            $lines[] = "- not-run: {$c['id']} — {$c['label']}: {$c['why']}; matrix rows: " . ($c['rows'] === [] ? 'none' : implode(', ', $c['rows']));
         }
         file_put_contents($stateDir . '/unproven.txt', implode("\n", $lines) . "\n");
-        echo $lines === [] ? "Unproven checks: none\n" : "Unproven checks: " . count($lines) . "\n  " . implode("\n  ", $lines) . "\n";
+        echo $lines === [] ? "Unproven checks: none\n" : "Unproven checks: " . count($lines) . " (paste these lines into section 12 \"What is proven and what is not\")\n" . implode("\n", $lines) . "\n";
         echo 'Detail: ' . spryker_upgrade_rel($stateDir . '/unproven.txt', $root) . "\n";
         exit($lines === [] ? 0 : 1);
     }

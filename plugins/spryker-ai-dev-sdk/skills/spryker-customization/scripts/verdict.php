@@ -8,7 +8,7 @@
  *
  * <report> defaults to .ai-dev/verifier-report.md. A verdict line starts at the line start:
  *   VERDICT <ac>: PASS|FAIL|BLOCKED [<one-line reason>]
- * The last line of an AC counts. --expect <N>: the ACs are numbered 1..N (`AC1` and `01` also mean
+ * `1`, `AC1` and `01` are one AC, and the last line of an AC counts. --expect <N>: the ACs are numbered 1..N (`AC1` and `01` also mean
  * AC 1), and each of 1..N must have a verdict; any other id is listed as unexpected. Without --expect a missing AC is not
  * detected. Values that look like a password or a token in a reason are printed as ***.
  *
@@ -56,7 +56,15 @@ function vd_check(string $file, ?int $expect): array
     if (!is_file($file)) {
         return [2, "Verifier report not found: {$file}\n"];
     }
-    $verdicts = vd_parse((string) file_get_contents($file));
+    // One AC per normalised id (`1`, `AC1`, `01`); the last line of an AC counts.
+    $verdicts = [];
+    if (preg_match_all('/^VERDICT\s+(\S+?):\s*(PASS|FAIL|BLOCKED)\b[ \t]*(.*)$/m', (string) file_get_contents($file), $m, PREG_SET_ORDER)) {
+        foreach ($m as $row) {
+            $id = vd_ac_number($row[1]);
+            unset($verdicts[$id]);
+            $verdicts[$id] = [$row[2], trim($row[3])];
+        }
+    }
     $red = array_filter($verdicts, static fn (array $v): bool => $v[0] !== 'PASS');
     $out = 'Verdicts: ' . count($verdicts) . ' AC(s), ' . (count($verdicts) - count($red)) . " PASS\n";
     foreach (array_slice($red, 0, 8, true) as $ac => [$verdict, $reason]) {

@@ -49,4 +49,8 @@ foreach (['AC prefix' => "VERDICT AC1: PASS a\nVERDICT AC2: PASS b\n", 'leading 
     check("--expect 2 accepts the ids written as '$case'", $code === 0);
 }
 
+file_put_contents($dir . '/r8.md', "VERDICT 1: FAIL x\nVERDICT AC1: PASS y\nVERDICT 2: PASS z\n");
+[$code, $out] = vd_check($dir . '/r8.md', 2);
+check('1 and AC1 are one AC; the later PASS counts', $code === 0 && str_contains($out, 'Verdicts: 2 AC(s), 2 PASS'));
+
 exit($failures === 0 ? 0 : 1);

@@ -270,9 +270,10 @@ proposes, as in the rows above. To pass on (`operator:`): `<page-c>-1`, …
   table holds at least the rows it held before on the same data.
 - Proven statically only: the modules outside pricing, cart and checkout (the developer declined
   tests there at gate #1).
-- Not run: each check that `check-upgrade-report.php unproven` lists, by its label, with its matrix
-  rows. Here: acceptance suites (no webdriver) — matrix #23 behaviour changes in the storefront remain
+- Not run: acceptance suites (no webdriver) — matrix #23 behaviour changes in the storefront remain
   unproven there; the verifier covered the pages listed in its report.
+- Checks without evidence: none (`check-upgrade-report.php unproven` printed no line). It prints one
+  line `- not-run: <id> — <reason>` for each such check, to paste here as it is.
 
 ## Open items
 

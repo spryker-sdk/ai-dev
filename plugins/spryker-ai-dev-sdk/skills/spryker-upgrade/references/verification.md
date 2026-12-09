@@ -258,9 +258,8 @@ shows the shape. Required sections:
 `php $UP/check-upgrade-report.php developer <report>` checks the report against the state files. It
 needs the 12 headings, each starting with its name above (a number before it is allowed); the line
 `Majors: <N>` in section 1 (`lock-diff-report.json` must exist); every line of
-`failing-tests-baseline.txt` written as a whole name; and, in section 12, the label of every check from
-`check-upgrade-report.php unproven` in one of these forms: `<label>: not run …`, `Not run: <label>,
-…`, or a heading `<label>` with `Not run …` on the next line ("did not run" and "not proven" also
-count). Exit 0: no problem. Exit 1: a problem; detail in `report-check.txt`. Exit 2: no report file.
+`failing-tests-baseline.txt` written as a whole name; and, in section 12, exactly the lines `- not-run: <id> — <reason>` that
+`check-upgrade-report.php unproven` prints (paste them). A missing, extra or unknown id is a problem;
+no other text of section 12 counts. Exit 0: no problem. Exit 1: a problem; detail in `report-check.txt`. Exit 2: no report file.
 
 Ask before committing; the pull requests to deliver are in SKILL.md § Phase 7.
