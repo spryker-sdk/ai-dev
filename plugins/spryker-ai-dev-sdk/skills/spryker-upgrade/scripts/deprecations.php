@@ -12,8 +12,11 @@
  * "registered" (the replacement is already named in a file of the old item), "shared" (another
  * item names the same replacement), "interface" (the vendor files of both classes list different
  * interfaces). Decisions of an earlier run stay.
- * verify: `apply` needs the old item gone from its files; `defer` and `keep` need it still there;
- * an item without a decision is a problem.
+ * verify: `apply` needs the full class name of the old item (a `use` line or `\\Fqcn`, not in a
+ * comment) gone from its files; `defer` and `keep` need it still there; an item without a decision is
+ * a problem. An item without `usedIn` files (a project plugin to port) is listed as not checked.
+ * table refuses a report without either key or with an entry that lacks a field; decide refuses a
+ * blank reason; verify without deprecations.json is exit 2.
  *
  * Exit codes: 0 ok, 1 verify found problems or an item has no decision, 2 usage error or no input.
  */
@@ -54,6 +57,14 @@ function dep_save(string $stateDir, array $data): void
     file_put_contents($stateDir . '/' . DEP_FILE, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
 }
 
+/** Whether the code names the class by its full name (a `use` line or `\\Fqcn`); comments do not count. */
+function dep_names_class(string $code, string $fqcn): bool
+{
+    $code = (string)preg_replace(['~/\*.*?\*/~s', '~(?<![:"\'])//[^\n]*~', '~^\s*#[^\n]*~m'], '', $code);
+
+    return (bool)preg_match('/(?<![\w\\\\])\\\\?' . preg_quote(ltrim($fqcn, '\\'), '/') . '(?![\w\\\\])/', $code);
+}
+
 function dep_text(string $root, string $file): string
 {
     return is_file($root . '/' . $file) ? (string)file_get_contents($root . '/' . $file) : '';
@@ -69,6 +80,10 @@ if ($mode === '--help' || $mode === '-h' || !in_array($mode, ['table', 'decide',
     exit($mode === '--help' ? 0 : 2);
 }
 $root = spryker_upgrade_project_root();
+if ($mode !== 'table' && !is_file(spryker_upgrade_state_path($root) . '/' . DEP_FILE)) {
+    fwrite(STDERR, DEP_FILE . " not found. Run deprecations.php table first.\n");
+    exit(2);
+}
 $stateDir = spryker_upgrade_state_dir($root);
 $data = dep_load($stateDir);
 
@@ -78,20 +93,36 @@ if ($mode === 'table') {
         fwrite(STDERR, "plugin-usage-report.json not found. Run check-plugin-usage.php first.\n");
         exit(2);
     }
+    if (!is_array($report['deprecated'] ?? null) && !is_array($report['projectPluginsNeedingPorting'] ?? null)) {
+        fwrite(STDERR, "plugin-usage-report.json has neither \"deprecated\" nor \"projectPluginsNeedingPorting\". Run check-plugin-usage.php again.\n");
+        exit(2);
+    }
+    foreach ((array)($report['deprecated'] ?? []) as $i => $d) {
+        if (!is_string($d['plugin'] ?? null) || !is_array($d['usedIn'] ?? null) || !is_string($d['note'] ?? null)) {
+            fwrite(STDERR, "plugin-usage-report.json: deprecated entry $i needs \"plugin\", \"usedIn\" (a list) and \"note\".\n");
+            exit(2);
+        }
+    }
+    foreach ((array)($report['projectPluginsNeedingPorting'] ?? []) as $i => $p) {
+        if (!is_string($p['projectPlugin'] ?? null)) {
+            fwrite(STDERR, "plugin-usage-report.json: projectPluginsNeedingPorting entry $i needs \"projectPlugin\".\n");
+            exit(2);
+        }
+    }
     $items = [];
     foreach ((array)($report['deprecated'] ?? []) as $d) {
         $replacement = preg_match('/\\\\?[A-Z][A-Za-z0-9]*(?:\\\\[A-Z][A-Za-z0-9]*)+/', (string)$d['note'], $m) ? ltrim($m[0], '\\') : '';
         $items[$d['plugin']] = ['replacement' => $replacement, 'usedIn' => $d['usedIn'], 'note' => $d['note']];
     }
     foreach ((array)($report['projectPluginsNeedingPorting'] ?? []) as $p) {
-        $items[$p['projectPlugin']] = ['replacement' => '', 'usedIn' => [], 'note' => $p['reason']];
+        $items[$p['projectPlugin']] = ['replacement' => '', 'usedIn' => [], 'note' => (string)($p['reason'] ?? ''), 'porting' => true];
     }
     $successors = array_count_values(array_filter(array_column($items, 'replacement')));
     $lines = ['| Item | Where it is used | Replacement | Flags | Difference | Possible consequences | Recommendation |', '|---|---|---|---|---|---|---|'];
     foreach ($items as $name => &$item) {
         $flags = [];
         $text = implode("\n", array_map(static fn (string $f): string => dep_text($root, $f), $item['usedIn']));
-        if ($item['replacement'] !== '' && str_contains($text, dep_short($item['replacement']))) {
+        if ($item['replacement'] !== '' && dep_names_class($text, $item['replacement'])) {
             $flags[] = 'registered';
         }
         if ($item['replacement'] !== '' && $successors[$item['replacement']] > 1) {
@@ -119,7 +150,7 @@ if ($mode === 'decide') {
     $item = $argv[2] ?? '';
     $decision = $argv[3] ?? '';
     $reasonAt = array_search('--reason', $argv, true);
-    $reason = $reasonAt === false ? '' : (string)($argv[$reasonAt + 1] ?? '');
+    $reason = $reasonAt === false ? '' : trim((string)($argv[$reasonAt + 1] ?? ''));
     if (!isset($data['items'][$item]) || !in_array($decision, ['apply', 'defer', 'keep'], true) || $reason === '') {
         fwrite(STDERR, "Usage: deprecations.php decide <item from the table> apply|defer|keep --reason <text>\n");
         exit(2);
@@ -132,9 +163,14 @@ if ($mode === 'decide') {
 }
 
 $problems = [];
+$notChecked = [];
 foreach ($data['items'] as $name => $item) {
     $text = implode("\n", array_map(static fn (string $f): string => dep_text($root, $f), (array)($item['usedIn'] ?? [])));
-    $wired = $item['usedIn'] !== [] && str_contains($text, dep_short($name));
+    $wired = $item['usedIn'] !== [] && dep_names_class($text, $name);
+    if (($item['decision'] ?? null) !== null && $item['usedIn'] === []) {
+        $notChecked[] = $name;
+        continue;
+    }
     switch ($item['decision'] ?? null) {
         case null:
             $problems[] = "$name has no decision";
@@ -149,5 +185,8 @@ foreach ($data['items'] as $name => $item) {
                 $problems[] = "$name is {$item['decision']} but no longer in " . implode(', ', $item['usedIn']);
             }
     }
+}
+foreach ($notChecked as $name) {
+    echo "Not checked against the code (no usedIn file; a project plugin to port): $name\n";
 }
 exit(spryker_upgrade_verdict('Deprecation decisions', $problems, $stateDir . '/deprecations-verify.txt', $root, count($data['items'])));
