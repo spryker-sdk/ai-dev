@@ -9,8 +9,11 @@
  * them, so the comparison is repeatable and every difference is named.
  *
  * Per database table: the row count and a hash of the rows, with identifiers and timestamps left
- * out (columns `id_*`, `fk_*`, `*_at`, `uuid`, `key` of storage tables, and the same keys inside JSON
- * values), so that the same data imported in another order or under other ids compares equal. Per
+ * out (columns `id_*`, `*_at`, `uuid`, `key` of `*_storage` and `*_search` tables, and the same keys
+ * inside JSON values), so that the same data imported in another order or under other ids compares
+ * equal. A relation column `fk_<name>` is compared by the content of the row it points to (the row of
+ * the table with the column `id_<name>`, without its own ids), so a product moved to another category
+ * is a difference; an `fk_*` column whose table is not found is left out. Per
  * search index: the document count and a hash of the mappings and settings (creation date, uuid,
  * version and name left out). Per key-value storage (Redis): the number of keys for each key prefix
  * (the first two segments, so the ids in the keys do not matter); SPRYKER_KEY_VALUE_STORE_HOST,
@@ -33,14 +36,16 @@
  * SPRYKER_SEARCH_PORT for the search engine (left out when not set). --dsn, --user and
  * --password-env override the database settings.
  *
- * Exit: --dump 0 written, 2 usage or connection error. --compare 0 equal, 1 differences (listed),
- * 2 usage.
+ * Exit: --dump 0 written, 2 usage, a label that is not [A-Za-z0-9_.-]+, a connection error, a
+ * configured search or key-value host that does not answer (or refuses AUTH), or a failed write.
+ * --compare 0 equal, 1 differences (listed), 2 usage, a dump without tables, or the same file twice.
  */
 
 declare(strict_types=1);
 
 const DS_SKIP_TABLES = '/^(propel_migration|spy_queue_process|spy_.*_lock|spy_oauth_(access|refresh)_token|spy_session.*|spy_event_behavior_entity_change|spy_.*_log|spy_customer_session|spy_.*_history_log)$/';
-const DS_SKIP_COLUMN = '/^(id_.*|fk_.*|.*_at|uuid|key|created|updated|reference)$/';
+const DS_SKIP_COLUMN = '/^(id_.*|.*_at|uuid|created|updated|reference)$/';
+const DS_PUBLISH_TABLE = '/_(storage|search)$/';
 const DS_SKIP_JSON_KEY = '/^(id|uuid|fk.*|id[A-Z_].*|.*Id|.*_id|.*At|.*_at|_timestamp|key)$/';
 
 function ds_strip_json(mixed $value): mixed
@@ -69,12 +74,20 @@ function ds_strip_json(mixed $value): mixed
 /**
  * The row as compared: identifier and timestamp columns removed, JSON values normalised the same way.
  */
-function ds_normalise_row(array $row): string
+function ds_normalise_row(array $row, string $table = '', array $references = []): string
 {
     $clean = [];
     foreach ($row as $column => $value) {
-        if (preg_match(DS_SKIP_COLUMN, (string)$column)) {
+        $column = (string)$column;
+        if (preg_match(DS_SKIP_COLUMN, $column) || ($column === 'key' && preg_match(DS_PUBLISH_TABLE, $table))) {
             continue;
+        }
+        if (str_starts_with($column, 'fk_')) {
+            $target = 'id_' . substr($column, 3);
+            if (!isset($references[$target])) {
+                continue;
+            }
+            $value = $value === null ? null : bin2hex($references[$target][(string)$value] ?? 'missing');
         }
         if (is_string($value) && $value !== '' && ($value[0] === '{' || $value[0] === '[')) {
             $decoded = json_decode($value, true);
@@ -100,16 +113,28 @@ function ds_dump_tables(PDO $pdo, string $engine): array
         default => $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN),
     };
     sort($tables);
+    $tables = array_values(array_filter($tables, static fn ($table): bool => !preg_match(DS_SKIP_TABLES, (string)$table)));
+    $quote = static fn (string $table): string => $engine === 'mysql' ? '`' . $table . '`' : '"' . $table . '"';
+    // First pass: for each table that has its own `id_<table without spy_>` column, the content of
+    // each row (ids and relations left out), so that `fk_<name>` compares by content, not by id.
+    $references = [];
+    foreach ($tables as $table) {
+        $idColumn = 'id_' . preg_replace('/^spy_/', '', (string)$table);
+        $statement = $pdo->query('SELECT * FROM ' . $quote((string)$table));
+        while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
+            if (!array_key_exists($idColumn, $row)) {
+                break;
+            }
+            $own = array_filter($row, static fn ($c): bool => !str_starts_with((string)$c, 'fk_'), ARRAY_FILTER_USE_KEY);
+            $references[$idColumn][(string)$row[$idColumn]] = md5(ds_normalise_row($own, (string)$table), true);
+        }
+    }
     $result = [];
     foreach ($tables as $table) {
-        if (preg_match(DS_SKIP_TABLES, (string)$table)) {
-            continue;
-        }
-        $quoted = $engine === 'mysql' ? '`' . $table . '`' : '"' . $table . '"';
         $hashes = [];
-        $statement = $pdo->query('SELECT * FROM ' . $quoted);
+        $statement = $pdo->query('SELECT * FROM ' . $quote((string)$table));
         while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
-            $hashes[] = md5(ds_normalise_row($row));
+            $hashes[] = md5(ds_normalise_row($row, (string)$table, $references));
         }
         sort($hashes);
         $result[(string)$table] = ['rows' => count($hashes), 'hash' => md5(implode('', $hashes))];
@@ -121,25 +146,39 @@ function ds_dump_tables(PDO $pdo, string $engine): array
 function ds_http_get(string $url): ?string
 {
     $body = @file_get_contents($url, false, stream_context_create(['http' => ['timeout' => 20, 'ignore_errors' => true]]));
+    if ($body === false) {
+        return null;
+    }
+    // An HTTP error status is no answer.
+    foreach ($http_response_header ?? [] as $header) {
+        if (preg_match('~^HTTP/\S+\s+(\d{3})~', $header, $m) && (int)$m[1] >= 400) {
+            return null;
+        }
+    }
 
-    return $body === false ? null : $body;
+    return $body;
 }
 
 /**
  * @param (callable(string): ?string)|null $get replaceable probe: url => response body
  *
- * @return array<string, int> index => document count; empty when no search engine is configured
+ * @return array<string, int>|null index => document count; empty when no search engine is configured,
+ *                                  null when the configured host gives no list of indices
  */
-function ds_dump_search(array $env, ?callable $get = null): array
+function ds_dump_search(array $env, ?callable $get = null): ?array
 {
     $host = $env['SPRYKER_SEARCH_HOST'] ?? '';
     if ($host === '') {
         return [];
     }
-    $get ??= ds_http_get;
-    $indices = json_decode((string)$get(sprintf('http://%s:%s/_cat/indices?format=json', $host, $env['SPRYKER_SEARCH_PORT'] ?? '9200')), true);
+    $get ??= 'ds_http_get';
+    $body = $get(sprintf('http://%s:%s/_cat/indices?format=json', $host, $env['SPRYKER_SEARCH_PORT'] ?? '9200'));
+    $indices = $body === null ? null : json_decode($body, true);
+    if (!is_array($indices) || !array_is_list($indices)) {
+        return null;
+    }
     $counts = [];
-    foreach (is_array($indices) ? $indices : [] as $index) {
+    foreach ($indices as $index) {
         if (isset($index['index']) && !str_starts_with((string)$index['index'], '.')) {
             $counts[(string)$index['index']] = (int)($index['docs.count'] ?? 0);
         }
@@ -158,7 +197,7 @@ function ds_dump_search(array $env, ?callable $get = null): array
  */
 function ds_dump_search_schema(array $env, array $indexNames, ?callable $get = null): array
 {
-    $get ??= ds_http_get;
+    $get ??= 'ds_http_get';
     $base = sprintf('http://%s:%s/', $env['SPRYKER_SEARCH_HOST'] ?? '', $env['SPRYKER_SEARCH_PORT'] ?? '9200');
     $drop = ['creation_date', 'uuid', 'version', 'provided_name'];
     $result = [];
@@ -197,15 +236,18 @@ function ds_strip_keys(mixed $value, array $drop): mixed
  *
  * @param (callable(): list<string>)|null $keys replaceable probe returning all key names
  *
- * @return array<string, int>
+ * @return array<string, int>|null null when the configured host does not answer or refuses AUTH
  */
-function ds_dump_redis(array $env, ?callable $keys = null): array
+function ds_dump_redis(array $env, ?callable $keys = null): ?array
 {
     $host = $env['SPRYKER_KEY_VALUE_STORE_HOST'] ?? '';
     if ($keys === null && $host === '') {
         return [];
     }
     $names = $keys !== null ? $keys() : ds_redis_scan($host, (int)($env['SPRYKER_KEY_VALUE_STORE_PORT'] ?? 6379), $env['SPRYKER_KEY_VALUE_STORE_PASSWORD'] ?? '');
+    if ($names === null) {
+        return null;
+    }
     $counts = [];
     foreach ($names as $name) {
         $prefix = implode(':', array_slice(explode(':', $name), 0, 2));
@@ -217,14 +259,15 @@ function ds_dump_redis(array $env, ?callable $keys = null): array
 }
 
 /**
- * @return list<string>
+ * @return list<string>|null null when the host does not answer, refuses AUTH or gives an error
  */
-function ds_redis_scan(string $host, int $port, string $password): array
+function ds_redis_scan(string $host, int $port, string $password): ?array
 {
     $socket = @fsockopen($host, $port, $errorCode, $errorMessage, 5);
     if ($socket === false) {
-        return [];
+        return null;
     }
+    stream_set_timeout($socket, 10);
     $send = static function (array $arguments) use ($socket): mixed {
         $command = '*' . count($arguments) . "\r\n";
         foreach ($arguments as $argument) {
@@ -252,20 +295,28 @@ function ds_redis_scan(string $host, int $port, string $password): array
                 return $items;
             }
 
+            if ($type === '-' || $type === '') {
+                return false;
+            }
+
             return $type === ':' ? (int)$payload : $payload;
         };
 
         return $read();
     };
-    if ($password !== '') {
-        $send(['AUTH', $password]);
+    if ($password !== '' && $send(['AUTH', $password]) !== 'OK') {
+        fclose($socket);
+
+        return null;
     }
     $names = [];
     $cursor = '0';
     do {
         $reply = $send(['SCAN', $cursor, 'COUNT', '1000']);
         if (!is_array($reply) || count($reply) < 2) {
-            break;
+            fclose($socket);
+
+            return null;
         }
         $cursor = (string)$reply[0];
         foreach ((array)$reply[1] as $name) {
@@ -334,12 +385,26 @@ function ds_main(array $argv): int
     $usage = "usage: php dump-state.php --dump <label> [--dsn <dsn>] [--user <name>] [--password-env <VAR>]\n       php dump-state.php --compare <label|file> <label|file>\n";
     $mode = $argv[1] ?? '';
     if ($mode === '--compare' && isset($argv[2], $argv[3])) {
-        $a = json_decode((string)@file_get_contents(ds_file($argv[2])), true);
-        $b = json_decode((string)@file_get_contents(ds_file($argv[3])), true);
+        $fileA = realpath(ds_file($argv[2]));
+        $fileB = realpath(ds_file($argv[3]));
+        if ($fileA !== false && $fileA === $fileB) {
+            fwrite(STDERR, "both arguments name the same dump: $fileA\n");
+
+            return 2;
+        }
+        $a = $fileA === false ? null : json_decode((string)file_get_contents($fileA), true);
+        $b = $fileB === false ? null : json_decode((string)file_get_contents($fileB), true);
         if (!is_array($a) || !is_array($b)) {
             fwrite(STDERR, "cannot read both dumps\n");
 
             return 2;
+        }
+        foreach ([$argv[2] => $a, $argv[3] => $b] as $name => $dump) {
+            if (!is_array($dump['tables'] ?? null) || $dump['tables'] === []) {
+                fwrite(STDERR, "$name is not a dump of this script: no tables\n");
+
+                return 2;
+            }
         }
         $differences = ds_compare($a, $b);
         fwrite(STDOUT, $differences === []
@@ -354,6 +419,11 @@ function ds_main(array $argv): int
         return 2;
     }
     $label = $argv[2];
+    if (!preg_match('/^[A-Za-z0-9_.-]+$/', $label) || str_contains($label, '..')) {
+        fwrite(STDERR, "the label must be letters, digits, _ . - (no path)\n" . $usage);
+
+        return 2;
+    }
     $options = ['dsn' => null, 'user' => null, 'password-env' => null];
     for ($i = 3; $i < count($argv); $i++) {
         $key = substr((string)$argv[$i], 2);
@@ -375,11 +445,27 @@ function ds_main(array $argv): int
 
         return 2;
     }
-    $dump = ['label' => $label, 'createdAt' => date('c'), 'tables' => ds_dump_tables($pdo, $engine), 'search' => ds_dump_search($env)];
-    $dump['searchSchema'] = $dump['search'] === [] ? [] : ds_dump_search_schema($env, array_keys($dump['search']));
-    $dump['redis'] = ds_dump_redis($env);
+    $search = ds_dump_search($env);
+    if ($search === null) {
+        fwrite(STDERR, sprintf("the search host %s:%s gives no list of indices; no dump written\n", $env['SPRYKER_SEARCH_HOST'], $env['SPRYKER_SEARCH_PORT'] ?? '9200'));
+
+        return 2;
+    }
+    $redis = ds_dump_redis($env);
+    if ($redis === null) {
+        fwrite(STDERR, sprintf("the key-value host %s:%s does not answer or refuses AUTH; no dump written\n", $env['SPRYKER_KEY_VALUE_STORE_HOST'], $env['SPRYKER_KEY_VALUE_STORE_PORT'] ?? '6379'));
+
+        return 2;
+    }
+    $dump = ['label' => $label, 'createdAt' => date('c'), 'tables' => ds_dump_tables($pdo, $engine), 'search' => $search];
+    $dump['searchSchema'] = $search === [] ? [] : ds_dump_search_schema($env, array_keys($search));
+    $dump['redis'] = $redis;
     $file = __DIR__ . '/state-' . $label . '.json';
-    file_put_contents($file, json_encode($dump, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+    if (@file_put_contents($file, json_encode($dump, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n") === false) {
+        fwrite(STDERR, "cannot write $file\n");
+
+        return 2;
+    }
     fwrite(STDOUT, sprintf("%s: %d tables, %d search indices, %d key prefixes -> %s\n", $label, count($dump['tables']), count($dump['search']), count($dump['redis']), $file));
 
     return 0;

@@ -435,6 +435,50 @@ check('redis and search schema: equal dumps give no difference', ds_compare(['re
 $schemaDiff = ds_compare(['redis' => $redisA, 'searchSchema' => $schemaA], ['redis' => $redisC, 'searchSchema' => $schemaB]);
 check('redis key loss and a changed mapping are named', count($schemaDiff) === 2 && str_contains(implode("\n", $schemaDiff), 'kv:product_abstract: 2 vs 1') && str_contains(implode("\n", $schemaDiff), 'search index idx mappings/settings'));
 
+// a changed glossary key and a changed relation (fk) are differences; the same relation under other ids is not
+$relDb = static function (string $file, string $key, int $categoryId, int $categoryKeyOffset = 0): void {
+    $pdo = new PDO('sqlite:' . $file);
+    $pdo->exec('CREATE TABLE spy_glossary_key (id_glossary_key INTEGER, key TEXT, is_active INTEGER)');
+    $pdo->exec('CREATE TABLE spy_category (id_category INTEGER, category_key TEXT)');
+    $pdo->exec('CREATE TABLE spy_product_category (id_product_category INTEGER, fk_product_abstract INTEGER, fk_category INTEGER, product_order INTEGER)');
+    $pdo->exec("INSERT INTO spy_glossary_key VALUES (1, '$key', 1)");
+    $pdo->exec('INSERT INTO spy_category VALUES (' . (5 + $categoryKeyOffset) . ", 'shoes'), (" . (6 + $categoryKeyOffset) . ", 'shirts')");
+    $pdo->exec("INSERT INTO spy_product_category VALUES (1, 10, $categoryId, 0)");
+};
+$relDb($dumpDir . '/rel-a.db', 'cart.title', 5);
+$relDb($dumpDir . '/rel-b.db', 'checkout.title', 6);
+$relDb($dumpDir . '/rel-c.db', 'cart.title', 105, 100);
+foreach (['rel-a', 'rel-b', 'rel-c'] as $label) {
+    $copyRun(['--dump', $label, '--dsn', 'sqlite:' . $dumpDir . '/' . $label . '.db']);
+}
+[$exit, $output] = $copyRun(['--compare', 'rel-a', 'rel-b']);
+check('a changed glossary key and a product in another category are named', $exit === 1 && str_contains($output, 'spy_glossary_key') && str_contains($output, 'spy_product_category'));
+[$exit, $output] = $copyRun(['--compare', 'rel-a', 'rel-c']);
+check('the same relation under other category ids is equal', $exit === 0);
+// a label with a path writes nothing outside
+[$exit] = $copyRun(['--dump', '../../outside-dump', '--dsn', 'sqlite:' . $dumpDir . '/rel-a.db']);
+check('a label with .. is exit 2 and writes nothing', $exit === 2 && !is_file(dirname($dumpDir, 2) . '/outside-dump.json') && !is_file(dirname($dumpDir) . '/state-../../outside-dump.json'));
+// a search or key-value host that does not answer
+$envRun = static function (array $args, array $env) use ($dumpDir): array {
+    $process = proc_open(array_merge([PHP_BINARY, $dumpDir . '/dump-state.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $dumpDir, array_merge(getenv(), $env));
+    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+
+    return [proc_close($process), (string)$output];
+};
+[$exit, $output] = $envRun(['--dump', 's', '--dsn', 'sqlite:' . $dumpDir . '/rel-a.db'], ['SPRYKER_SEARCH_HOST' => '127.0.0.1', 'SPRYKER_SEARCH_PORT' => '1']);
+check('a search host that does not answer is exit 2 without a crash', $exit === 2 && !str_contains($output, 'Fatal') && !is_file($dumpDir . '/state-s.json'));
+[$exit] = $envRun(['--dump', 'r', '--dsn', 'sqlite:' . $dumpDir . '/rel-a.db'], ['SPRYKER_KEY_VALUE_STORE_HOST' => '127.0.0.1', 'SPRYKER_KEY_VALUE_STORE_PORT' => '1']);
+check('a key-value host that does not answer is exit 2', $exit === 2 && !is_file($dumpDir . '/state-r.json'));
+check('search: an error answer is null, a list is read', ds_dump_search(['SPRYKER_SEARCH_HOST' => 'es'], static fn (string $u): ?string => '{"error":"x"}') === null
+    && ds_dump_search(['SPRYKER_SEARCH_HOST' => 'es'], static fn (string $u): ?string => '[{"index":"a","docs.count":"3"}]') === ['a' => 3]);
+// dumps without tables, and the same dump twice
+file_put_contents($dumpDir . '/e1.json', '[]');
+file_put_contents($dumpDir . '/e2.json', '{}');
+[$exit] = $copyRun(['--compare', $dumpDir . '/e1.json', $dumpDir . '/e2.json']);
+check('dumps without tables are exit 2', $exit === 2);
+[$exit] = $copyRun(['--compare', 'rel-a', 'rel-a']);
+check('a dump compared with itself is exit 2', $exit === 2);
+
 echo "check-dod\n";
 $dodProject = temp_dir('dod');
 $dodState = $dodProject . '/.ai-dev/feature-install/x';
