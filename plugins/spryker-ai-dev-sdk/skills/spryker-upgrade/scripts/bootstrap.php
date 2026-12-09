@@ -303,10 +303,26 @@ function spryker_upgrade_class_refs(string $code): array
             $refs[] = strtolower(spryker_upgrade_resolve_class($token[1], $uses, $namespace));
         } elseif ($kind === T_STRING && isset($uses[strtolower($token[1])])) {
             $refs[] = strtolower($uses[strtolower($token[1])]);
+        } elseif ($kind === T_STRING && $namespace !== '' && spryker_upgrade_class_position($tokens, $index)) {
+            $refs[] = strtolower($namespace . '\\' . $token[1]);
         }
     }
 
     return array_values(array_unique($refs));
+}
+
+/** Whether the name token at $index stands where a class name stands: after new, extends, implements, instanceof, or before `::`. */
+function spryker_upgrade_class_position(array $tokens, int $index): bool
+{
+    for ($i = $index - 1; $i >= 0 && is_array($tokens[$i]) && $tokens[$i][0] === T_WHITESPACE; $i--) {
+    }
+    for ($j = $index + 1; $j < count($tokens) && is_array($tokens[$j]) && $tokens[$j][0] === T_WHITESPACE; $j++) {
+    }
+    $before = $i >= 0 && is_array($tokens[$i]) ? $tokens[$i][0] : null;
+    $after = $tokens[$j] ?? null;
+
+    return in_array($before, [T_NEW, T_EXTENDS, T_IMPLEMENTS, T_INSTANCEOF], true)
+        || (is_array($after) && $after[0] === T_DOUBLE_COLON);
 }
 
 /**

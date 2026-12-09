@@ -102,4 +102,30 @@ put($dir . '/src/Pyz/Zed/A/ADependencyProvider.php', "<?php\nclass P { function 
 [$exit] = run_script('deprecations.php', ['verify'], $dir);
 check('verify: apply with the old class by full name still fails', $exit === 1);
 
+// a broken decisions file is exit 2, never OK and never a crash
+foreach (['not JSON' => "garbage\n", 'empty object' => '{}', 'items not a map' => '{"items": 3}', 'item without usedIn' => '{"items": {"A\\\\B": {"decision": "apply"}}}', 'unknown decision' => '{"items": {"A\\\\B": {"usedIn": [], "decision": "yes"}}}'] as $case => $body) {
+    put($state . '/deprecations.json', $body);
+    [$exit, $out] = run_script('deprecations.php', ['verify'], $dir);
+    check("verify: deprecations.json '$case' is exit 2 without a PHP error", $exit === 2 && !str_contains($out, 'Fatal') && !str_contains($out, 'Warning'));
+}
+
+// group and namespace use forms
+run_script('deprecations.php', ['table'], $dir);
+run_script('deprecations.php', ['decide', $old, 'apply', '--reason', 'x'], $dir);
+run_script('deprecations.php', ['decide', 'Pyz\\Zed\\A\\MyPlugin', 'apply', '--reason', 'x'], $dir);
+foreach ([
+    'group use' => "<?php\nuse Spryker\\Zed\\X\\Communication\\Plugin\\{FooPlugin, BarPlugin};\nclass P { function f() { return [new FooPlugin()]; } }\n",
+    'group use with alias' => "<?php\nuse Spryker\\Zed\\X\\Communication\\Plugin\\{FooPlugin as Old};\n",
+    'namespace use' => "<?php\nuse Spryker\\Zed\\X\\Communication\\Plugin;\nclass P { function f() { return [new Plugin\\FooPlugin()]; } }\n",
+    'same namespace' => "<?php\nnamespace Spryker\\Zed\\X\\Communication\\Plugin;\nclass P { function f() { return [new FooPlugin()]; } }\n",
+] as $case => $code) {
+    put($dir . '/src/Pyz/Zed/A/ADependencyProvider.php', $code);
+    [$exit] = run_script('deprecations.php', ['verify'], $dir);
+    check("verify: apply with the old class wired through '$case' fails", $exit === 1);
+}
+put($dir . '/src/Pyz/Zed/A/ADependencyProvider.php', "<?php\nuse Spryker\\Zed\\X\\Communication\\Plugin\\{FooPlugin, BarPlugin};\n");
+run_script('deprecations.php', ['decide', $old, 'keep', '--reason', 'x'], $dir);
+[$exit] = run_script('deprecations.php', ['verify'], $dir);
+check('verify: keep with a group use is no false alarm', $exit === 0);
+
 exit($failures === 0 ? 0 : 1);
