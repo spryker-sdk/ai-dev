@@ -372,7 +372,7 @@ molecule), or the headline lands flush at x=0. Checks: `references/visual-defect
 
 ## 12. Consumer and `both` demos — hiding the business-only screens
 
-When `audience` in `.ai-dev/demo-prep.md` is `consumer` or `both`, read `references/business-screens.md` before the first template edit. After the edit, `php "$VALIDATE" business-screens` lists every business widget or route in `src/*/Yves` twig that is not inside an `isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')` guard, and checks that `CustomerTransferCompanyUserExpanderPlugin` is registered. Exit 0 clean, 1 a finding.
+When `audience` in `.ai-dev/demo-prep.md` is `consumer` or `both`, read `references/business-screens.md` before the first template edit. After the edit, `php "$VALIDATE" business-screens` lists every business widget or route in `src/*/Yves` twig that is not inside an `isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')` guard (a negated guard is no guard; its `else` branch is), and checks that `CustomerTransferCompanyUserExpanderPlugin` is registered in code, not in a comment. Exit 0 clean, 1 a finding, 2 not a project (no `src/`).
 
 ## Pitfalls
 

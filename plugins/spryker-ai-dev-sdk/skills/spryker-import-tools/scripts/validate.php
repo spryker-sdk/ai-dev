@@ -4428,6 +4428,9 @@ function validate_cli(array $argv): int
 
             case 'business-screens':
                 $base = rtrim((string) ($opts['base'] ?? '.'), '/');
+                if (!is_dir($base . '/src')) {
+                    return validate_report(2, $check, [], ["business-screens: {$base} has no src/ folder — not a project, nothing scanned"]);
+                }
                 $findings = [];
                 $twig = glob($base . '/src/*/Yves') ?: [];
                 $count = 0;
@@ -4442,7 +4445,7 @@ function validate_cli(array $argv): int
                 }
                 $expander = false;
                 foreach (glob($base . '/src/*/Zed/Customer/CustomerDependencyProvider.php') ?: [] as $dp) {
-                    $expander = $expander || str_contains((string) file_get_contents($dp), 'CustomerTransferCompanyUserExpanderPlugin');
+                    $expander = $expander || validate_php_registers((string) file_get_contents($dp), 'CustomerTransferCompanyUserExpanderPlugin');
                 }
                 if (!$expander) {
                     $findings[] = ['file' => 'src/*/Zed/Customer/CustomerDependencyProvider.php', 'line' => 0, 'token' => 'CustomerTransferCompanyUserExpanderPlugin not registered'];
@@ -5114,8 +5117,11 @@ TXT,
         'business-screens' => <<<'TXT'
 `business-screens [--base dir]` — scans `src/*/Yves/**/*.twig` for the business widgets and routes of
 `match-reference-design/references/business-screens.md`; each must sit inside an `if` that names
-`isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')`. Also checks that `CustomerTransferCompanyUserExpanderPlugin`
-is in `src/*/Zed/Customer/CustomerDependencyProvider.php`. Exit 1 on a finding. A surface outside the list
+`isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')` without negation (`not isCompanyUser`, `== false`,
+`is not defined` and a guard variable set to a constant are no guard), or in the `else` branch of a negated one.
+Twig comments, `set` tags and the widget's own templates are not a render. Also checks that
+`CustomerTransferCompanyUserExpanderPlugin` is registered (`new …(` or `::class`, not a comment) in
+`src/*/Zed/Customer/CustomerDependencyProvider.php`. Exit 1 on a finding, 2 when `--base` has no `src/`. A surface outside the list
 needs a manual check.
 TXT,
         'parent-refs' => <<<'TXT'
@@ -5737,51 +5743,123 @@ function validate_business_tokens(): array
 }
 
 /**
+ * How an `if` condition guards a business surface: 'pos' (a company user only), 'neg' (a negated
+ * guard: the else branch is the company-user branch) or 'none'. A guard variable set to a constant in
+ * the same file is no guard.
+ */
+function validate_business_guard_kind(string $cond, bool $constant): string
+{
+    $pos = false;
+    $neg = false;
+    if (preg_match_all('/(?:\b[\w.]+\.)?\bisCompanyUser\b/', $cond, $m, PREG_OFFSET_CAPTURE) > 0) {
+        foreach ($m[0] as [$hit, $at]) {
+            if ($constant && !str_contains($hit, '.')) {
+                continue;
+            }
+            $before = substr($cond, 0, $at);
+            $after = substr($cond, $at + strlen($hit));
+            $negated = preg_match('/(?:\bnot|!)\s*\(?\s*$/', $before) === 1
+                || preg_match('/^\s*(?:==\s*(?:false|0|null)\b|!=\s*(?:true|1)\b|is\s+not\b|is\s+empty\b|is\s+null\b|is\s+same\s+as\s*\(\s*false)/', $after) === 1;
+            $negated ? $neg = true : $pos = true;
+        }
+    }
+    if (preg_match_all('/(\bnot\s*\(?\s*)?\bcan\(\s*[\'"]SeeCompanyMenuPermissionPlugin/', $cond, $m2, PREG_SET_ORDER) > 0) {
+        foreach ($m2 as $hit) {
+            ($hit[1] ?? '') !== '' ? $neg = true : $pos = true;
+        }
+    }
+
+    return $pos ? 'pos' : ($neg ? 'neg' : 'none');
+}
+
+/**
  * business-screens — each business widget or route in a Yves Twig file is inside an `if` whose
- * condition names `isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')`.
+ * condition names `isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')` without negation, or in the
+ * `else` branch of a negated one. Twig comments, `set` tags (a widget looked up for a later guard) and
+ * template references of the widget itself (`@SprykerShop:X`, `molecule('…', 'X')`, files of the widget
+ * module) are not a render.
  *
  * @return list<array{file:string, line:int, token:string}>
  */
 function validate_business_screens(string $twigText, string $file): array
 {
-    $guard = static fn (string $cond): bool => preg_match('/(?<!not\s)\bisCompanyUser\b|SeeCompanyMenuPermissionPlugin/', $cond) === 1;
+    // Comments become spaces; new lines stay, so offsets and line numbers hold.
+    $text = (string) preg_replace_callback('/\{#.*?#\}/s', static fn (array $c): string => (string) preg_replace('/[^\n]/', ' ', $c[0]), $twigText);
+    $constant = preg_match('/\{%-?\s*set\s+isCompanyUser\s*=\s*(?:true|1|\'1\'|"1")\s*-?%\}/', $text) === 1;
+    $events = [];
+    $sets = [];
+    if (preg_match_all('/\{%-?\s*(if|elseif|else|endif|set)\b(.*?)-?%\}/s', $text, $m, PREG_OFFSET_CAPTURE | PREG_SET_ORDER) > 0) {
+        foreach ($m as $hit) {
+            if ($hit[1][0] === 'set') {
+                $sets[] = [$hit[0][1], $hit[0][1] + strlen($hit[0][0])];
+                continue;
+            }
+            $events[$hit[0][1]] = ['tag', $hit[1][0], $hit[2][0]];
+        }
+    }
+    $inSet = static function (int $at) use ($sets): bool {
+        foreach ($sets as [$from, $to]) {
+            if ($at >= $from && $at < $to) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    $path = str_replace('\\', '/', $file);
+    foreach (validate_business_tokens() as $token) {
+        if (str_contains($path, '/' . $token . '/') || (str_starts_with($token, 'url(') && preg_match('~/Yves/\w+Widget/~', $path) === 1)) {
+            continue; // a template of a widget module: the guard belongs where the widget is rendered
+        }
+        $pos = 0;
+        while (($at = strpos($text, $token, $pos)) !== false) {
+            $pos = $at + strlen($token);
+            $before = substr($text, max(0, $at - 80), min(80, $at));
+            if ($inSet($at) || str_ends_with($before, ':') || preg_match('/(?:molecule|atom|organism|template|view)\(\s*[\'"][^\'"]*[\'"]\s*,\s*[\'"]$/', $before) === 1) {
+                continue;
+            }
+            $events[$at] = ['token', $token, ''];
+        }
+    }
+    ksort($events);
     $findings = [];
     $stack = [];
-    foreach (explode("\n", $twigText) as $n => $line) {
-        $events = [];
-        if (preg_match_all('/\{%-?\s*(if|elseif|else|endif)\b(.*?)-?%\}/s', $line, $m, PREG_OFFSET_CAPTURE | PREG_SET_ORDER) > 0) {
-            foreach ($m as $hit) {
-                $events[$hit[0][1]] = ['tag', $hit[1][0], $hit[2][0]];
+    foreach ($events as $at => [$type, $a, $b]) {
+        if ($type === 'token') {
+            if (!in_array(true, array_column($stack, 'guarded'), true)) {
+                $findings[] = ['file' => $file, 'line' => substr_count($text, "\n", 0, $at) + 1, 'token' => $a];
             }
-        }
-        foreach (validate_business_tokens() as $token) {
-            $pos = 0;
-            while (($at = strpos($line, $token, $pos)) !== false) {
-                $events[$at] = ['token', $token, ''];
-                $pos = $at + strlen($token);
-            }
-        }
-        ksort($events);
-        foreach ($events as [$type, $a, $b]) {
-            if ($type === 'token') {
-                if (!in_array(true, $stack, true)) {
-                    $findings[] = ['file' => $file, 'line' => $n + 1, 'token' => $a];
-                }
-            } elseif ($a === 'if') {
-                $stack[] = $guard($b);
-            } elseif ($a === 'elseif') {
-                array_pop($stack);
-                $stack[] = $guard($b);
-            } elseif ($a === 'else') {
-                array_pop($stack);
-                $stack[] = false;
-            } else {
-                array_pop($stack);
-            }
+        } elseif ($a === 'if') {
+            $kind = validate_business_guard_kind($b, $constant);
+            $stack[] = ['kind' => $kind, 'guarded' => $kind === 'pos'];
+        } elseif ($a === 'elseif') {
+            $kind = validate_business_guard_kind($b, $constant);
+            array_pop($stack);
+            $stack[] = ['kind' => $kind, 'guarded' => $kind === 'pos'];
+        } elseif ($a === 'else') {
+            $top = array_pop($stack) ?? ['kind' => 'none'];
+            $stack[] = ['kind' => 'none', 'guarded' => $top['kind'] === 'neg'];
+        } else {
+            array_pop($stack);
         }
     }
 
     return $findings;
+}
+
+/** Is the plugin registered in PHP code (`new X(` or `X::class`), not only named in a comment or a string? */
+function validate_php_registers(string $php, string $class): bool
+{
+    $code = '';
+    foreach (token_get_all($php) as $t) {
+        if (is_array($t) && in_array($t[0], [T_COMMENT, T_DOC_COMMENT, T_CONSTANT_ENCAPSED_STRING, T_INLINE_HTML], true)) {
+            continue;
+        }
+        $code .= is_array($t) ? $t[1] : $t;
+    }
+    $name = '(?:\\\\?(?:[A-Za-z_]\w*\\\\)*)' . preg_quote($class, '/');
+
+    return preg_match('/\bnew\s+' . $name . '\s*\(|\b' . $name . '::class\b/', $code) === 1;
 }
 
 /**
