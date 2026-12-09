@@ -23,6 +23,8 @@ Run the project's test suite as part of Step 6's verification pass, and treat fa
 
 The loop exits to the user (does not silently give up) when **any** of these fire:
 
+Log each iteration with `php <RUN-LOG> iter <run> <ac> "<outcome>" --cause <id> --files <a,b> --edit <type> --verdict <PASS|FAIL|BLOCKED>` (`--cause insufficient-signal` when the diagnoser found none). Exit 1 means a stuck signal below fired, or the failsafe: escalate.
+
 - **Repeat root cause + repeat fix failure.** The diagnoser reported the same root cause as the previous iteration, the same fix shape was applied, and verification stayed red. (One iteration's progress is normal; two identical = stuck.)
 - **Repeat-file-same-edit no-progress.** Two consecutive iterations touched the same file with the same edit type and the verifier verdict didn't change.
 - **Persistent insufficient-signal.** The diagnoser returned *"insufficient signal"* twice in a row after `ai-runtime-debugging` was already used — the instrumentation isn't surfacing what we need; further iteration won't help.

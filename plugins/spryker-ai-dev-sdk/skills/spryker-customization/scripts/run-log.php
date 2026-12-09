@@ -7,7 +7,9 @@
  * Usage (from the project root):
  *   php run-log.php init <run> [--title "<one sentence>"]
  *   php run-log.php step <run> <n> "<name>" start|end|<event> ["<text>"]
- *   php run-log.php iter <run> <ac> "<outcome>"
+ *   php run-log.php iter <run> <ac> "<outcome>" [--cause <id> --files <a,b> --edit <type> --verdict <v>]
+ *   php run-log.php phases <run> --on <list> --off <list>
+ *   php run-log.php check-phases <run>
  *   php run-log.php attempt <run> <from-step> "<reason>"
  *   php run-log.php decision <run> "<text>" [--open]
  *   php run-log.php status <run> <status>
@@ -45,12 +47,25 @@ const RL_CUSTOMIZATION_OPEN = '## OPEN QUESTIONS / RISKS';
 const RL_BUGFIX_DECISIONS = '## CRITICAL DECISIONS';
 const RL_BUGFIX_OPEN = '## OPEN QUESTIONS / RISKS / FURTHER BUGS';
 const RL_PRINT_WIDTH = 160;
+/** phase => [step number, name must contain (or null), name must not contain (or null)] */
+const RL_PHASES = [
+    'design' => ['3a', null, null],
+    'refresh' => ['5', null, null],
+    'verify' => ['6', null, null],
+    'selfcorrect' => ['7', null, null],
+    'cypress' => ['7a', null, null],
+    'static' => ['7b', null, 'review'],
+    'review' => ['7b', 'review', null],
+    'screenshots' => ['7c', null, null],
+];
 
 const RL_HELP = <<<'HELP'
 Usage (from the project root):
   php run-log.php init <run> [--title "<one sentence>"]
   php run-log.php step <run> <n> "<name>" start|end|<event> ["<text>"]
-  php run-log.php iter <run> <ac> "<outcome>"
+  php run-log.php iter <run> <ac> "<outcome>" [--cause <id> --files <a,b> --edit <type> --verdict <v>]
+  php run-log.php phases <run> --on <list> --off <list>
+  php run-log.php check-phases <run>
   php run-log.php attempt <run> <from-step> "<reason>"
   php run-log.php decision <run> "<text>" [--open]
   php run-log.php status <run> <status>
@@ -74,6 +89,17 @@ step      Appends `STEP <n> — <name> | START` or `| END <text>` (END needs the
           optional letter (0c, 7b). Each further line of the text becomes `   - <line>`.
 iter      A self-correct iteration: appends `STEP 7 — self-correct iter=<k> AC=<ac> | END <outcome>`;
           <k> counts on from the last iteration of that AC. Exit 1 at iteration 10 (the failsafe).
+          With --cause (the diagnoser's root-cause id, `insufficient-signal` when it found none),
+          --files (the files edited, comma list), --edit (the edit type) and --verdict (PASS|FAIL|
+          BLOCKED) the line gets a detail line `meta cause=… files=… edit=… verdict=…`, and the call
+          also exits 1 on a stuck signal against the previous iteration of the AC: (1) same cause,
+          same edit, verdict not PASS; (2) same files, same edit, same verdict; (3) cause
+          `insufficient-signal` twice in a row.
+phases    Appends `PHASES on=<list> off=<list>` (Step 0): names from design, refresh, verify,
+          selfcorrect, cypress, static, review, screenshots.
+check-phases  Compares the last PHASES line with the STEP lines: an on phase needs a START or END
+          line (or a `skip` line, which is listed); an off phase must have none (selfcorrect: no
+          `iter` line). Exit 0 no finding, 1 findings, 2 cannot run (no PHASES line).
 attempt   A loopback to the root-cause step: appends `LOOPBACK attempt=<n> | from STEP <k> — <reason>`;
           <n> counts on from the last loopback (the first is attempt=2). Exit 1 when <n> > 3.
 decision  Appends `- <text>` to decisions.md and the first line to run.log as `DECISION`.
@@ -94,8 +120,8 @@ show      Prints the folder, the status, the steps with a START and no END, the 
 
 Values that look like a password, a token, a cookie or URL credentials are written as ***.
 
-Exit codes: 0 written or shown; 1 written, and a budget is reached (iteration 10 on one AC, or
-attempt > 3); 2 usage, not the project root, no run folder, or a value the format refuses.
+Exit codes: 0 written or shown; 1 written, and a budget is reached (iteration 10 on one AC, a stuck
+signal, or attempt > 3), or check-phases found a finding; 2 usage, not the project root, no run folder, or a value the format refuses.
 
 HELP;
 
@@ -334,7 +360,7 @@ function rl_step(array $run, string $number, string $name, string $event, string
 /**
  * @param array{kind: string, id: string, rel: string, dir: string} $run
  */
-function rl_iter(array $run, string $ac, string $outcome): int
+function rl_iter(array $run, string $ac, string $outcome, array $meta = []): int
 {
     if (!preg_match('/^[A-Za-z0-9._-]+$/', $ac)) {
         return rl_error("AC `{$ac}`: letters, digits, `.`, `_`, `-`");
@@ -343,14 +369,35 @@ function rl_iter(array $run, string $ac, string $outcome): int
     if ($outcome === '') {
         return rl_error('iter needs the outcome of the iteration');
     }
+    if ($meta !== []) {
+        foreach (['cause', 'files', 'edit', 'verdict'] as $key) {
+            $meta[$key] = trim((string) preg_replace('/[^A-Za-z0-9._\/,:@-]+/', '_', $meta[$key] ?? ''));
+            if ($meta[$key] === '') {
+                return rl_error("iter: --{$key} is needed with the other stuck-signal flags (--cause, --files, --edit, --verdict)");
+            }
+        }
+        $meta['files'] = implode(',', array_unique(array_filter(explode(',', $meta['files']))));
+        if (!in_array($meta['verdict'], ['PASS', 'FAIL', 'BLOCKED'], true)) {
+            return rl_error('iter: --verdict is PASS, FAIL or BLOCKED');
+        }
+    }
     $iterations = rl_iterations($run);
     $k = ($iterations[$ac] ?? 0) + 1;
+    $previous = $meta === [] ? [] : rl_iter_meta($run, $ac);
     $lines = rl_with_detail("STEP 7 — self-correct iter={$k} AC={$ac} | END", $outcome);
+    if ($meta !== []) {
+        $lines[] = "  - meta cause={$meta['cause']} files={$meta['files']} edit={$meta['edit']} verdict={$meta['verdict']}";
+    }
     if (!rl_append($run['dir'] . '/run.log', $lines)) {
         return rl_error("cannot write {$run['rel']}/run.log");
     }
     rl_report_written($lines, $redacted);
-    if ($k >= RL_ITER_FAILSAFE) {
+    $stuck = $meta === [] ? null : rl_stuck_signal($previous, $meta);
+    if ($stuck !== null) {
+        echo "stuck: iteration {$k} on AC {$ac}: {$stuck} — escalate to the user with what was tried\n";
+
+        return 1;
+    }    if ($k >= RL_ITER_FAILSAFE) {
         echo "failsafe: iteration {$k} on AC {$ac} (limit " . RL_ITER_FAILSAFE . ") — the loop is stuck: escalate to the user with what was tried\n";
 
         return 1;
@@ -358,6 +405,151 @@ function rl_iter(array $run, string $ac, string $outcome): int
     echo "iteration {$k} on AC {$ac} (failsafe at " . RL_ITER_FAILSAFE . ")\n";
 
     return 0;
+}
+
+/**
+ * The `meta` detail lines of the iterations of one AC, oldest first.
+ *
+ * @param array{kind: string, id: string, rel: string, dir: string} $run
+ *
+ * @return list<array{cause: string, files: string, edit: string, verdict: string}>
+ */
+function rl_iter_meta(array $run, string $ac): array
+{
+    $result = [];
+    $current = false;
+    foreach (rl_log_lines($run) as $line) {
+        if (preg_match('/ STEP 7 — self-correct iter=\d+ AC=(\S+) \|/u', $line, $m)) {
+            $current = $m[1] === $ac;
+        } elseif ($current && preg_match('/\]   - meta cause=(\S+) files=(\S+) edit=(\S+) verdict=(\S+)$/', $line, $m)) {
+            $result[] = ['cause' => $m[1], 'files' => $m[2], 'edit' => $m[3], 'verdict' => $m[4]];
+        } elseif (!str_contains($line, ']   - ')) {
+            $current = false;
+        }
+    }
+
+    return $result;
+}
+
+/**
+ * @param list<array{cause: string, files: string, edit: string, verdict: string}> $previous iterations before this one
+ * @param array<string, string> $now
+ */
+function rl_stuck_signal(array $previous, array $now): ?string
+{
+    $before = $previous === [] ? null : $previous[count($previous) - 1];
+    if ($before === null) {
+        return null;
+    }
+    $sameFiles = static function (string $a, string $b): bool {
+        $a = explode(',', $a);
+        $b = explode(',', $b);
+        sort($a);
+        sort($b);
+
+        return $a === $b;
+    };
+    if ($before['cause'] === $now['cause'] && $before['edit'] === $now['edit'] && $now['verdict'] !== 'PASS') {
+        return "same cause `{$now['cause']}` and same edit `{$now['edit']}` as the iteration before, verdict {$now['verdict']}";
+    }
+    if ($sameFiles($before['files'], $now['files']) && $before['edit'] === $now['edit'] && $before['verdict'] === $now['verdict'] && $now['verdict'] !== 'PASS') {
+        return "same files and same edit `{$now['edit']}` as the iteration before, verdict unchanged";
+    }
+    if ($before['cause'] === 'insufficient-signal' && $now['cause'] === 'insufficient-signal') {
+        return 'the diagnoser reported insufficient signal twice in a row';
+    }
+
+    return null;
+}
+
+/**
+ * Appends the PHASES line of Step 0.
+ *
+ * @param array{kind: string, id: string, rel: string, dir: string} $run
+ */
+function rl_phases(array $run, string $on, string $off): int
+{
+    $lists = [];
+    foreach (['on' => $on, 'off' => $off] as $name => $list) {
+        $lists[$name] = array_values(array_filter(array_map('trim', explode(',', $list))));
+        foreach ($lists[$name] as $phase) {
+            if (!isset(RL_PHASES[$phase])) {
+                return rl_error("phase `{$phase}`: one of " . implode(', ', array_keys(RL_PHASES)));
+            }
+        }
+    }
+    if (array_intersect($lists['on'], $lists['off']) !== []) {
+        return rl_error('a phase is in both --on and --off');
+    }
+    $lines = ['PHASES on=' . implode(',', $lists['on']) . ' off=' . implode(',', $lists['off'])];
+    if (!rl_append($run['dir'] . '/run.log', $lines)) {
+        return rl_error("cannot write {$run['rel']}/run.log");
+    }
+    rl_report_written($lines, 0);
+
+    return 0;
+}
+
+/**
+ * @param array{kind: string, id: string, rel: string, dir: string} $run
+ */
+function rl_check_phases(array $run): int
+{
+    $on = $off = null;
+    $steps = [];
+    $iterLines = 0;
+    foreach (rl_log_lines($run) as $line) {
+        if (preg_match('/\] PHASES on=(\S*) off=(\S*)$/', $line, $m)) {
+            $on = array_filter(explode(',', $m[1]));
+            $off = array_filter(explode(',', $m[2]));
+        } elseif (preg_match('/\] STEP 7 — self-correct iter=/u', $line)) {
+            $iterLines++;
+        } elseif (preg_match('/\] STEP (\d+[a-z]?) — (.+?) \| (START|END|skip)\b/u', $line, $m)) {
+            $steps[] = [$m[1], strtolower($m[2]), $m[3]];
+        }
+    }
+    if ($on === null) {
+        return rl_error('no PHASES line in run.log: log it with phases <run> --on <list> --off <list>');
+    }
+    $events = static function (string $phase) use ($steps): array {
+        [$number, $with, $without] = RL_PHASES[$phase];
+        $found = [];
+        foreach ($steps as [$n, $name, $event]) {
+            if ($n === $number && ($with === null || str_contains($name, $with)) && ($without === null || !str_contains($name, $without))) {
+                $found[] = $event;
+            }
+        }
+
+        return $found;
+    };
+    $problems = [];
+    $skipped = [];
+    foreach ($on as $phase) {
+        if ($phase === 'selfcorrect') {
+            continue;
+        }
+        $found = $events($phase);
+        if ($found === []) {
+            $problems[] = "phase {$phase} is on, but run.log has no STEP " . RL_PHASES[$phase][0] . ' line';
+        } elseif (!array_diff($found, ['skip'])) {
+            $skipped[] = $phase;
+        }
+    }
+    foreach ($off as $phase) {
+        $ran = $phase === 'selfcorrect' ? $iterLines > 0 : array_diff($events($phase), ['skip']) !== [];
+        if ($ran) {
+            $problems[] = "phase {$phase} is off, but run.log has " . ($phase === 'selfcorrect' ? 'iter lines' : 'STEP ' . RL_PHASES[$phase][0] . ' lines');
+        }
+    }
+    echo 'Phase check: ' . ($problems === [] ? 'OK' : count($problems) . ' finding(s)') . ' (on: ' . implode(',', $on) . '; off: ' . implode(',', $off) . ")\n";
+    if ($skipped !== []) {
+        echo '  on but skipped with a reason: ' . implode(', ', $skipped) . "\n";
+    }
+    foreach (array_slice($problems, 0, 8) as $problem) {
+        echo '  - ' . rl_cut($problem) . "\n";
+    }
+
+    return $problems === [] ? 0 : 1;
 }
 
 /**
@@ -858,7 +1050,7 @@ function rl_main(array $argv): int
             return 0;
         } elseif ($arg === '--open') {
             $options['open'] = true;
-        } elseif (in_array($arg, ['--title', '--lines'], true)) {
+        } elseif (in_array($arg, ['--title', '--lines', '--cause', '--files', '--edit', '--verdict', '--on', '--off'], true)) {
             if (!isset($args[$i + 1])) {
                 return rl_error("{$arg} needs a value. Run: php run-log.php --help");
             }
@@ -884,7 +1076,7 @@ function rl_main(array $argv): int
         return $count === 2 ? rl_init($root, $run, $options['title'] ?? null) : rl_usage_error();
     }
     $missing = rl_require_run($run);
-    if ($missing !== null && in_array($mode, ['step', 'iter', 'attempt', 'decision', 'status', 'note', 'rename', 'show', 'report', 'check-report'], true)) {
+    if ($missing !== null && in_array($mode, ['step', 'iter', 'attempt', 'decision', 'status', 'note', 'rename', 'show', 'report', 'check-report', 'phases', 'check-phases'], true)) {
         return rl_error($missing);
     }
     $lines = $options['lines'] ?? '10';
@@ -894,7 +1086,9 @@ function rl_main(array $argv): int
 
     return match (true) {
         $mode === 'step' && ($count === 5 || $count === 6) => rl_step($run, $positional[2], $positional[3], $positional[4], $positional[5] ?? ''),
-        $mode === 'iter' && $count === 4 => rl_iter($run, $positional[2], $positional[3]),
+        $mode === 'iter' && $count === 4 => rl_iter($run, $positional[2], $positional[3], array_intersect_key($options, array_flip(['cause', 'files', 'edit', 'verdict']))),
+        $mode === 'phases' && $count === 2 && isset($options['on'], $options['off']) => rl_phases($run, $options['on'], $options['off']),
+        $mode === 'check-phases' && $count === 2 => rl_check_phases($run),
         $mode === 'attempt' && $count === 4 => rl_attempt($run, $positional[2], $positional[3]),
         $mode === 'decision' && $count === 3 => rl_decision($run, $positional[2], isset($options['open'])),
         $mode === 'status' && $count === 3 => rl_status($run, $positional[2]),
@@ -909,7 +1103,7 @@ function rl_main(array $argv): int
 
 function rl_usage_error(): int
 {
-    return rl_error('Usage: php run-log.php init|step|iter|attempt|decision|status|note|rename|show <run> … — see --help');
+    return rl_error('Usage: php run-log.php init|step|iter|phases|check-phases|attempt|decision|status|note|rename|show <run> … — see --help');
 }
 
 if (realpath($argv[0] ?? '') === __FILE__) {

@@ -265,6 +265,56 @@ check('status checked with every AC PASS: exit 0', $code === 0 && str_contains(d
 $outside = array_filter(scandir($p) ?: [], static fn (string $e): bool => !in_array($e, ['.', '..', 'composer.json', '.ai-dev'], true));
 check('nothing is written outside .ai-dev/', $outside === []);
 
+// --- stuck signals of iter ---
+$sp = project('stuck');
+$sr = 'spryker-customization/stuck';
+rl($sp, ['init', $sr, '--title', 'Stuck']);
+$iterMeta = static fn (string $cause, string $files, string $edit, string $verdict): array => ['iter', $sr, '1', 'outcome', '--cause', $cause, '--files', $files, '--edit', $edit, '--verdict', $verdict];
+[$code] = rl($sp, $iterMeta('c1', 'a.php', 'add-method', 'FAIL'));
+check('iter with meta: first iteration is never stuck, meta detail line written', $code === 0 && str_contains(implode("\n", logLines($sp, $sr)), '  - meta cause=c1 files=a.php edit=add-method verdict=FAIL'));
+[$code] = rl($sp, $iterMeta('c2', 'b.php', 'change-type', 'FAIL'));
+check('iter with meta: another cause, files and edit -> exit 0', $code === 0);
+[$code, $out] = rl($sp, $iterMeta('c2', 'c.php', 'change-type', 'FAIL'));
+check('iter: same cause and same edit, still red -> exit 1 stuck', $code === 1 && str_contains($out, 'stuck:') && str_contains($out, 'same cause'));
+[$code, $out] = rl($sp, $iterMeta('c3', 'c.php', 'change-type', 'FAIL'));
+check('iter: same files and same edit, verdict unchanged -> exit 1 stuck', $code === 1 && str_contains($out, 'same files'));
+rl($sp, $iterMeta('c4', 'z.php', 'rename', 'FAIL'));
+rl($sp, $iterMeta('insufficient-signal', 'y.php', 'log', 'FAIL'));
+[$code, $out] = rl($sp, $iterMeta('insufficient-signal', 'x.php', 'debug', 'BLOCKED'));
+check('iter: insufficient-signal twice in a row -> exit 1 stuck', $code === 1 && str_contains($out, 'insufficient signal'));
+[$code] = rl($sp, $iterMeta('c9', 'x.php', 'debug', 'PASS'));
+check('iter: a PASS verdict is not stuck', $code === 0);
+[$code] = rl($sp, ['iter', $sr, '1', 'x', '--cause', 'c']);
+check('iter: part of the flags -> exit 2', $code === 2);
+
+// --- phase coverage ---
+$pp = project('phases');
+$pr = 'spryker-customization/phases';
+rl($pp, ['init', $pr, '--title', 'Phases']);
+[$code] = rl($pp, ['check-phases', $pr]);
+check('check-phases without a PHASES line -> exit 2', $code === 2);
+[$code] = rl($pp, ['phases', $pr, '--on', 'refresh,verify,selfcorrect', '--off', 'cypress,review']);
+check('phases: writes the PHASES line', $code === 0 && lastLine($pp, $pr) === 'PHASES on=refresh,verify,selfcorrect off=cypress,review');
+[$code] = rl($pp, ['phases', $pr, '--on', 'nope', '--off', 'cypress']);
+check('phases: an unknown phase -> exit 2', $code === 2);
+rl($pp, ['step', $pr, '5', 'refresh', 'end', 'exit 0']);
+rl($pp, ['step', $pr, '6', 'verify AC=1', 'end', 'PASS ok']);
+[$code, $out] = rl($pp, ['check-phases', $pr]);
+check('check-phases: on phases ran, off phases did not -> exit 0', $code === 0 && str_contains($out, 'OK'));
+rl($pp, ['step', $pr, '7b', 'code review', 'start']);
+[$code, $out] = rl($pp, ['check-phases', $pr]);
+check('check-phases: an off phase that ran -> exit 1', $code === 1 && str_contains($out, 'phase review is off'));
+$pq = project('phases2');
+$pqr = 'spryker-customization/phases2';
+rl($pq, ['init', $pqr, '--title', 'Phases']);
+rl($pq, ['phases', $pqr, '--on', 'refresh,static', '--off', 'cypress']);
+rl($pq, ['step', $pqr, '5', 'refresh', 'end', 'exit 0']);
+[$code, $out] = rl($pq, ['check-phases', $pqr]);
+check('check-phases: an on phase with no STEP line -> exit 1', $code === 1 && str_contains($out, 'phase static is on'));
+rl($pq, ['step', $pqr, '7b', 'static validation', 'skip', 'tiny change']);
+[$code, $out] = rl($pq, ['check-phases', $pqr]);
+check('check-phases: an on phase with a skip line is accepted and listed', $code === 0 && str_contains($out, 'skipped with a reason: static'));
+
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {
     $entry->isDir() && !$entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());

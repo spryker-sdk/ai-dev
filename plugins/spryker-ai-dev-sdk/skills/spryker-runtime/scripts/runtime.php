@@ -9,6 +9,14 @@
  *   php runtime.php accounts [--role <role>] [--user <text>] [--limit N]
  *   php runtime.php login <app> <user> [--deploy-file <file>] [--region <region or store>] [--host <host>]
  *                         [--path <login or token path>] [--insecure]
+ *   php runtime.php smoke [--app backoffice,backend-gateway] [--region <region or store>] [--deploy-file <file>] [--insecure]
+ *
+ * smoke: one GET to a route that needs no login on each named application (default backoffice,
+ *   backend-gateway; routes: backoffice /security-gui/login, backend-gateway /health-check, yves /,
+ *   merchant-portal /security-merchant-portal-gui/login, glue-backend /health-check). Redirects are
+ *   not followed. A DI or wiring error answers HTTP 500. Prints one line per application, writes
+ *   .ai-dev/runtime/smoke.json. Exit 0 every status is 200, 1 another status or no answer, 2 usage,
+ *   no deploy file, or an application the deploy file does not name.
  *
  * env: one line per application endpoint of the deploy file (deploy.dev.yml by default): application,
  *   store or region, URL with scheme and port, session cookie name, container; then the services
@@ -50,6 +58,8 @@ Usage (from the project root):
   php runtime.php accounts [--role <role>] [--user <text>] [--limit N]
   php runtime.php login <app> <user> [--region <region or store>] [--host <host>] [--path <path>]
                         [--insecure] [--deploy-file <file>]
+  php runtime.php smoke [--app backoffice,backend-gateway] [--region <region or store>] [--insecure]
+                        [--deploy-file <file>]
 
 env       One line per application endpoint of the deploy file (default deploy.dev.yml): application,
           store or region, URL with scheme and port, session cookie name, container; then the
@@ -70,8 +80,15 @@ login     <app>: yves, agent, backoffice, merchant-portal (a session in a cookie
           file; a redirect after the login form is followed as GET, only to such a host. Writes
           .ai-dev/runtime/sessions/<app>-<user>.cookies or .token and prints one line: the result and
           the file. The password, the cookie value and the token are not printed.
+smoke     One GET, without a login, to the route of each application of --app (default
+          backoffice,backend-gateway): backoffice /security-gui/login, backend-gateway /health-check,
+          yves /, merchant-portal /security-merchant-portal-gui/login, glue-backend /health-check.
+          Redirects are not followed. Prints one line per application and writes
+          .ai-dev/runtime/smoke.json.
 
 Exit codes:
+  smoke          0 every status is 200; 1 another status or no answer; 2 usage, no deploy file, an
+                 application the deploy file does not name.
   env, accounts  0; 2 usage, no deploy file or application, a deploy file the reader cannot parse.
   login          0 logged in; 1 the application refused the login (a credentials question);
                  2 usage, no password, a host outside the deploy file (given, or reached by a redirect
@@ -105,6 +122,47 @@ const SR_LOGINS = [
     'glue-storefront' => ['application' => 'glue-storefront', 'path' => '/token', 'kind' => 'form-token'],
     'glue-backend' => ['application' => 'glue-backend', 'path' => '/token', 'kind' => 'form-token'],
 ];
+
+const SR_SMOKE_ROUTES = [
+    'backoffice' => ['application' => 'backoffice', 'path' => '/security-gui/login'],
+    'backend-gateway' => ['application' => 'backend-gateway', 'path' => '/health-check'],
+    'yves' => ['application' => 'yves', 'path' => '/'],
+    'merchant-portal' => ['application' => 'merchant-portal', 'path' => '/security-merchant-portal-gui/login'],
+    'glue-backend' => ['application' => 'glue-backend', 'path' => '/health-check'],
+];
+
+/**
+ * One GET without login to each named application. Read-only.
+ *
+ * @param list<string> $apps
+ * @param (callable(string, ?string, ?string, array): array)|null $request replaceable probe, as sr_request
+ *
+ * @return list<array{app: string, url: string, status: int, ok: bool}>|string the rows, or why the call cannot run
+ */
+function sr_smoke(array $deploy, array $apps, ?string $region, bool $insecure, ?callable $request = null): array|string
+{
+    $request ??= 'sr_request';
+    $rows = [];
+    foreach ($apps as $app) {
+        if (!isset(SR_SMOKE_ROUTES[$app])) {
+            return "unknown application {$app}: " . implode(', ', array_keys(SR_SMOKE_ROUTES));
+        }
+        $endpoints = array_values(array_filter(
+            df_applications($deploy),
+            static fn (array $row): bool => $row['application'] === SR_SMOKE_ROUTES[$app]['application']
+                && ($region === null || strcasecmp((string)$row['region'], $region) === 0 || strcasecmp((string)$row['store'], $region) === 0)
+        ));
+        if ($endpoints === []) {
+            return "the deploy file has no {$app} application" . ($region === null ? '' : ' in ' . $region);
+        }
+        usort($endpoints, static fn (array $a, array $b): int => $b['primal'] <=> $a['primal']);
+        $url = $endpoints[0]['url'] . SR_SMOKE_ROUTES[$app]['path'];
+        $response = $request($url, null, null, ['timeout' => 30, 'insecure' => $insecure]);
+        $rows[] = ['app' => $app, 'url' => $url, 'status' => (int)$response['status'], 'ok' => (int)$response['status'] === 200];
+    }
+
+    return $rows;
+}
 
 /**
  * @return list<string> files under $dir (relative to $root) whose name matches $name
@@ -816,10 +874,11 @@ function sr_main(array $argv): int
 
         return sr_print_accounts($root, sr_accounts($root), $options['role'] ?? null, $options['user'] ?? null, (int)($options['limit'] ?? SR_DEFAULT_LIMIT));
     }
-    if (!in_array($mode, ['env', 'login'], true)) {
+    if (!in_array($mode, ['env', 'login', 'smoke'], true)) {
         fwrite(STDERR, "Usage: php runtime.php env [--deploy-file <file>] [--app <application>] [--region <region>]\n"
             . "       php runtime.php accounts [--role <role>] [--user <text>] [--limit N]\n"
             . "       php runtime.php login <" . implode('|', array_keys(SR_LOGINS)) . "> <user> [--deploy-file <file>] [--region <region>] [--host <host>] [--path <login or token path>] [--insecure]\n"
+            . "       php runtime.php smoke [--app backoffice,backend-gateway] [--region <region>] [--deploy-file <file>] [--insecure]\n"
             . "       php runtime.php --help\n");
 
         return 2;
@@ -834,6 +893,23 @@ function sr_main(array $argv): int
         fwrite(STDERR, $deploy . ".\n");
 
         return 2;
+    }
+    if ($mode === 'smoke') {
+        $rows = sr_smoke($deploy, array_filter(explode(',', $options['app'] ?? 'backoffice,backend-gateway')), $options['region'] ?? null, isset($options['insecure']));
+        if (is_string($rows)) {
+            fwrite(STDERR, $rows . ".\n");
+
+            return 2;
+        }
+        $failed = array_filter($rows, static fn (array $r): bool => !$r['ok']);
+        foreach ($rows as $row) {
+            printf("%s %s: %s\n", $row['ok'] ? 'ok  ' : 'FAIL', $row['url'], $row['status'] === 0 ? 'no answer' : 'HTTP ' . $row['status']);
+        }
+        @mkdir($root . '/' . SR_STATE, 0777, true);
+        file_put_contents($root . '/' . SR_STATE . '/smoke.json', json_encode(['createdAt' => date('c'), 'rows' => $rows], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+        echo $failed === [] ? "Smoke: every application answers 200.\n" : sprintf("Smoke: %d application(s) do not answer 200: check the last DependencyProvider or ApplicationServices.php edit. Detail: %s/smoke.json\n", count($failed), SR_STATE);
+
+        return $failed === [] ? 0 : 1;
     }
     if ($mode === 'env') {
         return sr_print_env($deploy, $options['deploy-file'], $options['app'] ?? null, $options['region'] ?? null);

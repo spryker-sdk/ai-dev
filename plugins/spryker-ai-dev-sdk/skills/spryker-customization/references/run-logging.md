@@ -36,7 +36,11 @@ php <RUN-LOG> init <run> --title "<title>"         # end of Step 0: the folder, 
 php <RUN-LOG> step <run> 4 edit start              # [2026-08-10 14:02:11] STEP 4 — edit | START
 php <RUN-LOG> step <run> 4 edit end "<outcome>"    # [2026-08-10 14:31:47] STEP 4 — edit | END <outcome>
 php <RUN-LOG> step <run> 4 T3 start                # one boundary per task of the Short implementation plan
-php <RUN-LOG> iter <run> <ac> "<outcome>"          # [time] STEP 7 — self-correct iter=<k> AC=<ac> | END <outcome>
+php <RUN-LOG> iter <run> <ac> "<outcome>" --cause <id> --files <a,b> --edit <type> --verdict <v>
+                                                   # [time] STEP 7 — self-correct iter=<k> AC=<ac> | END <outcome>
+                                                   # exit 1 on a stuck signal (same cause+edit, same files+edit, insufficient-signal twice) or iteration 10
+php <RUN-LOG> phases <run> --on <list> --off <list>  # end of Step 0: PHASES line (design,refresh,verify,selfcorrect,cypress,static,review,screenshots)
+php <RUN-LOG> check-phases <run>                   # before Step 8: exit 0 on phases ran, off phases did not; 1 findings
 php <RUN-LOG> decision <run> "<text>"              # a bullet in decisions.md + a DECISION line
 php <RUN-LOG> decision <run> "<text>" --open       # a bullet under OPEN QUESTIONS / RISKS + an OPEN line
 php <RUN-LOG> status <run> built                   # the status: header line + a STATUS line

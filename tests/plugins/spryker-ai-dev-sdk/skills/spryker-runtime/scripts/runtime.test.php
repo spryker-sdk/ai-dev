@@ -413,6 +413,24 @@ check('login: the host does not answer -> exit 3', $downCode === 3 && str_contai
 $all = implode("\n", array_merge($outputs, [$envOut, $accOut]));
 check('no secret on standard output: passwords, hash, cookie value, token', !str_contains($all, $adminPassword) && !str_contains($all, $customerPassword) && !str_contains($all, $fixturePassword) && !str_contains($all, 'wrong-password-123') && !str_contains($all, $hash) && !str_contains($all, $cookieValue) && !str_contains($all, $tokenValue));
 
+// --- smoke ---
+$smokeDeploy = ['namespace' => 'x', 'groups' => ['EU' => ['region' => 'EU', 'applications' => [
+    'bo' => ['application' => 'backoffice', 'endpoints' => ['bo.local' => []]],
+    'gw' => ['application' => 'backend-gateway', 'endpoints' => ['gw.local' => []]],
+]]]];
+$probe = static fn (array $statuses): callable => static fn (string $url): array => ['status' => $statuses[parse_url($url, PHP_URL_HOST)] ?? 0, 'url' => $url, 'location' => null, 'body' => '', 'error' => null];
+$smokeOk = sr_smoke($smokeDeploy, ['backoffice', 'backend-gateway'], null, false, $probe(['bo.local' => 200, 'gw.local' => 200]));
+check('smoke: both applications answer 200, routes from the table', is_array($smokeOk) && count($smokeOk) === 2 && $smokeOk[0]['url'] === 'http://bo.local/security-gui/login' && $smokeOk[1]['url'] === 'http://gw.local/health-check' && $smokeOk[0]['ok'] && $smokeOk[1]['ok']);
+$smokeBad = sr_smoke($smokeDeploy, ['backoffice', 'backend-gateway'], null, false, $probe(['bo.local' => 200, 'gw.local' => 500]));
+check('smoke: a status that is not 200 is not ok', is_array($smokeBad) && $smokeBad[0]['ok'] && !$smokeBad[1]['ok'] && $smokeBad[1]['status'] === 500);
+check('smoke: an application the deploy file does not name is refused', is_string(sr_smoke($smokeDeploy, ['yves'], null, false, $probe([]))));
+$smokeProject = $tmp . '/smoke';
+write_file($smokeProject . '/deploy.dev.yml', "version: '0.1'\nnamespace: x\ngroups:\n    EU:\n        region: EU\n        applications:\n            bo:\n                application: backoffice\n                endpoints:\n                    '127.0.0.1:1':\n                        primal: true\n");
+[$smokeCode, $smokeOut] = runtime($smokeProject, ['smoke', '--app', 'backoffice']);
+check('smoke CLI: a host that does not answer -> exit 1, FAIL line, smoke.json written', $smokeCode === 1 && str_contains($smokeOut, 'FAIL') && str_contains($smokeOut, 'no answer') && is_file($smokeProject . '/.ai-dev/runtime/smoke.json'));
+[$smokeCode2] = runtime($smokeProject, ['smoke', '--app', 'backend-gateway']);
+check('smoke CLI: an application the deploy file lacks -> exit 2', $smokeCode2 === 2);
+
 $cleanup = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($cleanup as $entry) {
     $entry->isDir() && !$entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());

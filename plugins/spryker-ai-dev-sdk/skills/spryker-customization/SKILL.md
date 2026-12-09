@@ -50,7 +50,7 @@ Read [references/phases.md](references/phases.md) for the phase table with its d
 
 Present this as a checklist to the user. Confirm their choices before moving to Step 1. **Whatever phases are off, do not invoke their subagents** — skip those steps entirely in the workflow below.
 
-Once the quality bar and phase list are confirmed, **create `$BUILD_DIR` with `php <RUN-LOG> init spryker-customization/<feature-slug> --title "<title>"`** — reading [references/run-logging.md](references/run-logging.md) first, per the hard gate in "Run logging" above. It writes `run.log`, and `decisions.md` with its `title:` / `status: in-progress` header. Record the quality bar plus the on/off phase list as the first entries. Everything from here on appends to them.
+Once the quality bar and phase list are confirmed, **create `$BUILD_DIR` with `php <RUN-LOG> init spryker-customization/<feature-slug> --title "<title>"`** — reading [references/run-logging.md](references/run-logging.md) first, per the hard gate in "Run logging" above. It writes `run.log`, and `decisions.md` with its `title:` / `status: in-progress` header. Record the quality bar with `decision` and the phase list with `php <RUN-LOG> phases <run> --on <list> --off <list>` as the first entries. Everything from here on appends to them.
 
 ## Step 0c: PRD source — confirm before intake
 
@@ -253,6 +253,8 @@ Apply a clean local fix; escalate with options when a clean fix needs more scope
 When the Demo artifact capture phase is on (Step 0b), read [references/demo-capture.md](references/demo-capture.md) before the commit gate.
 
 ## Step 8: Final report and commit gate
+
+First run `php <RUN-LOG> check-phases <run>`: exit 1 means an on phase has no STEP line or an off phase ran; fix it before the report.
 
 Present the **Implementation Report** in the exact shape of **[references/final-report.md](references/final-report.md)** — quality bar, the Acceptance Criteria table, NFR verdicts (MVP), diff summary, caveats, the run-log path, and the closing *"Stage and commit these files?"* line.
 
