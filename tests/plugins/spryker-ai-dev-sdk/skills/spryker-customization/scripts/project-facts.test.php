@@ -85,4 +85,7 @@ $code = pf_namespace($fl);
 ob_end_clean();
 check('a namespace-resolution.md symlink out of the project is refused', $code === 2 && file_get_contents($fl . '-out/ns.md') === 'outside');
 
+[$code, $out] = $facts("<?php\n\$config[KernelConstants::PROJECT_NAMESPACES] = ['Acme', 'Pyz'];\narray_unshift(\$config[KernelConstants::PROJECT_NAMESPACES], 'Old');\n", ['Acme', 'Old']);
+check('array_unshift on the list is exit 1 with its line', $code === 1 && str_contains($out, 'line 3'));
+
 exit($failures === 0 ? 0 : 1);

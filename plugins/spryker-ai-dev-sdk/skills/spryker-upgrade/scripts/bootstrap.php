@@ -143,6 +143,14 @@ function spryker_upgrade_read_project_namespaces(string $code): array
             $append = true;
             $j += 2;
         }
+        // The list passed to a function (array_unshift, array_push, array_splice, unset, by reference) cannot be evaluated.
+        for ($k = $i - 1; $k >= 0 && $text($tokens[$k]) !== '['; $k--) {
+        }
+        $before = $text($tokens[$k - 2] ?? '');
+        if (in_array($before, ['(', ',', '&'], true)) {
+            $result['uncertain'] = "line {$line}: PROJECT_NAMESPACES passed to a function";
+            continue;
+        }
         if ($text($tokens[$j] ?? '') !== '=') {
             // A read (for example `$config[...PROJECT_NAMESPACES] ?? []`) is no assignment; other operators are uncertain.
             $op = $text($tokens[$j] ?? '');
