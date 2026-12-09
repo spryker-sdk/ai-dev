@@ -72,7 +72,7 @@ blanket `Bash(docker/sdk:*)` rule.
 Copy `guard-stop.php`, `guard-rebuild.php` and `lib.php` into the harness's project hooks folder under a
 `spryker-ai-dev-sdk/` subfolder (Claude Code: `.claude/hooks/spryker-ai-dev-sdk/`) and merge the
 `hooks` and `permissions` blocks of `settings.example.json` into the harness settings file
-(Claude Code: `.claude/settings.json`). Only Claude Code has a project settings file for hooks; under
+(Claude Code: `.claude/settings.json`). Only that harness has a project settings file for hooks; under
 Copilot both hooks come from the plugin install.
 
 ## Test
