@@ -17,7 +17,8 @@
  *             else the abstract row), the stock per warehouse of each concrete, and the concretes with no
  *             stock. A price is shown in major units. Only the default price row counts (a row of
  *             spy_price_product_store linked in spy_price_product_default); merchant-relationship and
- *             offer prices are left out. Two default rows with different prices: exit 1 (ambiguous).
+ *             offer prices are left out. Two default rows with different prices, or a default row with
+ *             no gross price (NULL): exit 1.
  * categories  per category key: the URL of the category node from `spy_url` in --locale. With --store the
  *             URL is prefixed with /<STORE> (upper case) unless it starts with /<STORE>/ in upper case;
  *             a locale prefix such as /de/ is not a store prefix.
@@ -156,6 +157,11 @@ function df2_products(PDO $pdo, array $skus, string $store, string $currency, st
         $ambiguous = null;
         $price = static function (string $column, int $id) use ($pdo, $store, $currency, &$ambiguous): ?int {
             $found = df2_rows($pdo, "SELECT ps.gross_price FROM spy_price_product_store ps JOIN spy_price_product_default ppd ON ppd.fk_price_product_store = ps.id_price_product_store JOIN spy_price_product pp ON pp.id_price_product = ps.fk_price_product JOIN spy_price_type pt ON pt.id_price_type = pp.fk_price_type JOIN spy_store s ON s.id_store = ps.fk_store JOIN spy_currency c ON c.id_currency = ps.fk_currency WHERE pp.{$column} = ? AND pt.name = 'DEFAULT' AND s.name = ? AND c.code = ? ORDER BY ps.id_price_product_store", [$id, $store, $currency]);
+            if (array_filter($found, static fn (array $r): bool => $r['gross_price'] === null) !== []) {
+                $ambiguous = 'no gross price in a default row (net only?)';
+
+                return null;
+            }
             $prices = array_values(array_unique(array_map(static fn (array $r): int => (int)$r['gross_price'], $found)));
             if (count($prices) > 1) {
                 $ambiguous = implode(', ', array_map(static fn (int $p): string => number_format($p / 100, 2, '.', ''), $prices));
@@ -190,7 +196,9 @@ function df2_products(PDO $pdo, array $skus, string $store, string $currency, st
         ];
         $urls === [] && $missing[] = "{$sku}: no URL for the abstract in {$locale}";
         if ($ambiguous !== null) {
-            $missing[] = "{$sku}: the default DEFAULT price for {$store} {$currency} is ambiguous ({$ambiguous})";
+            $missing[] = str_starts_with($ambiguous, 'no gross')
+                ? "{$sku}: the DEFAULT price for {$store} {$currency} has {$ambiguous}"
+                : "{$sku}: the default DEFAULT price for {$store} {$currency} is ambiguous ({$ambiguous})";
         } elseif ($gross === null) {
             $missing[] = "{$sku}: no DEFAULT price for {$store} {$currency}";
         }

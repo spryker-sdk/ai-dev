@@ -161,5 +161,9 @@ symlink($outside, $linked . '/.ai-dev');
 check('a symlinked .ai-dev outside the project -> exit 2, nothing written', $code === 2 && !is_dir($outside . '/demo-facts'));
 exec('rm -rf ' . escapeshellarg($outside));
 
+$pdo->exec("INSERT INTO spy_product_abstract VALUES (6, '600'); INSERT INTO spy_product VALUES (61, '600_1', 6); INSERT INTO spy_url VALUES ('/en/a-600', 1, 6, NULL); INSERT INTO spy_price_product VALUES (6, NULL, 61, 1); INSERT INTO spy_price_product_store VALUES (600, 6, 1, 1, NULL); INSERT INTO spy_price_product_default VALUES (6, 600);");
+[$code, $out] = facts($dir, array_merge(['products', '--sku', '600_1', '--store', 'DE', '--currency', 'EUR'], $dsn));
+check('products: a default row with no gross price -> exit 1, named, never 0.00', $code === 1 && str_contains($out, 'NO PRICE') && str_contains($out, 'no gross price') && !str_contains($out, '0.00'));
+
 exec('rm -rf ' . escapeshellarg($dir));
 exit($failures === 0 ? 0 : 1);
