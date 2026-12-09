@@ -8,17 +8,21 @@
  *
  * namespace: prints the `## Namespace resolution` block of spryker-customization Step 3 from
  * `KernelConstants::PROJECT_NAMESPACES` in config/Shared/config_default.php, and writes it to
- * .ai-dev/namespace-resolution.md. Comments are removed first and the last assignment counts. The
+ * .ai-dev/namespace-resolution.md. The config is read with the PHP tokenizer, in order: the last
+ * plain assignment counts, and `[] = '<Name>'` appends. The
  * target is the first listed namespace that has a src/<Ns>/ folder. The evidence line counts the PHP
  * files of that namespace that extend a `Pyz` class, or names the other src/ folders when Pyz is the
  * target.
  *
- * Exit codes: 0 the list was read and the target found; 1 no list in the config, or a list that is
- * not a plain list of names (for example built from getenv()), Pyz is the target then; 2 usage, not
- * the project root (no composer.json), or .ai-dev resolves outside the project root.
+ * Exit codes: 0 the list was read and the target found; 1 no list in the config, or a form that
+ * cannot be evaluated (a call such as explode(getenv()), an assignment inside an `if`); the line is
+ * named and Pyz is the target then; 2 usage, not the project root (no composer.json), or the file to
+ * write is a symlink or resolves outside the project root.
  */
 
 declare(strict_types=1);
+
+require_once __DIR__ . '/../../spryker-upgrade/scripts/bootstrap.php';
 
 /**
  * True when the class extends a name that a `use Pyz\...` line imports (with or without an alias).
@@ -38,35 +42,14 @@ function pf_extends_used_pyz(string $text): bool
     return false;
 }
 
-/** PHP code without comments; strings stay. */
-function pf_strip_comments(string $code): string
-{
-    $out = '';
-    foreach (token_get_all($code) as $token) {
-        if (is_array($token) && in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
-            continue;
-        }
-        $out .= is_array($token) ? $token[1] : $token;
-    }
-
-    return $out;
-}
-
 function pf_namespace(string $root): int
 {
     $config = 'config/Shared/config_default.php';
-    $code = is_file($root . '/' . $config) ? pf_strip_comments((string) file_get_contents($root . '/' . $config)) : '';
-    $listed = [];
-    $uncertain = null;
-    if (preg_match_all('/KernelConstants::PROJECT_NAMESPACES\]\s*=\s*([^;]*);/s', $code, $all)) {
-        $value = trim((string) end($all[1]));
-        if (preg_match('/^(?:\[|array\()\s*((?:[\'"][A-Za-z_][A-Za-z0-9_]*[\'"]\s*,?\s*)*)(?:\]|\))$/s', $value, $m)) {
-            preg_match_all('/[\'"]([A-Za-z_][A-Za-z0-9_]*)[\'"]/', $m[1], $names);
-            $listed = $names[1];
-        } else {
-            $uncertain = $value;
-        }
-    }
+    // Read with the tokenizer, in order: the last plain assignment, then the appended names. A form
+    // that cannot be evaluated (a call, an assignment inside a block) makes the list uncertain.
+    $read = spryker_upgrade_read_project_namespaces(is_file($root . '/' . $config) ? (string) file_get_contents($root . '/' . $config) : '');
+    $uncertain = $read['uncertain'];
+    $listed = $uncertain === null ? $read['list'] : [];
     $target = 'Pyz';
     foreach ($listed as $ns) {
         if (is_dir($root . '/src/' . $ns)) {
@@ -98,7 +81,7 @@ function pf_namespace(string $root): int
     if ($target !== 'Pyz') {
         $evidence = "Evidence: grep 'extends' src/{$target}/** -> {$extending}/{$total} are {$target}\\X extends Pyz\\X";
     } elseif ($uncertain !== null) {
-        $evidence = "Evidence: the list is not a plain list of names ({$uncertain}); it cannot be read with certainty";
+        $evidence = "Evidence: PROJECT_NAMESPACES cannot be read with certainty ({$uncertain} of {$config}); set the target by hand";
     } elseif ($listed !== [] && $others !== []) {
         $evidence = 'Evidence: Pyz is listed first; ' . implode(', ', array_map(static fn (string $n): string => "src/{$n}/", $others)) . ' exist(s)';
     } elseif ($others !== []) {
@@ -110,10 +93,9 @@ function pf_namespace(string $root): int
         . 'PROJECT_NAMESPACES = [' . ($listed === [] ? ($uncertain !== null ? 'not readable' : 'not found') : "'" . implode("', '", $listed) . "'") . "]   ({$config})\n"
         . "Target for ALL new/edited project files: src/{$target}/\n"
         . $evidence . "\n";
-    $real = realpath($root . '/.ai-dev');
-    $realRoot = (string) (realpath($root) ?: $root);
-    if (($real === false && is_link($root . '/.ai-dev')) || ($real !== false && !str_starts_with($real . '/', $realRoot . '/'))) {
-        fwrite(STDERR, ".ai-dev resolves outside the project root: refused; nothing written\n");
+    $unsafe = spryker_upgrade_outside_root($root, $root . '/.ai-dev/namespace-resolution.md');
+    if ($unsafe !== null) {
+        fwrite(STDERR, $unsafe . ": refused; nothing written\n");
 
         return 2;
     }

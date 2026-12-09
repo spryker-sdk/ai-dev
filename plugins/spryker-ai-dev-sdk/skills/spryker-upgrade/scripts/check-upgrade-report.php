@@ -12,8 +12,9 @@
  *   - each of the 12 section headings starts with its name (after an optional number);
  *   - the section "Versions moved" has the line `Majors: <N>`; no lock-diff-report.json is a problem;
  *   - the red tests are the lines of failing-tests-baseline.txt, each written in the report as a whole name;
- *   - the section "What is proven and what is not" names each unproven check by its label, on a line
- *     that says it did not run (not run, not proven, skipped, missing, ...).
+ *   - the section "What is proven and what is not" says of each unproven check that it did not run,
+ *     in a fixed form: `<label>: not run`, `Not run: <label>, ...`, or a heading `<label>` with
+ *     `not run` at the start of the next line (also `did not run`, `not proven`).
  * Handover: issue ids, `<where>` values and fix ids match as whole tokens; a finding status is one of
  * the five statuses (free text only for the area `unused code`); a release step is `verified` or `not needed`.
  *
@@ -29,11 +30,11 @@ const CUR_SECTIONS = [
     'Versions moved' => 'versions moved', 'Tooling' => 'tooling', 'Damage found' => 'damage found',
     'Deprecations' => 'deprecations', 'Static checks' => 'static checks', 'Tests' => 'tests',
     'Back Office crawl and verifier' => 'back office crawl', 'Publish check' => 'publish check',
-    'Pending DB migrations' => 'pending db migrations', 'Features' => '(?:new )?features', 'Performance fixes' => 'performance fixes',
+    'Pending DB migrations' => 'pending (?:db|database) migrations', 'Features' => '(?:new )?features', 'Performance fixes' => 'performance fixes',
     'What is proven' => 'what is proven',
 ];
-/** words that mark a line of section 12 as "did not run" */
-const CUR_NOT_RUN = '/\b(not run|did not run|not proven|unproven|not checked|skipped|missing|no evidence|not reached)\b/i';
+/** the marker that says a check did not run; it counts only at a fixed position (see cur_named_not_run) */
+const CUR_NOT_RUN = '(?:not run|did not run|not proven)';
 const CUR_FINDING_STATUSES = [
     'Current behavior covered by a test', 'Current behavior partly covered by a test',
     'Current behavior not covered by a test', 'Fixed in the tests pull request', 'Fixed in the upgrade pull request',
@@ -124,7 +125,7 @@ function cur_developer(string $text, string $stateDir, string $matrixFile): arra
     } else {
         $expected = count($lock['major']);
         $versions = (string)cur_section_body($text, CUR_SECTIONS['Versions moved']);
-        if (!preg_match('/^\s*[-*]?\s*Majors:\s*(\d+)/mi', $versions, $m)) {
+        if (!preg_match('/^\s*(?:[-*+]\s+)?(?:\*\*|__|\*|_)?Majors:(?:\*\*|__|\*|_)?\s*(\d+)/mi', $versions, $m)) {
             $problems[] = 'line "Majors: <N>" missing in section "Versions moved" (state: ' . $expected . ')';
         } elseif ((int)$m[1] !== $expected) {
             $problems[] = 'Majors is ' . $m[1] . ', lock-diff-report.json has ' . $expected;
@@ -138,14 +139,7 @@ function cur_developer(string $text, string $stateDir, string $matrixFile): arra
     }
     $proven = (string)cur_section_body($text, CUR_SECTIONS['What is proven']);
     foreach (cur_unproven($stateDir, $matrixFile) as $check) {
-        $named = false;
-        foreach (preg_split('/\R|(?<=[.;])\s+/u', $proven) ?: [] as $line) {
-            if (stripos($line, $check['label']) !== false && preg_match(CUR_NOT_RUN, $line)) {
-                $named = true;
-                break;
-            }
-        }
-        if (!$named) {
+        if (!cur_named_not_run($proven, $check['label'])) {
             $problems[] = 'unproven check not named as not run in "What is proven": ' . $check['label'] . ' (' . $check['why'] . ')';
         }
     }
@@ -153,15 +147,58 @@ function cur_developer(string $text, string $stateDir, string $matrixFile): arra
     return $problems;
 }
 
-/** Whole-token match: the needle is not part of a longer id or path. */
+/**
+ * Whether section 12 says that the check did not run, in one of three fixed forms:
+ *   `<label>: not run …` (the marker right after the label, `:` or a dash between them allowed);
+ *   `Not run: …, <label>, …` (the marker at the start of the line, a list after it);
+ *   a heading with the label, and the marker at the start of the next non-empty line.
+ * Words such as "missing" or "skipped" elsewhere in a line do not count.
+ */
+function cur_named_not_run(string $section, string $label): bool
+{
+    $lines = preg_split('/\r\n|\n|\r/', $section) ?: [];
+    $l = preg_quote($label, '/');
+    $lead = '^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__)?';
+    foreach ($lines as $i => $line) {
+        $line = str_replace(['**', '__'], '', $line);
+        if (preg_match('/(?<![\w])' . $l . '\s*(?:[:—–-]\s*|\s+)' . CUR_NOT_RUN . '\b/iu', $line)) {
+            return true;
+        }
+        if (preg_match('/' . $lead . CUR_NOT_RUN . '\s*:(.*)$/i', $line, $m) && preg_match('/(?<![\w])' . $l . '(?![\w])/i', $m[1])) {
+            return true;
+        }
+        if (preg_match('/^#{1,6}\s*(?:\d+[.)]\s*)?' . $l . '\s*$/i', trim($line))) {
+            for ($j = $i + 1; $j < count($lines) && trim($lines[$j]) === ''; $j++) {
+            }
+            if (isset($lines[$j]) && preg_match('/' . $lead . CUR_NOT_RUN . '\b/i', str_replace(['**', '__'], '', $lines[$j]))) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Whole-token match: the needle is not part of a longer id or path. Whitespace runs compare as one
+ * space. A needle that starts with `/` (an endpoint) may follow a host name.
+ */
 function cur_has_token(string $text, string $needle): bool
 {
-    return $needle !== '' && (bool)preg_match('/(?<![\w\/.:-])' . preg_quote($needle, '/') . '(?![\w\/])/', $text);
+    $needle = trim((string)preg_replace('/\s+/u', ' ', $needle));
+    if ($needle === '') {
+        return false;
+    }
+    $text = (string)preg_replace('/\s+/u', ' ', $text);
+    $before = $needle[0] === '/' ? '(?<![\/])' : '(?<![\w\/.:-])';
+
+    return (bool)preg_match('/' . $before . preg_quote($needle, '/') . '(?![\w\/])/u', $text);
 }
 
 function cur_handover(string $text, string $stateDir): array
 {
-    $text = html_entity_decode(strip_tags($text));
+    // A tag becomes a space, so that adjacent cells (`<td>a</td><td>b</td>`) do not join.
+    $text = html_entity_decode((string)preg_replace('/<[^>]*>/', ' ', $text), ENT_QUOTES | ENT_HTML5);
     $problems = [];
     foreach (spryker_upgrade_md_rows($stateDir . '/security-fixes.md') as $row) {
         if (!cur_has_token($text, $row[0])) {

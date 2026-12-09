@@ -455,6 +455,27 @@ foreach (['rel-a', 'rel-b', 'rel-c'] as $label) {
 check('a changed glossary key and a product in another category are named', $exit === 1 && str_contains($output, 'spy_glossary_key') && str_contains($output, 'spy_product_category'));
 [$exit, $output] = $copyRun(['--compare', 'rel-a', 'rel-c']);
 check('the same relation under other category ids is equal', $exit === 0);
+// a category node moved under another parent is a difference; the same tree under other ids is not
+$treeDb = static function (string $file, int $parent, int $offset = 0): void {
+    $pdo = new PDO('sqlite:' . $file);
+    $pdo->exec('CREATE TABLE spy_category (id_category INTEGER, category_key TEXT)');
+    $pdo->exec('CREATE TABLE spy_category_node (id_category_node INTEGER, fk_category INTEGER, fk_parent_category_node INTEGER, is_root INTEGER)');
+    $pdo->exec('CREATE TABLE spy_thing (id_thing INTEGER, fk_unknown_target INTEGER, name TEXT)');
+    $pdo->exec('INSERT INTO spy_category VALUES (' . (5 + $offset) . ", 'shoes'), (" . (6 + $offset) . ", 'hats'), (" . (7 + $offset) . ", 'kids')");
+    $pdo->exec('INSERT INTO spy_category_node VALUES (' . (1 + $offset) . ', ' . (5 + $offset) . ', NULL, 1), (' . (2 + $offset) . ', ' . (6 + $offset) . ', NULL, 1), (' . (3 + $offset) . ', ' . (7 + $offset) . ', ' . ($parent + $offset) . ', 0)');
+    $pdo->exec("INSERT INTO spy_thing VALUES (1, 1, 'x')");
+};
+$treeDb($dumpDir . '/tree-a.db', 1);
+$treeDb($dumpDir . '/tree-b.db', 2);
+$treeDb($dumpDir . '/tree-c.db', 1, 50);
+foreach (['tree-a', 'tree-b', 'tree-c'] as $label) {
+    [, $treeOut] = $copyRun(['--dump', $label, '--dsn', 'sqlite:' . $dumpDir . '/' . $label . '.db']);
+}
+check('a relation column without a target table is listed as not compared', str_contains($treeOut, 'not compared') && str_contains($treeOut, 'spy_thing.fk_unknown_target'));
+[$exit, $output] = $copyRun(['--compare', 'tree-a', 'tree-b']);
+check('a node moved under another parent is a difference', $exit === 1 && str_contains($output, 'spy_category_node'));
+[$exit] = $copyRun(['--compare', 'tree-a', 'tree-c']);
+check('the same tree under other ids is equal', $exit === 0);
 // a label with a path writes nothing outside
 [$exit] = $copyRun(['--dump', '../../outside-dump', '--dsn', 'sqlite:' . $dumpDir . '/rel-a.db']);
 check('a label with .. is exit 2 and writes nothing', $exit === 2 && !is_file(dirname($dumpDir, 2) . '/outside-dump.json') && !is_file(dirname($dumpDir) . '/state-../../outside-dump.json'));

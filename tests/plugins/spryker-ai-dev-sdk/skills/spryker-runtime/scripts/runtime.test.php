@@ -445,6 +445,18 @@ symlink($tmp . '/smoke-outside', $smokeSym . '/.ai-dev');
 [$smokeCode4] = runtime($smokeSym, ['smoke', '--app', 'backoffice']);
 check('smoke CLI: a .ai-dev symlink out of the project -> exit 2, nothing written', $smokeCode4 === 2 && !is_dir($tmp . '/smoke-outside/runtime'));
 
+foreach (['runtime folder' => '/.ai-dev/runtime', 'smoke.json file' => '/.ai-dev/runtime/smoke.json'] as $case => $link) {
+    $p2 = $tmp . '/smoke-' . md5($case);
+    write_file($p2 . '/composer.json', '{}');
+    copy($smokeProject . '/deploy.dev.yml', $p2 . '/deploy.dev.yml');
+    @mkdir(dirname($p2 . $link), 0777, true);
+    $target = $tmp . '/smoke-out-' . md5($case);
+    $case === 'runtime folder' ? mkdir($target) : file_put_contents($target, 'outside');
+    symlink($target, $p2 . $link);
+    [$c] = runtime($p2, ['smoke', '--app', 'backoffice']);
+    check("smoke CLI: a symlinked $case out of the project -> exit 2", $c === 2 && !is_file($target . '/smoke.json') && (is_dir($target) || file_get_contents($target) === 'outside'));
+}
+
 $cleanup = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($cleanup as $entry) {
     $entry->isDir() && !$entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());

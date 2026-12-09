@@ -51,6 +51,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/deploy-file.php';
 require_once __DIR__ . '/../../spryker-upgrade/scripts/backoffice-smoke.php';
+require_once __DIR__ . '/../../spryker-upgrade/scripts/bootstrap.php';
 
 const SR_STATE = '.ai-dev/runtime';
 const SR_HELP = <<<'HELP'
@@ -916,13 +917,10 @@ function sr_main(array $argv): int
         foreach ($rows as $row) {
             printf("%s %s: %s\n", $row['ok'] ? 'ok  ' : 'FAIL', $row['url'], $row['status'] === 0 ? 'no answer' : 'HTTP ' . $row['status']);
         }
-        $realState = $root . '/.ai-dev';
-        while (!file_exists($realState) && !is_link($realState) && $realState !== $root) {
-            $realState = dirname($realState);
-        }
-        $realState = realpath($realState);
-        if ($realState === false || !str_starts_with($realState . '/', $root . '/')) {
-            fwrite(STDERR, ".ai-dev resolves outside the project root: refused; nothing written.\n");
+        // The written file and every folder on the way, with symlinks resolved, stay inside the project.
+        $unsafe = spryker_upgrade_outside_root($root, $root . '/' . SR_STATE . '/smoke.json');
+        if ($unsafe !== null) {
+            fwrite(STDERR, $unsafe . ": refused; nothing written.\n");
 
             return 2;
         }

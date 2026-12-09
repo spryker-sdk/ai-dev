@@ -97,6 +97,9 @@ check('overrides: --old-vendor without a value is a usage error', $code === 2);
 $forms = [
     'alias' => "<?php\nnamespace Pyz\\Zed\\A\\Business\\Model;\nuse Spryker\\Zed\\A\\Business\\Model\\Writer as SprykerWriter;\nclass Writer extends SprykerWriter {}\n",
     'full name' => "<?php\nnamespace Pyz\\Zed\\A\\Business\\Model;\nclass Writer extends \\Spryker\\Zed\\A\\Business\\Model\\Writer {}\n",
+    'group use' => "<?php\nnamespace Pyz\\Zed\\A\\Business\\Model;\nuse Spryker\\Zed\\A\\Business\\Model\\{Writer as SprykerWriter, Reader};\nclass Writer extends SprykerWriter {}\n",
+    'namespace use' => "<?php\nnamespace Pyz\\Zed\\A\\Business\\Model;\nuse Spryker\\Zed\\A\\Business\\Model as Core;\nclass Writer extends Core\\Writer {}\n",
+    'final multi-line' => "<?php\nnamespace Pyz\\Zed\\A\\Business\\Model;\nuse Spryker\\Zed\\A\\Business\\Model\\Writer as SprykerWriter;\nfinal class Writer\n    extends SprykerWriter\n{}\n",
     'other class name' => "<?php\nnamespace Pyz\\Zed\\A\\Business\\Model;\nuse Spryker\\Zed\\A\\Business\\Model\\Writer as BaseWriter;\nclass PyzWriter extends BaseWriter {}\n",
 ];
 foreach ($forms as $name => $code) {
@@ -133,5 +136,32 @@ check('lock: a recorded project override excuses the lock', $code === 0);
 $dir = project();
 [$code] = run_script('check-security-fixes.php', [], $dir);
 check('no input: exit 2 and no state folder written', $code === 2 && !is_dir($dir . '/.spryker-upgrade'));
+
+// a namespace list that cannot be read is exit 2, not a search of src/Pyz only
+$dir = project();
+$state = $dir . '/.spryker-upgrade/state';
+put($dir . '/composer.lock', json_encode(['packages' => [['name' => 'spryker-shop/cart-page', 'version' => '2.0.0']]]));
+put($state . '/security-fixes.md', "| SA-1 | spryker-shop/cart-page: 2.0.0 | none | fixed |\n");
+put($dir . '/vendor/spryker-shop/cart-page/src/SprykerShop/Yves/CartPage/Theme/default/views/cart/cart.twig', "new\n");
+put($state . '/vendor-baseline/vendor/spryker-shop/cart-page/src/SprykerShop/Yves/CartPage/Theme/default/views/cart/cart.twig', "old\n");
+put($dir . '/src/Acme/Yves/CartPage/Theme/default/views/cart/cart.twig', "project\n");
+foreach (['env default' => "explode(',', getenv('NS') ?: 'Acme,Pyz')", 'block' => null] as $case => $value) {
+    put($dir . '/config/Shared/config_default.php', $value !== null
+        ? "<?php\n\$config[KernelConstants::PROJECT_NAMESPACES] = $value;\n"
+        : "<?php\n\$config[KernelConstants::PROJECT_NAMESPACES] = ['Pyz'];\nif (getenv('X')) {\n    \$config[KernelConstants::PROJECT_NAMESPACES] = ['Acme', 'Pyz'];\n}\n");
+    [$code, $out] = run_script('check-security-fixes.php', ['--overrides'], $dir);
+    check("overrides: a namespace list from '$case' is exit 2", $code === 2 && str_contains($out, 'cannot be read'));
+}
+put($dir . '/config/Shared/config_default.php', "<?php\n\$config[KernelConstants::PROJECT_NAMESPACES] = ['Pyz'];\n\$config[KernelConstants::PROJECT_NAMESPACES][] = 'Acme';\n");
+[$code, $out] = run_script('check-security-fixes.php', ['--overrides'], $dir);
+check('overrides: an appended namespace is searched', $code === 1 && str_contains($out, 'overridden in src/Acme/'));
+
+// a separator line under the second data row does not drop a row
+$dir = project();
+$state = $dir . '/.spryker-upgrade/state';
+put($dir . '/composer.lock', json_encode(['packages' => [['name' => 'spryker/a', 'version' => '1.2.0']]]));
+put($state . '/security-fixes.md', "| SA-1 | spryker/a: 1.1.0 | none | fixed |\n| SA-2 | spryker/a: 1.3.0 | none | fixed |\n|---|---|---|---|\n");
+[$code, $out] = run_script('check-security-fixes.php', [], $dir);
+check('lock: only the first row of a table can be its header', $code === 1 && str_contains($out, 'SA-2'));
 
 exit($failures === 0 ? 0 : 1);

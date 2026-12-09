@@ -11,9 +11,11 @@
  * Per database table: the row count and a hash of the rows, with identifiers and timestamps left
  * out (columns `id_*`, `*_at`, `uuid`, `key` of `*_storage` and `*_search` tables, and the same keys
  * inside JSON values), so that the same data imported in another order or under other ids compares
- * equal. A relation column `fk_<name>` is compared by the content of the row it points to (the row of
- * the table with the column `id_<name>`, without its own ids), so a product moved to another category
- * is a difference; an `fk_*` column whose table is not found is left out. Per
+ * equal. A relation column `fk_<name>` is compared by the natural key of the row it points to: the
+ * row of the table with the column `id_<name>` (or, with the leading words dropped, `id_category_node`
+ * for `fk_parent_category_node`), with its own relations resolved the same way. So a product moved to
+ * another category, or a node moved under another parent, is a difference. An `fk_*` column whose
+ * table is not found is left out and listed as "not compared" in the dump output and the dump file. Per
  * search index: the document count and a hash of the mappings and settings (creation date, uuid,
  * version and name left out). Per key-value storage (Redis): the number of keys for each key prefix
  * (the first two segments, so the ids in the keys do not matter); SPRYKER_KEY_VALUE_STORE_HOST,
@@ -74,7 +76,7 @@ function ds_strip_json(mixed $value): mixed
 /**
  * The row as compared: identifier and timestamp columns removed, JSON values normalised the same way.
  */
-function ds_normalise_row(array $row, string $table = '', array $references = []): string
+function ds_normalise_row(array $row, string $table = '', ?callable $resolve = null): string
 {
     $clean = [];
     foreach ($row as $column => $value) {
@@ -83,11 +85,12 @@ function ds_normalise_row(array $row, string $table = '', array $references = []
             continue;
         }
         if (str_starts_with($column, 'fk_')) {
-            $target = 'id_' . substr($column, 3);
-            if (!isset($references[$target])) {
+            // A relation compares by the natural key of the row it points to; unresolved, it is left out.
+            $mapped = $resolve === null ? false : $resolve($column, $value);
+            if ($mapped === false) {
                 continue;
             }
-            $value = $value === null ? null : bin2hex($references[$target][(string)$value] ?? 'missing');
+            $value = $mapped;
         }
         if (is_string($value) && $value !== '' && ($value[0] === '{' || $value[0] === '[')) {
             $decoded = json_decode($value, true);
@@ -99,13 +102,35 @@ function ds_normalise_row(array $row, string $table = '', array $references = []
     }
     ksort($clean);
 
-    return json_encode($clean);
+    return (string)json_encode($clean, JSON_INVALID_UTF8_SUBSTITUTE);
 }
 
 /**
+ * The id column that a relation column points to: `fk_<name>` -> `id_<name>`; when no table has that
+ * column, the leading words are dropped (`fk_parent_category_node` -> `id_category_node`).
+ *
+ * @param array<string, string> $idColumns id column => table
+ */
+function ds_fk_target(string $column, array $idColumns): ?string
+{
+    $words = explode('_', substr($column, 3));
+    while ($words !== []) {
+        $candidate = 'id_' . implode('_', $words);
+        if (isset($idColumns[$candidate])) {
+            return $candidate;
+        }
+        array_shift($words);
+    }
+
+    return null;
+}
+
+/**
+ * @param list<string> $skipped receives `table.column` of each relation column that was left out
+ *
  * @return array<string, array{rows: int, hash: string}>
  */
-function ds_dump_tables(PDO $pdo, string $engine): array
+function ds_dump_tables(PDO $pdo, string $engine, array &$skipped = []): array
 {
     $tables = match ($engine) {
         'sqlite' => $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")->fetchAll(PDO::FETCH_COLUMN),
@@ -115,30 +140,77 @@ function ds_dump_tables(PDO $pdo, string $engine): array
     sort($tables);
     $tables = array_values(array_filter($tables, static fn ($table): bool => !preg_match(DS_SKIP_TABLES, (string)$table)));
     $quote = static fn (string $table): string => $engine === 'mysql' ? '`' . $table . '`' : '"' . $table . '"';
-    // First pass: for each table that has its own `id_<table without spy_>` column, the content of
-    // each row (ids and relations left out), so that `fk_<name>` compares by content, not by id.
-    $references = [];
+    // The id column of each table (`id_<table without spy_>`), and the columns of each table.
+    $idColumns = [];
+    $columns = [];
     foreach ($tables as $table) {
+        $first = $pdo->query('SELECT * FROM ' . $quote((string)$table) . ' LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+        $columns[(string)$table] = $first === false ? [] : array_map('strval', array_keys($first));
         $idColumn = 'id_' . preg_replace('/^spy_/', '', (string)$table);
-        $statement = $pdo->query('SELECT * FROM ' . $quote((string)$table));
-        while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
-            if (!array_key_exists($idColumn, $row)) {
-                break;
-            }
-            $own = array_filter($row, static fn ($c): bool => !str_starts_with((string)$c, 'fk_'), ARRAY_FILTER_USE_KEY);
-            $references[$idColumn][(string)$row[$idColumn]] = md5(ds_normalise_row($own, (string)$table), true);
+        if (in_array($idColumn, $columns[(string)$table], true)) {
+            $idColumns[$idColumn] = (string)$table;
         }
     }
+    // The rows of each table that a relation points to, by id.
+    $targets = [];
+    foreach ($columns as $table => $cols) {
+        foreach ($cols as $col) {
+            if (str_starts_with($col, 'fk_')) {
+                $target = ds_fk_target($col, $idColumns);
+                if ($target === null) {
+                    $skipped[] = $table . '.' . $col;
+                } else {
+                    $targets[$target] = $idColumns[$target];
+                }
+            }
+        }
+    }
+    $rowsById = [];
+    foreach ($targets as $idColumn => $table) {
+        $statement = $pdo->query('SELECT * FROM ' . $quote($table));
+        while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
+            $rowsById[$idColumn][(string)$row[$idColumn]] = $row;
+        }
+    }
+    // The natural key of a row: its content with every relation replaced by the natural key of the
+    // row it points to, resolved recursively (a node by its category and its parent node).
+    $memo = [];
+    $resolve = null;
+    $resolve = static function (string $column, $value, int $depth = 0) use (&$resolve, &$memo, $idColumns, $rowsById): string|false|null {
+        $target = ds_fk_target($column, $idColumns);
+        if ($target === null) {
+            return false;
+        }
+        if ($value === null) {
+            return null;
+        }
+        $id = (string)$value;
+        if (isset($memo[$target][$id])) {
+            return $memo[$target][$id];
+        }
+        $row = $rowsById[$target][$id] ?? null;
+        if ($row === null) {
+            return 'missing';
+        }
+        if ($depth > 12) {
+            return 'deep';
+        }
+        $memo[$target][$id] = 'cycle';
+        $key = md5(ds_normalise_row($row, $idColumns[$target], static fn (string $c, $v) => $resolve($c, $v, $depth + 1)));
+
+        return $memo[$target][$id] = $key;
+    };
     $result = [];
     foreach ($tables as $table) {
         $hashes = [];
         $statement = $pdo->query('SELECT * FROM ' . $quote((string)$table));
         while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
-            $hashes[] = md5(ds_normalise_row($row, (string)$table, $references));
+            $hashes[] = md5(ds_normalise_row($row, (string)$table, $resolve));
         }
         sort($hashes);
         $result[(string)$table] = ['rows' => count($hashes), 'hash' => md5(implode('', $hashes))];
     }
+    sort($skipped);
 
     return $result;
 }
@@ -457,7 +529,9 @@ function ds_main(array $argv): int
 
         return 2;
     }
-    $dump = ['label' => $label, 'createdAt' => date('c'), 'tables' => ds_dump_tables($pdo, $engine), 'search' => $search];
+    $skipped = [];
+    $dump = ['label' => $label, 'createdAt' => date('c'), 'tables' => ds_dump_tables($pdo, $engine, $skipped), 'search' => $search];
+    $dump['notCompared'] = $skipped;
     $dump['searchSchema'] = $search === [] ? [] : ds_dump_search_schema($env, array_keys($search));
     $dump['redis'] = $redis;
     $file = __DIR__ . '/state-' . $label . '.json';
@@ -467,6 +541,9 @@ function ds_main(array $argv): int
         return 2;
     }
     fwrite(STDOUT, sprintf("%s: %d tables, %d search indices, %d key prefixes -> %s\n", $label, count($dump['tables']), count($dump['search']), count($dump['redis']), $file));
+    if ($skipped !== []) {
+        fwrite(STDOUT, sprintf("not compared (no table has the id column): %s\n", implode(', ', $skipped)));
+    }
 
     return 0;
 }

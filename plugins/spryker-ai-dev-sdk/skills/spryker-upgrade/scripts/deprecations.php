@@ -45,11 +45,32 @@ function dep_interfaces(string $root, string $fqcn): array
     return $names;
 }
 
-function dep_load(string $stateDir): array
+function dep_load(string $stateDir, bool $rebuild = false): array
 {
-    $data = is_file($stateDir . '/' . DEP_FILE) ? json_decode((string)file_get_contents($stateDir . '/' . DEP_FILE), true) : null;
+    $file = $stateDir . '/' . DEP_FILE;
+    if (!is_file($file)) {
+        return ['items' => []];
+    }
+    $data = json_decode((string)file_get_contents($file), true);
+    $valid = is_array($data) && is_array($data['items'] ?? null);
+    foreach ($valid ? $data['items'] : [] as $name => $item) {
+        if (!is_string($name) || !is_array($item) || !is_array($item['usedIn'] ?? null)
+            || !(($item['decision'] ?? null) === null || in_array($item['decision'], ['apply', 'defer', 'keep'], true))) {
+            $valid = false;
+            break;
+        }
+    }
+    if (!$valid && $rebuild) {
+        fwrite(STDERR, DEP_FILE . " cannot be read; the table is built again without earlier decisions.\n");
 
-    return is_array($data) ? $data : ['items' => []];
+        return ['items' => []];
+    }
+    if (!$valid) {
+        fwrite(STDERR, DEP_FILE . " cannot be read (not JSON, or not {\"items\": {<item>: {\"usedIn\": [...], ...}}}); run deprecations.php table again.\n");
+        exit(2);
+    }
+
+    return $data;
 }
 
 function dep_save(string $stateDir, array $data): void
@@ -57,12 +78,21 @@ function dep_save(string $stateDir, array $data): void
     file_put_contents($stateDir . '/' . DEP_FILE, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
 }
 
-/** Whether the code names the class by its full name (a `use` line or `\\Fqcn`); comments do not count. */
-function dep_names_class(string $code, string $fqcn): bool
+/**
+ * Whether one of the files names the class: an import in any `use` form (single, aliased, group, a
+ * namespace prefix), a full name, or a name resolved through them. Comments do not count.
+ *
+ * @param string|list<string> $code the code of each file
+ */
+function dep_names_class(string|array $code, string $fqcn): bool
 {
-    $code = (string)preg_replace(['~/\*.*?\*/~s', '~(?<![:"\'])//[^\n]*~', '~^\s*#[^\n]*~m'], '', $code);
+    foreach ((array)$code as $file) {
+        if (in_array(strtolower(ltrim($fqcn, '\\')), spryker_upgrade_class_refs((string)$file), true)) {
+            return true;
+        }
+    }
 
-    return (bool)preg_match('/(?<![\w\\\\])\\\\?' . preg_quote(ltrim($fqcn, '\\'), '/') . '(?![\w\\\\])/', $code);
+    return false;
 }
 
 function dep_text(string $root, string $file): string
@@ -85,7 +115,7 @@ if ($mode !== 'table' && !is_file(spryker_upgrade_state_path($root) . '/' . DEP_
     exit(2);
 }
 $stateDir = spryker_upgrade_state_dir($root);
-$data = dep_load($stateDir);
+$data = dep_load($stateDir, $mode === 'table');
 
 if ($mode === 'table') {
     $report = is_file($stateDir . '/plugin-usage-report.json') ? json_decode((string)file_get_contents($stateDir . '/plugin-usage-report.json'), true) : null;
@@ -121,7 +151,7 @@ if ($mode === 'table') {
     $lines = ['| Item | Where it is used | Replacement | Flags | Difference | Possible consequences | Recommendation |', '|---|---|---|---|---|---|---|'];
     foreach ($items as $name => &$item) {
         $flags = [];
-        $text = implode("\n", array_map(static fn (string $f): string => dep_text($root, $f), $item['usedIn']));
+        $text = array_map(static fn (string $f): string => dep_text($root, $f), $item['usedIn']);
         if ($item['replacement'] !== '' && dep_names_class($text, $item['replacement'])) {
             $flags[] = 'registered';
         }
@@ -165,7 +195,7 @@ if ($mode === 'decide') {
 $problems = [];
 $notChecked = [];
 foreach ($data['items'] as $name => $item) {
-    $text = implode("\n", array_map(static fn (string $f): string => dep_text($root, $f), (array)($item['usedIn'] ?? [])));
+    $text = array_map(static fn (string $f): string => dep_text($root, (string)$f), $item['usedIn']);
     $wired = $item['usedIn'] !== [] && dep_names_class($text, $name);
     if (($item['decision'] ?? null) !== null && $item['usedIn'] === []) {
         $notChecked[] = $name;

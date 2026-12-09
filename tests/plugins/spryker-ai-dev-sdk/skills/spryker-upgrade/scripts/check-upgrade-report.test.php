@@ -157,4 +157,45 @@ stream_get_contents($pipes[1]);
 proc_close($p);
 check('state override outside the project: no .gitignore outside', !is_file($outside . '/.gitignore'));
 
+// --- recheck ---
+// the "not run" marker counts only at a fixed position
+put($state . '/failing-tests-baseline.txt', "FooTest::testBar\n");
+put($state . '/lock-diff-report.json', json_encode(['major' => [['package' => 'spryker/a']]]));
+@unlink($state . '/backoffice-smoke-report.json');
+@unlink($state . '/storage-search-counts-report.json');
+$base = str_replace('- Back Office crawl: not run. Publish check: not run.', '- Publish check: not run.', $report);
+foreach (['Back Office crawl: passed, nothing missing.', 'Back Office crawl ran on all 214 pages, no evidence of errors', 'Back Office crawl: no page skipped, all green'] as $claim) {
+    [$code] = $dev('claim2.md', $base . "- $claim\n");
+    check("developer: '$claim' is no not-run line", $code === 1);
+}
+foreach (['- Back Office crawl — not run (no browser)', '- **Back Office crawl**: did not run', "- Not run: Back Office crawl, acceptance suites", "### Back Office crawl\nNot run: no browser in the container."] as $form) {
+    [$code, $out] = $dev('form.md', $base . $form . "\n");
+    check('developer: not-run form accepted: ' . strtok($form, "\n"), $code === 0);
+}
+[$code] = $dev('bold.md', str_replace("Majors: 1\n", "**Majors:** 1\n", $report) . "- Back Office crawl: not run.\n");
+check('developer: **Majors:** 1 is read', $code === 0);
+[$code] = $dev('db.md', str_replace('## Pending DB migrations', '## 9. Pending database migrations', $report) . "- Back Office crawl: not run.\n");
+check('developer: "Pending database migrations" is the section', $code === 0);
+
+// handover: HTML cells, endpoints in URLs, and the skill's own example report
+put($state . '/security-fixes.md', "| SA-1 | spryker/a: 1.0.0 | none | fixed |\n");
+put($state . '/findings.md', "| orders | wrong total | src/Pyz/X.php:10 | Current behavior not covered by a test |\n| back office | slow | Back Office > Sales > Orders | Current behavior not covered by a test |\n| checkout | 500 | /checkout/summary | Current behavior not covered by a test |\n");
+put($state . '/release-steps.md', '');
+put($dir . '/h6.html', "<table><tr><td>SA-1</td><td>src/Pyz/X.php:10</td></tr></table><p>Back Office &gt; Sales &gt; Orders</p><p>The endpoint https://shop.local/checkout/summary fails.</p>");
+[$code, $out] = run_script('check-upgrade-report.php', ['handover', $dir . '/h6.html'], $dir);
+check('handover: HTML with adjacent cells, entities and an endpoint in a URL passes', $code === 0);
+$example = (string)file_get_contents(SCRIPT_DIR . '/../EXAMPLE-HANDOVER-REPORT.md');
+put($state . '/security-fixes.md', "| Issue | Affected modules | Extra steps | Status |\n|---|---|---|---|\n"
+    . "| A guest could open the return slip of another customer's order | spryker-shop/sales-return-page: 2.4.0 | none | fixed |\n"
+    . "| The quote request page showed the prices of another company's quote | spryker-shop/quote-request-page: 3.1.0 | none | not fixed: project override src/Pyz/Yves/QuoteRequestPage/Controller/QuoteRequestViewController.php |\n");
+put($state . '/findings.md', "| carts | volume prices | Cart | Current behavior covered by a test |\n| orders | HTTP 500 | Storefront order details | Fixed in the tests pull request |\n| back office | company name | Back Office customers list | Current behavior not covered by a test |\n");
+put($state . '/release-steps.md', "| vendor/bin/console publish:trigger-events -r product_attachment | storage table | verified |\n");
+put($dir . '/example-handover.md', $example);
+[$code, $out] = run_script('check-upgrade-report.php', ['handover', $dir . '/example-handover.md'], $dir);
+check('handover: EXAMPLE-HANDOVER-REPORT.md passes (Markdown)', $code === 0);
+$html = '<html><body>' . preg_replace_callback('/^\|(.*)\|$/m', static fn (array $m): string => '<tr><td>' . implode('</td><td>', array_map('htmlspecialchars', explode('|', $m[1]))) . '</td></tr>', htmlspecialchars_decode($example)) . '</body></html>';
+put($dir . '/example-handover.html', $html);
+[$code, $out] = run_script('check-upgrade-report.php', ['handover', $dir . '/example-handover.html'], $dir);
+check('handover: EXAMPLE-HANDOVER-REPORT.md passes (as HTML cells)', $code === 0);
+
 exit($failures === 0 ? 0 : 1);
