@@ -55,7 +55,9 @@ queues are empty after each reset and after the deployment.
 
 ## 3. Write the steps
 
-In the handover report, use only the `verified` steps.
+In the handover report, use only the `verified` steps. `verified` needs `$STATE/state-compare-report.json`
+from step 8, newer than both dumps, with the database, key-value and search parts, equal or each
+difference named in the log; `check-upgrade-report.php handover` refuses it otherwise. Row counts are no proof.
 
 - Staging first. Production after the check on staging passes.
 - Per step: the command, the reason, and that the team runs it as a pipeline job.

@@ -406,8 +406,8 @@ Read [references/verification.md](references/verification.md) § Phase 6.5 — t
 
 ## Phase 6.8 — Release steps verification
 
-Prove the commands that staging and production must run after the normal deployment. Do
-[references/release-steps.md](references/release-steps.md) § 2 exactly, in its order.
+Do [references/release-steps.md](references/release-steps.md) § 2 in order. `verified` needs the
+`dump-state.php --compare` result; the report check refuses it without.
 
 ## Phase 7 — Report & handoff
 

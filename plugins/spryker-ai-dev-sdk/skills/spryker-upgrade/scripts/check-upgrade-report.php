@@ -47,6 +47,7 @@ const CUR_EVIDENCE = [
     'verifier-report.md' => ['verifier', 'Verifier', 'Pure behavior change'],
     'tool-runs-final.json' => ['static-checks', 'Static checks after the upgrade', 'PHPStan'],
     'security-fixes.md' => ['security-fixes', 'Security fixes', 'security'],
+    'state-compare-report.json' => ['release-step-proof', 'Release-step proof (dump-state.php --compare)', 'propel:migration'],
 ];
 
 /** @return list<array{id: string, label: string, why: string, rows: list<string>}> */
@@ -188,6 +189,52 @@ function cur_plain_quotes(string $text): string
     return str_replace(['’', '‘', '‛', '“', '”', '„', "\u{00A0}"], ["'", "'", "'", '"', '"', '"', ' '], $text);
 }
 
+/**
+ * Why the state comparison does not prove the release steps: the result of `dump-state.php --compare`
+ * (state-compare-report.json) must exist, be newer than both dumps, cover the database, the key-value
+ * storage and the search engine in both, and be equal, or each difference must be named in
+ * release-steps.md. A row-count report (storage-search-counts) is no proof.
+ *
+ * @return list<string>
+ */
+function cur_release_proof_problems(string $stateDir): array
+{
+    $how = 'run dump-state.php --dump deployed, --dump fresh and --compare deployed fresh (release-steps.md § 2), or write "not verified"';
+    $file = $stateDir . '/state-compare-report.json';
+    $report = is_file($file) ? json_decode((string)file_get_contents($file), true) : null;
+    if (!is_array($report) || !in_array($report['verdict'] ?? null, ['equal', 'different'], true) || count((array)($report['dumps'] ?? [])) !== 2) {
+        return ['no state comparison result (state-compare-report.json): ' . $how];
+    }
+    $problems = [];
+    foreach ((array)$report['dumps'] as $entry) {
+        $dumpFile = $stateDir . '/' . basename((string)($entry['file'] ?? ''));
+        $dump = is_file($dumpFile) ? json_decode((string)file_get_contents($dumpFile), true) : null;
+        if (!is_array($dump)) {
+            $problems[] = 'the dump ' . ($entry['file'] ?? '?') . ' of the comparison is not found: ' . $how;
+            continue;
+        }
+        if (filemtime($dumpFile) > filemtime($file)) {
+            $problems[] = 'the comparison result is older than the dump ' . basename($dumpFile) . ': run --compare again';
+        }
+        foreach (['database' => 'the database', 'keyValue' => 'the key-value storage', 'search' => 'the search engine'] as $part => $what) {
+            if (($dump['parts'][$part] ?? false) !== true) {
+                $problems[] = "{$what} is not in the dump " . basename($dumpFile) . ' (not compared): dump it with its host set';
+            }
+        }
+    }
+    if ($report['verdict'] !== 'equal') {
+        $steps = is_file($stateDir . '/release-steps.md') ? (string)file_get_contents($stateDir . '/release-steps.md') : '';
+        foreach ((array)($report['differences'] ?? []) as $difference) {
+            $subject = preg_match('/^(?:table|key-value prefix|search index|not compared \(no table has the id column\):)\s+([^\s:,]+)/', (string)$difference, $m) ? $m[1] : (string)$difference;
+            if (!str_contains($steps, $subject)) {
+                $problems[] = "a difference of the comparison is not named in release-steps.md: {$difference}";
+            }
+        }
+    }
+
+    return $problems;
+}
+
 function cur_handover(string $text, string $stateDir): array
 {
     // A tag becomes a space, so that adjacent cells (`<td>a</td><td>b</td>`) do not join.
@@ -206,10 +253,18 @@ function cur_handover(string $text, string $stateDir): array
             $problems[] = 'finding not in the report: ' . ($row[2] ?? $row[0]);
         }
     }
+    $verified = [];
     foreach (spryker_upgrade_md_rows($stateDir . '/release-steps.md') as $row) {
         $status = strtolower(trim(str_replace('`', '', $row[2] ?? '')));
         if (!in_array($status, ['verified', 'not needed'], true)) {
             $problems[] = 'release step not verified (status "' . ($row[2] ?? '') . '"): ' . $row[0];
+        } elseif ($status === 'verified') {
+            $verified[] = $row[0];
+        }
+    }
+    if ($verified !== []) {
+        foreach (cur_release_proof_problems($stateDir) as $problem) {
+            $problems[] = $problem . ' — release step(s) marked verified: ' . implode(', ', $verified);
         }
     }
     $fixes = is_file($stateDir . '/performance-fixes.json') ? json_decode((string)file_get_contents($stateDir . '/performance-fixes.json'), true) : [];

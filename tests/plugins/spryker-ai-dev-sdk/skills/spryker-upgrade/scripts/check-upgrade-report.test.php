@@ -30,6 +30,16 @@ function put(string $file, string $content): void
     file_put_contents($file, $content);
 }
 
+/** A state comparison result as dump-state.php --compare writes it, with two full dumps. */
+function proof(string $state, array $parts = ['database' => true, 'keyValue' => true, 'search' => true], string $verdict = 'equal', array $differences = []): void
+{
+    foreach (['deployed', 'fresh'] as $label) {
+        put($state . "/state-$label.json", json_encode(['label' => $label, 'tables' => ['t' => ['rows' => 1, 'hash' => 'x']], 'parts' => $parts]));
+        touch($state . "/state-$label.json", time() - 60);
+    }
+    put($state . '/state-compare-report.json', json_encode(['createdAt' => date('c'), 'dumps' => [['file' => 'state-deployed.json'], ['file' => 'state-fresh.json']], 'verdict' => $verdict, 'differences' => $differences, 'notCompared' => []]));
+}
+
 function project(): string
 {
     $dir = sys_get_temp_dir() . "/up-test-" . bin2hex(random_bytes(4));
@@ -62,6 +72,7 @@ foreach (['backoffice-smoke-report.json', 'storage-search-counts-report.json', '
     put($state . '/' . $f, '[]');
 }
 put($state . '/performance-fixes.json', '{"pages":{}}');
+proof($state);
 
 [$code] = run_script('check-upgrade-report.php', ['developer', $dir . '/rep.md'], $dir);
 check('developer: complete report passes', $code === 0);
@@ -212,5 +223,38 @@ check('handover: EXAMPLE-HANDOVER-REPORT.md passes (as HTML cells)', $code === 0
 put($dir . '/example-typo.html', str_replace(["'", '&#039;'], '&rsquo;', $html)); check('typo fixture holds &rsquo;', substr_count((string) file_get_contents($dir . '/example-typo.html'), '&rsquo;') >= 2);
 [$code, $out] = run_script('check-upgrade-report.php', ['handover', $dir . '/example-typo.html'], $dir);
 check('handover: typographic apostrophes compare as plain ones', $code === 0);
+
+// --- a verified release step needs the state comparison result ---
+$rp = project();
+$rs = $rp . '/.spryker-upgrade/state';
+put($rs . '/release-steps.md', "| vendor/bin/console queue:setup | new queue | verified |\n");
+put($rp . '/h.md', "nothing to name\n");
+[$code, $out] = run_script('check-upgrade-report.php', ['handover', $rp . '/h.md'], $rp);
+check('verified: no comparison result is a finding that names the commands', $code === 1 && str_contains($out, 'no state comparison result') && str_contains($out, 'dump-state.php --dump deployed'));
+put($rs . '/storage-search-counts-report.json', json_encode(['verdict' => 'ok', 'tables' => []]));
+[$code] = run_script('check-upgrade-report.php', ['handover', $rp . '/h.md'], $rp);
+check('verified: a row-count report is no proof', $code === 1);
+proof($rs);
+[$code] = run_script('check-upgrade-report.php', ['handover', $rp . '/h.md'], $rp);
+check('verified: a current, equal comparison of all parts passes', $code === 0);
+touch($rs . '/state-fresh.json', time() + 60);
+[$code, $out] = run_script('check-upgrade-report.php', ['handover', $rp . '/h.md'], $rp);
+check('verified: a result older than a dump fails', $code === 1 && str_contains($out, 'older than the dump'));
+proof($rs, ['database' => true, 'keyValue' => false, 'search' => true]);
+[$code, $out] = run_script('check-upgrade-report.php', ['handover', $rp . '/h.md'], $rp);
+check('verified: a dump without the key-value part fails', $code === 1 && str_contains($out, 'key-value storage is not in the dump'));
+proof($rs, ['database' => true, 'keyValue' => true]);
+[$code, $out] = run_script('check-upgrade-report.php', ['handover', $rp . '/h.md'], $rp);
+check('verified: a dump without the search part fails', $code === 1 && str_contains($out, 'search engine is not in the dump'));
+proof($rs, ['database' => true, 'keyValue' => true, 'search' => true], 'different', ['table spy_x_storage: 2 rows vs 1 rows']);
+[$code] = run_script('check-upgrade-report.php', ['handover', $rp . '/h.md'], $rp);
+check('verified: a difference not named in release-steps.md fails', $code === 1);
+put($rs . '/release-steps.md', "| vendor/bin/console queue:setup | new queue | verified |\n| vendor/bin/console publish:trigger-events -r x | fills spy_x_storage | verified |\n");
+touch($rs . '/state-compare-report.json');
+[$code] = run_script('check-upgrade-report.php', ['handover', $rp . '/h.md'], $rp);
+check('verified: a difference named in release-steps.md passes', $code === 0);
+unlink($rs . '/state-compare-report.json');
+[$code, $out] = run_script('check-upgrade-report.php', ['unproven'], $rp);
+check('unproven: no comparison result lists the release-step proof', str_contains($out, 'not-run: release-step-proof'));
 
 exit($failures === 0 ? 0 : 1);
