@@ -64,7 +64,7 @@ your doc"). Never print the report into chat as the deliverable.
 **Run `demo-facts.php` for these four facts** (`<skill-dir>/scripts/demo-facts.php`; `--help` lists the flags):
 
 - `hosts [--deploy-file <f>] [--region <r>]` — the absolute URLs of the storefront per store, Back Office, Merchant Portal and Glue.
-- `products --sku <a,b> --store <S> --currency <C>`, `categories --key <k> --locale <l>` and `accounts --email <e,e>` read the database, so copy the script to `.ai-dev/` and run it as `docker/sdk cli php .ai-dev/demo-facts.php <mode> …`. They print the URL from `spy_url`, the gross price, the stock per warehouse per concrete, and the roles with their permission keys; `place-order MISSING` marks an account that cannot check out. No password is printed.
+- `products --sku <a,b> --store <S> --currency <C>`, `categories --key <k> --locale <l>` and `accounts --email <e,e>` read the database, so copy the script to `.ai-dev/` and run it as `docker/sdk cli php .ai-dev/demo-facts.php <mode> …`. They print the URL from `spy_url`, the gross price of the default price row (not a merchant-relationship or offer price; two default rows that differ give exit 1), the stock per warehouse per concrete, and the roles with their permission keys; `place-order MISSING` marks an account that cannot check out. No password is printed.
 - Exit 0: every fact found. Exit 1: a fact is missing (named in the last line, full list in `.ai-dev/demo-facts/<mode>.json`). Exit 2: usage or no database.
 - Write the printed values into the report; do not retype or correct them. A cloud URL the person named overrides `hosts`.
 

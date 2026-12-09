@@ -15,9 +15,12 @@
  * products    per SKU (concrete, or abstract = all its concretes): the URL of the abstract from `spy_url`
  *             (--locale, default en_US), the DEFAULT gross price for --store and --currency (concrete row,
  *             else the abstract row), the stock per warehouse of each concrete, and the concretes with no
- *             stock. A price is shown in major units.
+ *             stock. A price is shown in major units. Only the default price row counts (a row of
+ *             spy_price_product_store linked in spy_price_product_default); merchant-relationship and
+ *             offer prices are left out. Two default rows with different prices: exit 1 (ambiguous).
  * categories  per category key: the URL of the category node from `spy_url` in --locale. With --store the
- *             URL is prefixed with /<STORE> when it does not start with it.
+ *             URL is prefixed with /<STORE> (upper case) unless it starts with /<STORE>/ in upper case;
+ *             a locale prefix such as /de/ is not a store prefix.
  * accounts    per customer e-mail: company, business unit, roles, the permission keys of the roles, and
  *             a MISSING flag when PlaceOrderPermissionPlugin is not among them. No password is read or printed.
  *
@@ -26,7 +29,9 @@
  * connects with SPRYKER_DB_ENGINE, SPRYKER_DB_HOST, SPRYKER_DB_PORT, SPRYKER_DB_DATABASE,
  * SPRYKER_DB_USERNAME and SPRYKER_DB_PASSWORD; --dsn, --user and --password-env override them.
  *
- * Prints at most 12 lines; the full result is .ai-dev/demo-facts/<mode>.json under the working folder.
+ * Prints at most 12 lines; the full result is .ai-dev/demo-facts/<mode>.json under the working folder. The
+ * working folder must hold composer.json; --deploy-file must resolve inside it; an unknown option is a usage
+ * error.
  *
  * Exit codes: 0 every fact was found; 1 something asked for is missing (unknown SKU, key or e-mail, no
  * URL, no price for the store and currency, no PlaceOrderPermissionPlugin, no application in the deploy
@@ -37,6 +42,7 @@ declare(strict_types=1);
 
 const DF2_PLACE_ORDER = 'PlaceOrderPermissionPlugin';
 const DF2_MAX_LINES = 12;
+const DF2_OPTIONS = ['deploy-file', 'region', 'sku', 'store', 'currency', 'locale', 'key', 'email', 'dsn', 'user', 'password-env'];
 
 const DF2_HELP = <<<'HELP'
 Usage (from the project root):
@@ -51,6 +57,8 @@ products    URL (spy_url), gross price for the store and currency, stock per war
 categories  URL of the category node (spy_url) in the locale.
 accounts    Company, business unit, roles, permission keys; MISSING when PlaceOrderPermissionPlugin is not there.
 
+Run from the project root (composer.json). An unknown option, an option without a value, or a
+--deploy-file outside the project is a usage error (exit 2).
 Copy this file into the project before a database mode: the database is reachable from the cli
 container only. The database is read with SELECT; no password is read or printed.
 Exit codes: 0 all facts found; 1 a fact is missing; 2 usage, no deploy file, database not readable.
@@ -62,16 +70,23 @@ HELP;
  *
  * @return array{0: array<string, string>, 1: list<string>} options, positional arguments
  */
-function df2_parse(array $args): array
+function df2_parse(array $args): array|string
 {
     $options = [];
     $positional = [];
     for ($i = 0; $i < count($args); $i++) {
-        if (str_starts_with($args[$i], '--') && isset($args[$i + 1])) {
-            $options[substr($args[$i], 2)] = $args[++$i];
-        } else {
+        if (!str_starts_with($args[$i], '--')) {
             $positional[] = $args[$i];
+            continue;
         }
+        [$name, $value] = str_contains($args[$i], '=') ? explode('=', substr($args[$i], 2), 2) : [substr($args[$i], 2), $args[++$i] ?? null];
+        if (!in_array($name, DF2_OPTIONS, true)) {
+            return "Unknown option --{$name}";
+        }
+        if ($value === null || $value === '' || str_starts_with($value, '--')) {
+            return "--{$name} needs a value";
+        }
+        $options[$name] = $value;
     }
 
     return [$options, $positional];
@@ -138,14 +153,21 @@ function df2_products(PDO $pdo, array $skus, string $store, string $currency, st
     foreach ($concretes as $sku => $concrete) {
         $abstractId = (int)$concrete['id_product_abstract'];
         $urls = df2_rows($pdo, 'SELECT u.url FROM spy_url u JOIN spy_locale l ON l.id_locale = u.fk_locale WHERE u.fk_resource_product_abstract = ? AND l.locale_name = ?', [$abstractId, $locale]);
-        $price = static function (string $column, int $id) use ($pdo, $store, $currency): ?int {
-            $found = df2_rows($pdo, "SELECT ps.gross_price FROM spy_price_product_store ps JOIN spy_price_product pp ON pp.id_price_product = ps.fk_price_product JOIN spy_price_type pt ON pt.id_price_type = pp.fk_price_type JOIN spy_store s ON s.id_store = ps.fk_store JOIN spy_currency c ON c.id_currency = ps.fk_currency WHERE pp.{$column} = ? AND pt.name = 'DEFAULT' AND s.name = ? AND c.code = ?", [$id, $store, $currency]);
+        $ambiguous = null;
+        $price = static function (string $column, int $id) use ($pdo, $store, $currency, &$ambiguous): ?int {
+            $found = df2_rows($pdo, "SELECT ps.gross_price FROM spy_price_product_store ps JOIN spy_price_product_default ppd ON ppd.fk_price_product_store = ps.id_price_product_store JOIN spy_price_product pp ON pp.id_price_product = ps.fk_price_product JOIN spy_price_type pt ON pt.id_price_type = pp.fk_price_type JOIN spy_store s ON s.id_store = ps.fk_store JOIN spy_currency c ON c.id_currency = ps.fk_currency WHERE pp.{$column} = ? AND pt.name = 'DEFAULT' AND s.name = ? AND c.code = ? ORDER BY ps.id_price_product_store", [$id, $store, $currency]);
+            $prices = array_values(array_unique(array_map(static fn (array $r): int => (int)$r['gross_price'], $found)));
+            if (count($prices) > 1) {
+                $ambiguous = implode(', ', array_map(static fn (int $p): string => number_format($p / 100, 2, '.', ''), $prices));
 
-            return $found === [] ? null : (int)$found[0]['gross_price'];
+                return null;
+            }
+
+            return $prices[0] ?? null;
         };
         $gross = $price('fk_product', (int)$concrete['id_product']);
         $source = 'concrete';
-        if ($gross === null) {
+        if ($gross === null && $ambiguous === null) {
             $gross = $price('fk_product_abstract', $abstractId);
             $source = 'abstract';
         }
@@ -167,7 +189,11 @@ function df2_products(PDO $pdo, array $skus, string $store, string $currency, st
             'inStock' => $inStock,
         ];
         $urls === [] && $missing[] = "{$sku}: no URL for the abstract in {$locale}";
-        $gross === null && $missing[] = "{$sku}: no DEFAULT price for {$store} {$currency}";
+        if ($ambiguous !== null) {
+            $missing[] = "{$sku}: the default DEFAULT price for {$store} {$currency} is ambiguous ({$ambiguous})";
+        } elseif ($gross === null) {
+            $missing[] = "{$sku}: no DEFAULT price for {$store} {$currency}";
+        }
     }
 
     return ['rows' => $rows, 'missing' => $missing];
@@ -189,8 +215,8 @@ function df2_categories(PDO $pdo, array $keys, string $locale, ?string $store): 
             continue;
         }
         $url = (string)$found[0]['url'];
-        if ($store !== null && !str_starts_with(strtolower($url), '/' . strtolower($store) . '/')) {
-            $url = '/' . $store . $url;
+        if ($store !== null && !str_starts_with($url, '/' . strtoupper($store) . '/')) {
+            $url = '/' . strtoupper($store) . $url;
         }
         $rows[] = ['key' => $key, 'url' => $url, 'locale' => $locale];
     }
@@ -288,11 +314,36 @@ function df2_main(array $argv): int
 
         return $mode === '' ? 2 : 0;
     }
-    [$options] = df2_parse(array_slice($argv, 2));
+    $parsed = df2_parse(array_slice($argv, 2));
+    if (is_string($parsed)) {
+        fwrite(STDERR, "{$parsed}. Run: php demo-facts.php --help\n");
+
+        return 2;
+    }
+    [$options] = $parsed;
     $root = (string)realpath((string)getcwd());
+    if (!is_file($root . '/composer.json')) {
+        fwrite(STDERR, "Not a project root (no composer.json in {$root}): run from the project root. Nothing written.\n");
+
+        return 2;
+    }
+    if (file_exists($root . '/.ai-dev') && realpath($root . '/.ai-dev') !== $root . '/.ai-dev') {
+        fwrite(STDERR, "Refused: .ai-dev is a symlink outside the project; nothing written.\n");
+
+        return 2;
+    }
     if ($mode === 'hosts') {
         require_once __DIR__ . '/../../spryker-runtime/scripts/deploy-file.php';
         $file = $options['deploy-file'] ?? 'deploy.dev.yml';
+        $real = realpath(str_starts_with($file, '/') ? $file : $root . '/' . $file);
+        if ($real !== false) {
+            if (!str_starts_with($real, $root . '/')) {
+                fwrite(STDERR, "Refused: the deploy file {$file} is outside the project root.\n");
+
+                return 2;
+            }
+            $file = substr($real, strlen($root) + 1);
+        }
         $deploy = df_load($root, $file);
         if (!is_array($deploy)) {
             fwrite(STDERR, (is_string($deploy) ? $deploy : "No deploy file {$file} in the project root") . ".\n");
