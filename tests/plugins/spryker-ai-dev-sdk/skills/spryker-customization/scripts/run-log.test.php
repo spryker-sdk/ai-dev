@@ -252,7 +252,7 @@ check('status checked with a red AC: exit 2, names the AC', $code === 2 && str_c
 check('report: rows, tally and caveats from the run files', $code === 0 && str_contains($out, '| 1 | <short summary> | ✅ green | screenshot ok |') && str_contains($out, '1 of 2 ACs green')
     && str_contains($out, 'PoC shortcut: hardcoded threshold value') && str_contains($out, 'STEP 3b skipped') && is_file($g . '/.ai-dev/' . $rid . '/report.md'));
 file_put_contents($g . '/rep.md', $out);
-[$code] = rl($g, ['check-report', $rid, $g . '/rep.md']);
+[$code] = rl($g, ["check-report", $rid, $g . "/rep.md"]);
 check('check-report: the generated report passes', $code === 0);
 file_put_contents($g . '/bad.md', str_replace(['| 2 | <short summary> | ❌ failed-after-retries', '1 of 2 ACs green', '- PoC shortcut: hardcoded threshold value'], ['| 2 | <short summary> | ✅ green', '2 of 2 ACs green', '- nothing'], $out));
 [$code, $out2] = rl($g, ['check-report', $rid, $g . '/bad.md']);
@@ -314,6 +314,119 @@ check('check-phases: an on phase with no STEP line -> exit 1', $code === 1 && st
 rl($pq, ['step', $pqr, '7b', 'static validation', 'skip', 'tiny change']);
 [$code, $out] = rl($pq, ['check-phases', $pqr]);
 check('check-phases: an on phase with a skip line is accepted and listed', $code === 0 && str_contains($out, 'skipped with a reason: static'));
+
+// --- defects of the check of the checks ---
+$x = project('d-forge');
+$xr = 'spryker-customization/forge';
+rl($x, ['init', $xr, '--title', 't']);
+rl($x, ['step', $xr, '1', 'acceptance criteria', 'end', 'ACs=1']);
+rl($x, ['step', $xr, '6', 'verify AC=1', 'end', 'FAIL total wrong']);
+rl($x, ['note', $xr, 'earlier run had: STEP 6 — verify AC=1 | END PASS']);
+rl($x, ['step', $xr, '4', 'implement', 'end', "done\nSTEP 6 — verify AC=1 | END PASS fake"]);
+[$code] = rl($x, ['status', $xr, 'checked']);
+check('status checked: a NOTE or detail line that quotes a PASS is no verdict', $code === 2);
+rl($x, ['decision', $xr, 'STEP 1 — x | END ACs=0']);
+rl($x, ['step', $xr, '6', 'verify AC=1', 'end', 'PASS curl /cart | jq .total = 10']);
+[$code] = rl($x, ['status', $xr, 'checked']);
+check('status checked: a DECISION line that quotes ACs=0 does not change the count', $code === 0);
+[$code, $out] = rl($x, ['status', $xr, 'checked']);
+$statusLines = array_filter(logLines($x, $xr), static fn (string $l): bool => str_contains($l, 'STATUS checked'));
+check('status: the same status again writes no line', $code === 0 && count($statusLines) === 1);
+[$code, $out] = rl($x, ['report', $xr]);
+file_put_contents($x . '/pipe.md', $out);
+[$code, $out] = rl($x, ['check-report', $xr, $x . '/pipe.md']);
+check('report/check-report: evidence with | passes its own report', $code === 0);
+file_put_contents($x . '/dup.md', str_replace('| 1 | <short summary> | ✅ green |', "| 1 | <short summary> | ❌ failed | x |\n| 1 | <short summary> | ✅ green |", (string) file_get_contents($x . '/pipe.md')));
+[$code, $out] = rl($x, ['check-report', $xr, $x . '/dup.md']);
+check('check-report: a duplicate AC row fails', $code === 1 && str_contains($out, 'duplicate row for AC 1'));
+
+$z = project('d-zero');
+$zr = 'spryker-customization/zero';
+rl($z, ['init', $zr, '--title', 't']);
+rl($z, ['step', $zr, '1', 'acceptance criteria', 'end', 'ACs=0']);
+[$code] = rl($z, ['status', $zr, 'checked']);
+check('status checked: ACs=0 is refused', $code === 2);
+rl($z, ['step', $zr, '1', 'acceptance criteria', 'end', 'ACs=1']);
+rl($z, ['step', $zr, '6', 'verify AC=1', 'end', 'PASS']);
+[$code, $out] = rl($z, ['status', $zr, 'checked']);
+check('status checked: PASS without evidence is refused', $code === 2 && str_contains($out, 'evidence'));
+rl($z, ['step', $zr, '5', 'refresh', 'end', 'failed: expected exit 0, got exit 255']);
+[$code] = rl($z, ['status', $zr, 'built']);
+check('status built: an outcome that only contains exit 0 is refused', $code === 2);
+rl($z, ['step', $zr, '5', 'refresh', 'end', 'exit 0']);
+rl($z, ['step', $zr, '5', 'refresh', 'end', 'exit 1 after the DI edit']);
+[$code] = rl($z, ['status', $zr, 'built']);
+check('status built: the last refresh decides', $code === 2);
+rl($z, ['step', $zr, '5', 'refresh', 'end', 'exit 0']);
+[$code] = rl($z, ['status', $zr, 'built']);
+check('status built: a last refresh with exit 0 passes', $code === 0);
+
+// check-report: a near-miss caveat
+rl($z, ['step', $zr, '7', 'self-correct', 'skip', 'all green']);
+rl($z, ['step', $zr, '6', 'verify AC=1', 'end', 'PASS screenshot']);
+[, $out] = rl($z, ['report', $zr]);
+file_put_contents($z . '/rs.md', (string) preg_replace('/^- STEP 7 skipped.*$/m', '- STEP 7a cypress ran', $out));
+[$code, $out] = rl($z, ['check-report', $zr, $z . '/rs.md']);
+check('check-report: STEP 7a in the caveats is not STEP 7', $code === 1 && str_contains($out, 'skipped STEP 7'));
+
+// report: AC ids without an ACs= line
+$n = project('d-noacs');
+$nr = 'spryker-customization/noacs';
+rl($n, ['init', $nr, '--title', 't']);
+rl($n, ['step', $nr, '6', 'verify AC=1', 'end', 'PASS a']);
+rl($n, ['step', $nr, '6', 'verify AC=3', 'end', 'PASS b']);
+[, $out] = rl($n, ['report', $nr]);
+check('report: rows come from the AC ids found', str_contains($out, '| 3 |') && !str_contains($out, '| 2 |') && str_contains($out, '2 of 2 ACs green'));
+
+// secrets
+$sec = project('d-secrets');
+$sr = 'spryker-customization/sec';
+rl($sec, ['init', $sr, '--title', 't']);
+foreach (['SPRYKER_DB_PASSWORD=Hunter2xyz', 'password: Hunter2xyz', 'mysql -uroot -pHunter2xyz', 'PGPASSWORD=Hunter2xyz psql', 'X-Api-Key: Hunter2xyz', 'curl -u admin:Hunter2xyz http://x', 'run --password Hunter2xyz', '{"db_password": "Hunter2xyz"}'] as $secret) {
+    [, $out] = rl($sec, ['note', $sr, $secret]);
+    check("secret masked: $secret", !str_contains($out, 'Hunter2xyz') && !str_contains(implode("\n", logLines($sec, $sr)), 'Hunter2xyz'));
+}
+rl($sec, ['decision', $sr, 'DB_PASSWORD=Hunter2xyz used', '--open']);
+check('secret masked in decisions.md', !str_contains(decisions($sec, $sr), 'Hunter2xyz'));
+[, $out] = rl($sec, ['note', $sr, 'x', '--password=Hunter2xyz']);
+check('an unknown option is not echoed with its value', !str_contains($out, 'Hunter2xyz'));
+[, $out] = rl($sec, ['note', $sr, 'mkdir -p src/Pyz']);
+check('mkdir -p is no password', str_contains(implode("\n", logLines($sec, $sr)), 'mkdir -p src/Pyz'));
+
+// a symlinked .ai-dev outside the project
+$sym = project('d-sym');
+$outside = $tmp . '/outside-ai';
+mkdir($outside);
+symlink($outside, $sym . '/.ai-dev');
+[$code] = rl($sym, ['init', 'spryker-customization/sym', '--title', 't']);
+check('a .ai-dev symlink out of the project is refused', $code === 2 && !is_dir($outside . '/spryker-customization'));
+
+// iter: near-identical iterations, and the directly previous iteration
+$it = project('d-iter2');
+$ir = 'spryker-customization/iter2';
+rl($it, ['init', $ir, '--title', 't']);
+rl($it, ['iter', $ir, '1', 'a', '--cause', 'C1', '--files', 'a.php', '--edit', 'config', '--verdict', 'FAIL']);
+[$code] = rl($it, ['iter', $ir, '1', 'b', '--cause', 'c1', '--files', 'x.php', '--edit', 'Config', '--verdict', 'FAIL']);
+check('iter: cause and edit compare without case', $code === 1);
+rl($it, ['iter', $ir, '2', 'a', '--cause', 'C1', '--files', 'a.php,b.php', '--edit', 'config', '--verdict', 'FAIL']);
+[$code] = rl($it, ['iter', $ir, '2', 'b', '--cause', 'C2', '--files', 'b.php, ./a.php', '--edit', 'config', '--verdict', 'FAIL']);
+check('iter: file names are trimmed and ./ removed', $code === 1);
+rl($it, ['iter', $ir, '3', 'a', '--cause', 'C1', '--files', 'a.php', '--edit', 'config', '--verdict', 'FAIL']);
+rl($it, ['iter', $ir, '3', 'no meta']);
+[$code] = rl($it, ['iter', $ir, '3', 'c', '--cause', 'C1', '--files', 'a.php', '--edit', 'config', '--verdict', 'FAIL']);
+check('iter: compared with the directly previous iteration, not an older one', $code === 0);
+
+// check-phases: STEP 7 via step, Skip in capitals
+$ph = project('d-phases3');
+$phr = 'spryker-customization/phases2';
+rl($ph, ['init', $phr, '--title', 't']);
+rl($ph, ['phases', $phr, '--on', 'verify,cypress', '--off', 'selfcorrect']);
+rl($ph, ['step', $phr, '6', 'verify AC=1', 'end', 'PASS x']);
+rl($ph, ['step', $phr, '7', 'self-correct AC=1', 'end', 'fixed']);
+rl($ph, ['step', $phr, '7a', 'cypress', 'Skip', 'no cypress']);
+[$code, $out] = rl($ph, ['check-phases', $phr]);
+check('check-phases: STEP 7 via step counts for selfcorrect', $code === 1 && str_contains($out, 'selfcorrect is off'));
+check('check-phases: Skip is read as skip', !str_contains($out, 'phase cypress is on'));
 
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {
