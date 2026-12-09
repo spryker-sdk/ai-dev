@@ -20,6 +20,6 @@ which fills `companyUserTransfer` at login — confirm it is registered. The dem
 | shopping lists | `ShoppingListNavigationMenuWidget` in `ShopUi` `organisms/header`, `organisms/side-drawer`, `molecules/header-shopping-list-pill`; `AddToShoppingListWidget` in `ProductDetailPage` `molecules/product-configurator`; `ShoppingListMenuItemWidget` in `CustomerPage` `molecules/navigation-sidebar` |
 | company-account menu | already behind `can('SeeCompanyMenuPermissionPlugin')` in `ShopUi` `molecules/header-dropdown`, `organisms/header`, `organisms/account-navigation` — keep that gate, verify it |
 
-Grep the clone for each name first (`grep -rn "<name>" src/<Ns>/Yves --include='*.twig'`) — a project may have moved one — and wrap the include in the project override, or create one (`yves-atomic-frontend`).
+Run `php "$VALIDATE" business-screens` (exit 1 lists each file, line and token not under a guard); it replaces the grep per name. Wrap each listed include in the project override, or create one (`yves-atomic-frontend`), and run it again until exit 0. A surface the project added outside the table needs a manual check.
 **Never delete companies, lists or quotes**: the business persona and the imports still need them.
 `boot-and-verify` asserts it per persona: nothing for a guest or shopper; on `both`, all of it for the company user.
