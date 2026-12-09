@@ -1555,6 +1555,78 @@ check('inventory --help states the path form (from the project root)', str_conta
 [, , $usage] = $cli('');
 check('usage: translation-done and banner-locale-set are not marked as part of the gate', !preg_match('/translation-done[^\n]*\(GATE/', $usage) && !preg_match('/banner-locale-set[^\n]*\(GATE/', $usage) && !preg_match('/import-order[^\n]*\(GATE/', $usage));
 
+// business-screens recheck: guard forms (b* = a consumer reaches the widget, ok* = only a company user)
+$bsCases = array (
+  'b01' => '{% if isCompanyUser or isGuest %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'b02' => '{% if isCompanyUser != true %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'b03' => '{% if isCompanyUser is same as(false) %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'b04' => '{% if isCompanyUser == 0 %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'b05' => '{%- if not isCompanyUser -%}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{%- endif -%}
+',
+  'b06' => '{% if not isCompanyUser %}{% for i in items %}x{% else %}y{% endfor %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'b07' => '{% set html %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endset %}{{ html }}
+',
+  'b08' => '{% set w = findWidget(\'AddToShoppingListWidget\') %}{{ w }}
+',
+  'b09' => '{% if isCompanyUser|default(true) %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'b10' => '{% if not isCompanyUser and items %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'b11' => '{% if isCompanyUser is not empty %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'b12' => '{% if isCompanyUser ? false : true %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'ok1' => '{% if isCompanyUser %}{% for i in items %}x{% else %}y{% endfor %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'ok2' => '{% if data.customer.isCompanyUser %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'ok3' => '{% if is_granted(\'ROLE_USER\') and isCompanyUser %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'ok4' => '{% if can(\'SeeCompanyMenuPermissionPlugin\') %}
+  {% widget \'MenuItemCompanyWidget\' %}{% endwidget %}
+{% elseif isCompanyUser %}
+  {% widget \'AddToShoppingListWidget\' %}{% endwidget %}
+{% endif %}
+',
+  'ok5' => '{% if isCompanyUser %}{% embed molecule(\'x\') %}{% block b %}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endblock %}{% endembed %}{% endif %}
+',
+  'ok6' => '{% if isCompanyUser %}{# a %} weird #}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+  'ok7' => '{% if isCompanyUser %}{{ \'{% endif %}\' }}{% widget \'AddToShoppingListWidget\' %}{% endwidget %}{% endif %}
+',
+);
+foreach ($bsCases as $name => $twig) {
+    $found = validate_business_screens($twig, 'src/Pyz/Yves/ShopUi/Theme/default/' . $name . '.twig');
+    $isFinding = str_starts_with($name, 'b') && $name !== 'b11'; // b11: `is not empty` requires the company user
+    check('business-screens recheck: ' . $name . ($isFinding ? ' is a finding' : ' passes'), $isFinding ? count($found) >= 1 : $found === []);
+}
+check('business-screens: `or` with another condition is no guard, the finding says so', count(validate_business_screens("{% if isCompanyUser or x %}{% widget 'QuoteApprovalWidget' %}{% endif %}", 'o.twig')) === 1);
+$hand = validate_business_screens("{% if isCompanyUser in roles %}{% widget 'QuoteApprovalWidget' %}{% endif %}", 'h.twig');
+check('business-screens: a guard shape that cannot be decided is a finding that says "check by hand"', count($hand) === 1 && str_contains((string) ($hand[0]['note'] ?? ''), 'check by hand'));
+check('business-screens: the else of a for inside a negated guard is not a guard', count(validate_business_screens("{% if not isCompanyUser %}{% for a in b %}{% else %}{% widget 'QuoteApprovalWidget' %}{% endfor %}{% endif %}", 'f.twig')) === 1);
+check('business-screens: a widget in a set variable printed later under a guard passes', validate_business_screens("{% set w = findWidget('QuoteApprovalWidget') %}{% if isCompanyUser %}{{ w }}{% endif %}", 'w.twig') === []);
+$acc = validate_business_screens("{% set w = findWidget('MenuItemCompanyWidget') %}{% set has = w.hasCompanyAccess %}{% if is_granted('ROLE_USER') and has %}{% widget w %}{% endwidget %}{% endif %}", 'acc.twig');
+check('business-screens: a guard on a value read from the widget is a check-by-hand finding', count($acc) === 1 && isset($acc[0]['note']));
+check('business-screens: a widget in a set variable printed later outside a guard is a finding', count(validate_business_screens("{% set w = findWidget('QuoteApprovalWidget') %}{% if isCompanyUser %}{% endif %}{% widget w %}", 'w2.twig')) === 1);
+
+// translation-done recheck: one file without the --from columns
+$w('tf/glossary.en_US.csv', "key,translation,locale\ncart.title,Shopping cart,en_US\n");
+$w('tf/glossary.it_IT.csv', "key,translation,locale\ncart.title,Carrello,it_IT\n");
+$w('tf/navigation_node.csv', "navigation_key,node_key,parent_node_key,node_type,title.xx_XX,url.xx_XX,title.it_IT,url.it_IT\nM,n1,,category,Stationery,/xx/s,Stationery,/it/s\n");
+$w('tf/content_banner.csv', $BH . "\nbr-1,B,D,T,Big sale,Saldi,S,Now,Ora,/i.jpg,/i.jpg,/i.jpg,/x,/en/x,/it/x,A,Sale,Svendita\n");
+$w('tf/cms_page.csv', "url.it_IT,url.en_US,name.it_IT,name.en_US\n/it/t,/en/t,Termini,Terms\n");
+[$tf, $tfc] = $cli('translation-done --locale it_IT --from en_US tf');
+check('translation-done: a file with <base>.it_IT but no <base>.en_US column is a finding (not compared)', $tfc === 2 && in_array('navigation_node.csv', array_map(static fn (array $f): string => basename($f['file']), $tf['findings']), true) && str_contains(json_encode($tf['findings']), 'not compared'));
+// translation-targets recheck: link labels are display text
+$w('tt3/misc.csv', "id,link_text.de_DE,placeholder.link_title.de_DE,placeholder.linkText.de_DE,placeholder.link.de_DE\n1,a,b,c,/de/x\n");
+[$tt3] = $cli('translation-targets --locale de_DE tt3/misc.csv');
+check('translation-targets: link_text and link_title are translate, link is never', in_array('misc.csv:link_text.de_DE', $ttCols($tt3['translate']), true) && in_array('misc.csv:placeholder.link_title.de_DE', $ttCols($tt3['translate']), true) && in_array('misc.csv:placeholder.link.de_DE', $ttCols($tt3['never']), true));
+
 $tmpIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($tmpIt as $entry) {
     $entry->isDir() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());

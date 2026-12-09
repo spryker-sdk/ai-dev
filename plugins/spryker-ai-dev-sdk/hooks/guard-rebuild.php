@@ -16,15 +16,27 @@ require __DIR__ . '/lib.php';
 /** The exit code each harness reads as "blocked". Claude Code wants 2; Copilot reads the JSON on exit 0. */
 const REBUILD_BLOCK_EXIT = ['claude' => 2, 'copilot' => 0];
 
-/** Programs that run the command in their arguments. Value: options of the wrapper that take a value. */
+/**
+ * Programs whose remaining words are another command ("the rest of the words is a command").
+ * Value: the options of the wrapper that take a value.
+ */
 const REBUILD_WRAPPERS = [
-    'time' => [], 'nohup' => [], 'exec' => [], 'command' => [], 'builtin' => [],
-    'env' => ['-u', '-C', '-S'], 'sudo' => ['-u', '-g', '-h', '-p', '-C', '-D', '-U', '-r', '-t'],
-    'nice' => ['-n'], 'ionice' => ['-c', '-n'], 'stdbuf' => ['-i', '-o', '-e'],
+    'time' => [], 'nohup' => [], 'exec' => ['-a'], 'command' => [], 'builtin' => [], 'setsid' => [],
+    'env' => ['-u', '-C', '-S', '--chdir', '--unset'], 'sudo' => ['-u', '-g', '-h', '-p', '-C', '-D', '-U', '-r', '-t'],
+    'nice' => ['-n'], 'ionice' => ['-c', '-n', '-p'], 'stdbuf' => ['-i', '-o', '-e'],
     'timeout' => ['-s', '-k', '--signal', '--kill-after'],
+    'xargs' => ['-I', '-i', '-n', '-L', '-l', '-P', '-d', '-E', '-e', '-s', '-a', '-J', '-R', '-S'],
+    'watch' => ['-n', '-d', '--interval', '--differences'],
+    'caffeinate' => ['-t', '-w'],
 ];
 
-/** Shells whose `-c <string>` argument is a command line. */
+/** Wrappers that take one positional value before the command (the duration of `timeout`). */
+const REBUILD_WRAPPER_POSITIONAL = ['timeout' => 1];
+
+/** Shell keywords: the next word starts a simple command. */
+const REBUILD_KEYWORDS = ['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', '(', 'time', 'fi', 'done', 'esac'];
+
+/** Shells: `-c <string>` is a command line, and a heredoc or here-string without `-c` is the script. */
 const REBUILD_SHELLS = ['bash', 'sh', 'zsh', 'dash', 'ksh'];
 
 /** The shell command of the tool call, or '' when the call is not a shell tool. */
@@ -45,7 +57,8 @@ function rebuild_command(array $payload): string
 /**
  * Split a command line into simple commands.
  *
- * @return list<array{words: list<string>, top: bool}> words with quotes removed; top = not inside `$(...)`, backticks or `-c`
+ * @return list<array{words: list<string>, top: bool, stdin: string}> words with quotes removed; top = not inside
+ *         `$(...)` or backticks; stdin = the heredoc bodies and here-strings of the command
  */
 function rebuild_parse(string $line, bool $top = true, int $depth = 0): array
 {
@@ -56,24 +69,27 @@ function rebuild_parse(string $line, bool $top = true, int $depth = 0): array
     $words = [];
     $word = null;
     $redirect = false;
+    $stdin = '';
     $heredocs = [];
     $n = strlen($line);
-    $finishWord = static function () use (&$word, &$words, &$redirect): void {
+    $finishWord = static function () use (&$word, &$words, &$redirect, &$stdin): void {
         if ($word !== null) {
-            if ($redirect) {
-                $redirect = false;
-            } else {
+            if ($redirect === 'here') {
+                $stdin .= $word . "\n";
+            } elseif ($redirect === false) {
                 $words[] = $word;
             }
+            $redirect = false;
         }
         $word = null;
     };
-    $finishCommand = static function () use (&$words, &$commands, $top, $finishWord): void {
+    $finishCommand = static function () use (&$words, &$commands, &$stdin, $top, $finishWord): void {
         $finishWord();
         if ($words !== []) {
-            $commands[] = ['words' => $words, 'top' => $top];
+            $commands[] = ['words' => $words, 'top' => $top, 'stdin' => $stdin];
         }
         $words = [];
+        $stdin = '';
     };
     $nested = static function (string $inner) use (&$commands, $depth): void {
         foreach (rebuild_parse($inner, false, $depth + 1) as $c) {
@@ -89,6 +105,20 @@ function rebuild_parse(string $line, bool $top = true, int $depth = 0): array
             }
             $word = ($word ?? '') . ($line[$i + 1] ?? '');
             $i++;
+            continue;
+        }
+        if ($c === '$' && ($line[$i + 1] ?? '') === "'") {
+            // ANSI-C quoting: backslash escapes, `\'` does not end the word.
+            $buf = '';
+            for ($i += 2; $i < $n && $line[$i] !== "'"; $i++) {
+                if ($line[$i] === '\\' && $i + 1 < $n) {
+                    $i++;
+                    $buf .= ['n' => "\n", 't' => "\t"][$line[$i]] ?? $line[$i];
+                } else {
+                    $buf .= $line[$i];
+                }
+            }
+            $word = ($word ?? '') . $buf;
             continue;
         }
         if ($c === "'") {
@@ -142,7 +172,13 @@ function rebuild_parse(string $line, bool $top = true, int $depth = 0): array
             $i = ($end === false ? $n : $end) - 1;
             continue;
         }
-        if ($c === '<' && substr($line, $i, 2) === '<<' && substr($line, $i, 3) !== '<<<') {
+        if ($c === '<' && substr($line, $i, 3) === '<<<') {
+            $finishWord();
+            $i += 2;
+            $redirect = 'here';
+            continue;
+        }
+        if ($c === '<' && substr($line, $i, 2) === '<<') {
             $finishWord();
             $i += 2;
             $strip = ($line[$i] ?? '') === '-';
@@ -159,7 +195,7 @@ function rebuild_parse(string $line, bool $top = true, int $depth = 0): array
             $delim = str_replace(['"', "'", '\\'], '', substr($line, $start, $i - $start));
             $i--;
             if ($delim !== '') {
-                $heredocs[] = [$delim, $strip];
+                $heredocs[] = [$delim, $strip, count($commands)];
             }
             continue;
         }
@@ -180,7 +216,8 @@ function rebuild_parse(string $line, bool $top = true, int $depth = 0): array
         }
         if ($c === "\n") {
             $finishCommand();
-            foreach ($heredocs as [$delim, $strip]) {
+            foreach ($heredocs as [$delim, $strip, $owner]) {
+                $body = '';
                 while ($i < $n) {
                     $end = strpos($line, "\n", $i + 1);
                     $end = $end === false ? $n : $end;
@@ -189,6 +226,10 @@ function rebuild_parse(string $line, bool $top = true, int $depth = 0): array
                     if (($strip ? ltrim($row, "\t") : $row) === $delim) {
                         break;
                     }
+                    $body .= $row . "\n";
+                }
+                if (isset($commands[$owner])) {
+                    $commands[$owner]['stdin'] .= $body;
                 }
             }
             $heredocs = [];
@@ -235,90 +276,124 @@ function rebuild_match_paren(string $line, int $open): int
     return $n;
 }
 
-/** Drop leading `VAR=value` words and wrapper programs. @param list<string> $words @return list<list<string>> the simple commands they run */
-function rebuild_unwrap(array $words, int $depth = 0): array
+/**
+ * What one simple command runs: its own words after keywords, `VAR=value` words and wrappers, or a
+ * command line to parse again (`bash -c`, a shell's heredoc, `eval`).
+ *
+ * @param list<string> $words
+ * @return list<array{words?: list<string>, line?: string, chdir?: string, xargs?: bool}>
+ */
+function rebuild_unwrap(array $words, string $stdin = '', int $depth = 0): array
 {
-    while ($words !== [] && preg_match('/^[A-Za-z_][A-Za-z0-9_]*=/', $words[0])) {
-        array_shift($words);
-    }
-    if ($words === [] || $depth > 6) {
-        return [];
-    }
-    $program = basename($words[0]);
-    if (isset(REBUILD_WRAPPERS[$program])) {
-        $valued = REBUILD_WRAPPERS[$program];
-        array_shift($words);
-        while ($words !== [] && (str_starts_with($words[0], '-') || ($program === 'env' && str_contains($words[0], '=')))) {
-            $opt = array_shift($words);
-            if ($opt === '--') {
-                break;
+    $xargs = false;
+    $chdir = null;
+    $wrap = static function (array $items) use (&$xargs, &$chdir): array {
+        foreach ($items as &$item) {
+            if ($chdir !== null && !isset($item['chdir'])) {
+                $item['chdir'] = $chdir;
             }
-            if (in_array($opt, $valued, true)) {
-                array_shift($words);
+            if ($xargs) {
+                $item['xargs'] = true;
             }
-        }
-        if ($program === 'timeout' && $words !== []) {
-            array_shift($words);
         }
 
-        return rebuild_unwrap($words, $depth + 1);
-    }
-    if ($program === 'script') {
-        array_shift($words);
-        $rest = [];
-        while ($words !== []) {
-            $w = array_shift($words);
-            if ($w === '-c' && $words !== []) {
-                return rebuild_from_line(array_shift($words), $depth);
-            }
-            if (in_array($w, ['-t', '-T', '-F', '-I', '-O', '-B', '-E', '-m'], true) && $words !== [] && !str_starts_with($words[0], '-')) {
-                if (!in_array($w, ['-t', '-F'], true)) {
+        return $items;
+    };
+    for ($guard = 0; $guard < 12; $guard++) {
+        while ($words !== [] && (in_array($words[0], REBUILD_KEYWORDS, true) || preg_match('/^[A-Za-z_][A-Za-z0-9_]*=/', $words[0]) === 1)) {
+            $kw = array_shift($words);
+            if ($kw === 'time') {
+                while ($words !== [] && str_starts_with($words[0], '-')) {
                     array_shift($words);
                 }
-                continue;
-            }
-            if (!str_starts_with($w, '-')) {
-                $rest = $words;
-                break;
             }
         }
+        if ($words === [] || $depth > 6) {
+            return [];
+        }
+        $program = basename($words[0]);
+        if (isset(REBUILD_WRAPPERS[$program])) {
+            $valued = REBUILD_WRAPPERS[$program];
+            array_shift($words);
+            while ($words !== [] && (str_starts_with($words[0], '-') || ($program === 'env' && str_contains($words[0], '=')))) {
+                $opt = array_shift($words);
+                if ($opt === '--') {
+                    break;
+                }
+                if (in_array($opt, $valued, true)) {
+                    $value = (string) array_shift($words);
+                    if ($program === 'env' && in_array($opt, ['-C', '--chdir'], true)) {
+                        $chdir = $value;
+                    }
+                } elseif ($program === 'env' && str_starts_with($opt, '--chdir=')) {
+                    $chdir = substr($opt, 8);
+                }
+            }
+            for ($k = REBUILD_WRAPPER_POSITIONAL[$program] ?? 0; $k > 0 && $words !== []; $k--) {
+                array_shift($words);
+            }
+            $xargs = $xargs || $program === 'xargs';
+            continue;
+        }
+        if ($program === 'find') {
+            $out = [];
+            for ($k = 1, $m = count($words); $k < $m; $k++) {
+                if (in_array($words[$k], ['-exec', '-execdir', '-ok', '-okdir'], true)) {
+                    $cmd = [];
+                    for ($k++; $k < $m && !in_array($words[$k], [';', '+'], true); $k++) {
+                        $cmd[] = $words[$k];
+                    }
+                    $out = array_merge($out, rebuild_unwrap(array_values(array_filter($cmd, static fn (string $w): bool => $w !== '{}')), '', $depth + 1));
+                }
+            }
 
-        return $rest === [] ? [] : rebuild_unwrap($rest, $depth + 1);
-    }
-    if (in_array($program, REBUILD_SHELLS, true)) {
-        for ($k = 1, $m = count($words); $k < $m; $k++) {
-            if (preg_match('/^-[a-z]*c[a-z]*$/', $words[$k])) {
-                return isset($words[$k + 1]) ? rebuild_from_line($words[$k + 1], $depth) : [];
+            return $wrap($out);
+        }
+        if ($program === 'script') {
+            array_shift($words);
+            $rest = [];
+            while ($words !== []) {
+                $w = array_shift($words);
+                if ($w === '-c' && $words !== []) {
+                    return $wrap([['line' => (string) array_shift($words)]]);
+                }
+                if (in_array($w, ['-T', '-I', '-O', '-B', '-E', '-m'], true) && $words !== []) {
+                    array_shift($words);
+                    continue;
+                }
+                if (!str_starts_with($w, '-')) {
+                    $rest = $words;
+                    break;
+                }
             }
-            if (!str_starts_with($words[$k], '-')) {
-                return rebuild_unwrap(array_slice($words, $k), $depth + 1);
+            $words = $rest;
+            continue;
+        }
+        if (in_array($program, REBUILD_SHELLS, true)) {
+            for ($k = 1, $m = count($words); $k < $m; $k++) {
+                if (preg_match('/^-[a-z]*c[a-z]*$/', $words[$k])) {
+                    return $wrap(isset($words[$k + 1]) ? [['line' => $words[$k + 1]]] : []);
+                }
+                if (!str_starts_with($words[$k], '-') && $words[$k] !== '+o' && $words[$k] !== '-o') {
+                    $words = array_slice($words, $k);
+                    continue 2;
+                }
             }
+
+            return $wrap($stdin !== '' ? [['line' => $stdin]] : []); // `bash <<EOF`, `sh -s <<'EOF'`, `bash <<< "…"`
+        }
+        if ($program === 'eval') {
+            return $wrap([['line' => implode(' ', array_slice($words, 1))]]);
         }
 
-        return [];
-    }
-    if ($program === 'eval') {
-        return rebuild_from_line(implode(' ', array_slice($words, 1)), $depth);
+        return $wrap([['words' => $words]]);
     }
 
-    return [$words];
-}
-
-/** @return list<list<string>> */
-function rebuild_from_line(string $line, int $depth): array
-{
-    $out = [];
-    foreach (rebuild_parse($line, false, $depth + 1) as $c) {
-        foreach (rebuild_unwrap($c['words'], $depth + 1) as $w) {
-            $out[] = $w;
-        }
-    }
-
-    return $out;
+    return [];
 }
 
 /** Which of the four rebuild commands one simple command is, or null. @param list<string> $words */
-function rebuild_simple_verb(array $words, int $depth = 0): ?string
+function rebuild_simple_verb(array $words, int $depth = 0, bool $xargs = false): ?string
 {
     if ($words === [] || $depth > 6) {
         return null;
@@ -334,23 +409,18 @@ function rebuild_simple_verb(array $words, int $depth = 0): ?string
         if (in_array($sub, ['reset', 'clean-data', 'up'], true)) {
             return 'docker/sdk ' . $sub;
         }
+        if ($sub === '' && $xargs) {
+            return 'docker/sdk <verb from the xargs input>';
+        }
         $at = array_search($sub, $args, true);
         $rest = $at === false ? [] : array_slice($args, (int) $at + 1);
         if ($sub === 'console') {
-            return rebuild_simple_verb(array_merge(['console'], $rest), $depth + 1);
+            return rebuild_simple_verb(array_merge(['console'], $rest), $depth + 1, $xargs);
         }
         if ($sub === 'cli') {
-            if (count($rest) === 1 && preg_match('/\s/', $rest[0])) {
-                foreach (rebuild_from_line($rest[0], $depth) as $w) {
-                    if (($v = rebuild_simple_verb($w, $depth + 1)) !== null) {
-                        return $v;
-                    }
-                }
-
-                return null;
-            }
-            foreach (rebuild_unwrap($rest, $depth + 1) as $w) {
-                if (($v = rebuild_simple_verb($w, $depth + 1)) !== null) {
+            $items = count($rest) === 1 && preg_match('/\s/', $rest[0]) ? rebuild_items_of_line($rest[0], $depth) : rebuild_unwrap($rest, '', $depth + 1);
+            foreach ($items as $item) {
+                if (isset($item['words']) && ($v = rebuild_simple_verb($item['words'], $depth + 1)) !== null) {
                     return $v;
                 }
             }
@@ -359,7 +429,7 @@ function rebuild_simple_verb(array $words, int $depth = 0): ?string
         return null;
     }
     if (basename($program) === 'php' && isset($args[0]) && basename($args[0]) === 'console') {
-        return rebuild_simple_verb($args, $depth + 1);
+        return rebuild_simple_verb($args, $depth + 1, $xargs);
     }
     if (basename($program) === 'console' && ($program === 'console' || str_ends_with($program, 'bin/console'))) {
         foreach ($args as $a) {
@@ -367,33 +437,81 @@ function rebuild_simple_verb(array $words, int $depth = 0): ?string
                 return preg_match('/^data:import(?::|$)/', $a) === 1 ? 'console data:import' : null;
             }
         }
+
+        return $xargs ? 'console <command from the xargs input>' : null;
     }
 
     return null;
 }
 
+/** All simple commands of a line, nested lines expanded (no folder tracking). @return list<array{words?: list<string>}> */
+function rebuild_items_of_line(string $line, int $depth): array
+{
+    $out = [];
+    foreach (rebuild_parse($line, true, $depth + 1) as $c) {
+        foreach (rebuild_unwrap($c['words'], $c['stdin'], $depth + 1) as $item) {
+            if (isset($item['line'])) {
+                $out = array_merge($out, rebuild_items_of_line($item['line'], $depth + 1));
+            } else {
+                $out[] = $item;
+            }
+        }
+    }
+
+    return $out;
+}
+
 /**
- * The first rebuild command of the line and the folder it runs in.
+ * The first rebuild command of the line and the folder to look for the project root from.
  *
  * @return array{verb: string, dir: string}|null
  */
-function rebuild_find(string $command, string $cwd): ?array
+function rebuild_find(string $command, string $cwd, int $depth = 0): ?array
 {
+    if ($depth > 6) {
+        return null;
+    }
     $dir = $cwd;
-    foreach (rebuild_parse($command) as $c) {
+    foreach (rebuild_parse($command, true, $depth) as $c) {
         $words = $c['words'];
-        if ($c['top'] && ($words[0] ?? '') === 'cd') {
-            $dir = rebuild_cd($dir, $words[1] ?? '~');
+        if ($c['top'] && in_array($words[0] ?? '', ['cd', 'pushd'], true)) {
+            $target = array_values(array_filter(array_slice($words, 1), static fn (string $w): bool => !str_starts_with($w, '-') || $w === '-'))[0] ?? '~';
+            $dir = rebuild_cd($dir, $target);
             continue;
         }
-        foreach (rebuild_unwrap($words) as $w) {
-            if (($verb = rebuild_simple_verb($w)) !== null) {
-                return ['verb' => $verb, 'dir' => $dir];
+        foreach (rebuild_unwrap($words, $c['stdin']) as $item) {
+            $here = isset($item['chdir']) ? rebuild_cd($dir, $item['chdir']) : $dir;
+            if (isset($item['line'])) {
+                if (($hit = rebuild_find($item['line'], $here, $depth + 1)) !== null) {
+                    return $hit;
+                }
+                continue;
+            }
+            if (($verb = rebuild_simple_verb($item['words'], 0, $item['xargs'] ?? false)) !== null) {
+                return ['verb' => $verb, 'dir' => rebuild_program_dir($item['words'], $here) ?? $here];
             }
         }
     }
 
     return null;
+}
+
+/** The project folder named by the program path (`/p/docker/sdk`, `../docker/sdk`, `/p/vendor/bin/console`), or null. @param list<string> $words */
+function rebuild_program_dir(array $words, string $dir): ?string
+{
+    $program = $words[0];
+    if (preg_match('~^(.*)/docker/sdk$~', $program, $m) === 1 && $m[1] !== '.') {
+        $root = $m[1] === '' ? '/' : $m[1];
+    } elseif (preg_match('~^(.*)/vendor/bin/console$~', $program, $m) === 1 && $m[1] !== '' && $m[1] !== '.') {
+        $root = $m[1];
+    } else {
+        return null;
+    }
+    if (str_contains($root, '$')) {
+        return null;
+    }
+
+    return rebuild_cd($dir, $root);
 }
 
 /** Back-compatible: which of the four rebuild commands this line runs, or null. */
