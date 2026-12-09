@@ -16,7 +16,8 @@
  *   merchant-portal /security-merchant-portal-gui/login, glue-backend /health-check). Redirects are
  *   not followed. A DI or wiring error answers HTTP 500. Prints one line per application, writes
  *   .ai-dev/runtime/smoke.json. Exit 0 every status is 200, 1 another status or no answer, 2 usage,
- *   no deploy file, or an application the deploy file does not name.
+ *   an empty --app list, not the project root (no composer.json), no deploy file, an application the
+ *   deploy file does not name, or .ai-dev resolves outside the project root.
  *
  * env: one line per application endpoint of the deploy file (deploy.dev.yml by default): application,
  *   store or region, URL with scheme and port, session cookie name, container; then the services
@@ -87,8 +88,9 @@ smoke     One GET, without a login, to the route of each application of --app (d
           .ai-dev/runtime/smoke.json.
 
 Exit codes:
-  smoke          0 every status is 200; 1 another status or no answer; 2 usage, no deploy file, an
-                 application the deploy file does not name.
+  smoke          0 every status is 200; 1 another status or no answer; 2 usage, an empty --app
+                 list, not the project root, no deploy file, an application the deploy file does
+                 not name, or .ai-dev outside the project root.
   env, accounts  0; 2 usage, no deploy file or application, a deploy file the reader cannot parse.
   login          0 logged in; 1 the application refused the login (a credentials question);
                  2 usage, no password, a host outside the deploy file (given, or reached by a redirect
@@ -142,6 +144,10 @@ const SR_SMOKE_ROUTES = [
 function sr_smoke(array $deploy, array $apps, ?string $region, bool $insecure, ?callable $request = null): array|string
 {
     $request ??= 'sr_request';
+    $apps = array_values(array_filter(array_map('trim', $apps), static fn (string $a): bool => $a !== ''));
+    if ($apps === []) {
+        return 'no application named: --app <application>[,<application>]';
+    }
     $rows = [];
     foreach ($apps as $app) {
         if (!isset(SR_SMOKE_ROUTES[$app])) {
@@ -883,6 +889,11 @@ function sr_main(array $argv): int
 
         return 2;
     }
+    if ($mode === 'smoke' && !is_file($root . '/composer.json')) {
+        fwrite(STDERR, "No composer.json in {$root}: run from the project root.\n");
+
+        return 2;
+    }
     $deploy = df_load($root, $options['deploy-file']);
     if ($deploy === null) {
         fwrite(STDERR, "No deploy file {$options['deploy-file']} in the project root: name the active one with --deploy-file.\n");
@@ -904,6 +915,16 @@ function sr_main(array $argv): int
         $failed = array_filter($rows, static fn (array $r): bool => !$r['ok']);
         foreach ($rows as $row) {
             printf("%s %s: %s\n", $row['ok'] ? 'ok  ' : 'FAIL', $row['url'], $row['status'] === 0 ? 'no answer' : 'HTTP ' . $row['status']);
+        }
+        $realState = $root . '/.ai-dev';
+        while (!file_exists($realState) && !is_link($realState) && $realState !== $root) {
+            $realState = dirname($realState);
+        }
+        $realState = realpath($realState);
+        if ($realState === false || !str_starts_with($realState . '/', $root . '/')) {
+            fwrite(STDERR, ".ai-dev resolves outside the project root: refused; nothing written.\n");
+
+            return 2;
         }
         @mkdir($root . '/' . SR_STATE, 0777, true);
         file_put_contents($root . '/' . SR_STATE . '/smoke.json', json_encode(['createdAt' => date('c'), 'rows' => $rows], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");

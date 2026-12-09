@@ -64,20 +64,36 @@ function spryker_upgrade_project_root(): string
  */
 function spryker_upgrade_state_dir(string $projectRoot): string
 {
-    $explicit = getenv('SPRYKER_UPGRADE_STATE_DIR');
-    $stateDir = is_string($explicit) && $explicit !== ''
-        ? $explicit
-        : $projectRoot . '/.spryker-upgrade/state';
+    $stateDir = spryker_upgrade_state_path($projectRoot);
 
     if (!is_dir($stateDir)) {
         mkdir($stateDir, 0775, true);
     }
     $ignoreRoot = dirname($stateDir);
-    if (is_dir($ignoreRoot) && !is_file($ignoreRoot . '/.gitignore')) {
+    $realIgnoreRoot = realpath($ignoreRoot);
+    $realRoot = realpath($projectRoot);
+    if (
+        $realIgnoreRoot !== false && $realRoot !== false
+        && str_starts_with($realIgnoreRoot . '/', $realRoot . '/') && $realIgnoreRoot !== $realRoot
+        && !is_file($ignoreRoot . '/.gitignore')
+    ) {
         file_put_contents($ignoreRoot . '/.gitignore', "*\n");
     }
 
     return $stateDir;
+}
+
+/**
+ * The state directory path, without creating it. Use it to read state before the input is valid,
+ * so a usage error writes nothing.
+ */
+function spryker_upgrade_state_path(string $projectRoot): string
+{
+    $explicit = getenv('SPRYKER_UPGRADE_STATE_DIR');
+
+    return is_string($explicit) && $explicit !== ''
+        ? $explicit
+        : $projectRoot . '/.spryker-upgrade/state';
 }
 
 /**
@@ -98,9 +114,15 @@ function spryker_upgrade_project_namespaces(string $projectRoot): array
 {
     $configFile = $projectRoot . '/config/Shared/config_default.php';
     $namespaces = [];
-    $code = is_file($configFile) ? (string)file_get_contents($configFile) : '';
-    if (preg_match('/KernelConstants::PROJECT_NAMESPACES\]\s*=\s*(?:\[|array\()(.*?)(?:\]|\))\s*;/s', $code, $m)) {
-        preg_match_all('/[\'"]([A-Za-z_][A-Za-z0-9_]*)[\'"]/', $m[1], $names);
+    $code = '';
+    foreach (is_file($configFile) ? token_get_all((string)file_get_contents($configFile)) : [] as $token) {
+        if (!is_array($token) || !in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
+            $code .= is_array($token) ? $token[1] : $token;
+        }
+    }
+    // The last assignment counts; a commented-out one does not.
+    if (preg_match_all('/KernelConstants::PROJECT_NAMESPACES\]\s*=\s*(?:\[|array\()(.*?)(?:\]|\))\s*;/s', $code, $all)) {
+        preg_match_all('/[\'"]([A-Za-z_][A-Za-z0-9_]*)[\'"]/', (string)end($all[1]), $names);
         foreach ($names[1] as $name) {
             if (is_dir($projectRoot . '/src/' . $name)) {
                 $namespaces[] = $name;
@@ -182,27 +204,43 @@ function spryker_upgrade_record_base_ref(string $projectRoot, string $stateDir, 
 }
 
 /**
- * The rows of the markdown tables in a file, as lists of trimmed cells. Separator rows and rows
- * whose first cell is a `<placeholder>` are left out.
+ * The rows of the markdown tables in a file, as lists of trimmed cells. Separator rows, the header
+ * row of a table (the row directly above its separator row) and rows whose first cell is a
+ * `<placeholder>` are left out. An escaped `\|` stays inside its cell.
  *
  * @return list<list<string>>
  */
 function spryker_upgrade_md_rows(string $file): array
 {
     $rows = [];
+    $previousRowIndex = null;
     foreach (is_file($file) ? (file($file, FILE_IGNORE_NEW_LINES) ?: []) : [] as $line) {
         $line = trim($line);
-        if ($line === '' || $line[0] !== '|' || preg_match('/^\|[\s:|-]+\|?$/', $line)) {
+        if ($line === '' || $line[0] !== '|') {
+            $previousRowIndex = null;
             continue;
         }
-        $cells = array_map('trim', explode('|', trim($line, '|')));
+        if (preg_match('/^\|[\s:|-]+\|?$/', $line) && str_contains($line, '-')) {
+            if ($previousRowIndex !== null) {
+                unset($rows[$previousRowIndex]);
+            }
+            $previousRowIndex = null;
+            continue;
+        }
+        $cells = array_map(
+            static fn (string $cell): string => str_replace('\\|', '|', trim($cell)),
+            preg_split('/(?<!\\\\)\|/', trim($line, '|')) ?: []
+        );
+        $previousRowIndex = null;
         if (($cells[0] ?? '') === '' || $cells[0][0] === '<') {
+            $previousRowIndex = -1;
             continue;
         }
         $rows[] = $cells;
+        $previousRowIndex = array_key_last($rows);
     }
 
-    return $rows;
+    return array_values($rows);
 }
 
 /**

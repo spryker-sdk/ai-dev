@@ -26,7 +26,8 @@
  *   step <run> 5 "refresh" end "exit 0"                       the refresh that `status built` needs
  *
  * <run> is spryker-customization/<feature-slug> or spryker-bugfix/<bugfix-id>; the folder is
- * .ai-dev/<run>/ under the project root. The script writes only inside .ai-dev/.
+ * .ai-dev/<run>/ under the project root. The script writes only inside .ai-dev/; a run folder that
+ * resolves outside the project root (a symlinked .ai-dev) is refused with exit 2.
  *
  * run.log lines: `[YYYY-MM-DD HH:MM:SS] STEP <n> — <name> | START|END <text>`; a text with more
  * lines adds one `[<time>]   - <line>` line for each. iter: `STEP 7 — self-correct iter=<k> AC=<ac>
@@ -47,6 +48,8 @@ const RL_CUSTOMIZATION_OPEN = '## OPEN QUESTIONS / RISKS';
 const RL_BUGFIX_DECISIONS = '## CRITICAL DECISIONS';
 const RL_BUGFIX_OPEN = '## OPEN QUESTIONS / RISKS / FURTHER BUGS';
 const RL_PRINT_WIDTH = 160;
+/** The start of an event line: the timestamp and one space. Detail lines (`[<time>]   - `) and other kinds do not match the patterns that follow it. */
+const RL_TS = '^\\[\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\] ';
 /** phase => [step number, name must contain (or null), name must not contain (or null)] */
 const RL_PHASES = [
     'design' => ['3a', null, null],
@@ -106,19 +109,24 @@ decision  Appends `- <text>` to decisions.md and the first line to run.log as `D
           --open: the OPEN QUESTIONS / RISKS section and an `OPEN` line instead.
 status    spryker-customization only: sets the `status:` header line to one of in-progress, built,
           checked, `partly: <what is missing>`, `failed: <where it stopped>`; appends `STATUS <status>`.
-          `checked` is refused (exit 2) unless the run has `ACs=<N>` and each AC has a PASS verdict;
-          `built` is refused unless a `STEP 5 … | END … exit 0` line exists.
+          `checked` is refused (exit 2) unless the run has `ACs=<N>` with N >= 1 and each AC has a
+          `PASS <evidence>` verdict; `built` is refused unless the last `STEP 5 … | END` line starts
+          with `exit 0`. The same status again writes nothing. Only event lines count: a NOTE, a
+          detail line or another step that quotes a verdict does not.
 report    Prints the Implementation Report from run.log, decisions.md and `git status --porcelain`
           and writes it to <run>/report.md. The purpose of each file and the evidence stay to fill in.
-check-report  Checks a report file against run.log: one AC row per AC, each status equal to the last
-          verdict, `<X of N> ACs green` equal to the count, each OPEN bullet (first 25 characters) and
-          each skipped phase in the Caveats block. Exit 0 no finding, 1 findings, 2 cannot run.
+check-report  Checks a report file against run.log: one AC row per AC (a second row is a finding),
+          each status (third cell; `\|` stays in a cell) equal to the last verdict, one
+          `<X of N> ACs green` line equal to the count, each OPEN bullet (first 25 characters) and
+          each skipped phase (`STEP <n>` as a whole token, or its name) in the Caveats block.
+          Exit 0 no finding, 1 findings, 2 cannot run.
 note      Appends `NOTE <text>`.
 rename    Renames the folder to <new-id> (same skill) and appends a NOTE line.
 show      Prints the folder, the status, the steps with a START and no END, the iterations per AC,
           the attempt, and the last lines of run.log (--lines, default 10).
 
-Values that look like a password, a token, a cookie or URL credentials are written as ***.
+Values that look like a password, a token, a cookie or URL credentials are written as ***:
+`NAME_PASSWORD=x`, `password: x`, `X-Api-Key: x`, `--password x`, `-u user:x`, `mysql -px`.
 
 Exit codes: 0 written or shown; 1 written, and a budget is reached (iteration 10 on one AC, a stuck
 signal, or attempt > 3), or check-phases found a finding; 2 usage, not the project root, no run folder, or a value the format refuses.
@@ -160,9 +168,16 @@ function rl_clean(string $text): array
         '#\b([a-z][a-z0-9+.-]*://)[^/\s@]+@#i' => '$1***@',
         '/\b(gh[pousr]_|github_pat_|glpat-|xox[abprs]-|sk-)[A-Za-z0-9_-]{16,}/' => '***',
         '/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/i' => '$1 ***',
-        '/\b(password|passwd|pwd|token|secret|api[_-]?key|cookie|phpsessid|session[_-]?id|authorization)(\s*=\s*)("[^"]*"|\'[^\']*\'|[^\s"\',;&]+)/i' => '$1$2***',
-        '/"(password|passwd|token|secret|api[_-]?key|cookie|authorization)"\s*:\s*"[^"]*"/i' => '"$1": "***"',
+        '/"([A-Za-z0-9_-]*(?:password|passwd|pwd|token|secret|api[_-]?key|cookie|authorization))"\s*:\s*"[^"]*"/i' => '"$1": "***"',
+        '/(?<![A-Za-z0-9])([A-Za-z0-9_-]*(?:password|passwd|pwd|token|secret|api[_-]?key|cookie|phpsessid|session[_-]?id|authorization|auth))(\s*[=:]\s*)(?!\*\*\*)(?:Bearer\s+|Basic\s+)?("[^"]*"|\'[^\']*\'|[^\s"\',;&]+)/i' => '$1$2***',
+        '/(?<!\S)(--password|--pass|--token|--secret)\s+(?!\*\*\*)(\S+)/i' => '$1 ***',
+        '/(?<!\S)(-u|--user)(\s*)([^\s:]+):(?!\*\*\*)(\S+)/' => '$1$2$3:***',
     ];
+    // `mysql -p<password>` and the other MySQL clients: the password is glued to -p.
+    if (preg_match('/\b(mysql|mariadb|mysqldump|mysqladmin|mysqlimport)\b/i', $text)) {
+        $text = (string) preg_replace('/(?<!\S)-p(?!\*\*\*)(\S+)/', '-p***', $text, -1, $replaced);
+        $count += $replaced;
+    }
     foreach ($patterns as $pattern => $replacement) {
         $text = (string) preg_replace($pattern, $replacement, $text, -1, $replaced);
         $count += $replaced;
@@ -195,6 +210,23 @@ function rl_parse_run(string $root, string $spec): array|string
     }
 
     return ['kind' => $parts[0], 'id' => $parts[1], 'rel' => '.ai-dev/' . $parts[0] . '/' . $parts[1], 'dir' => $root . '/.ai-dev/' . $parts[0] . '/' . $parts[1]];
+}
+
+/**
+ * Why the run folder resolves outside the project root (a symlinked .ai-dev or run folder), or null.
+ */
+function rl_outside_root(string $root, string $dir): ?string
+{
+    $path = $dir;
+    while (!file_exists($path) && !is_link($path) && dirname($path) !== $path) {
+        $path = dirname($path);
+    }
+    $real = realpath($path);
+    if ($real === false || ($real !== $root && !str_starts_with($real . '/', $root . '/'))) {
+        return 'the run folder resolves outside the project root (' . ($real === false ? 'a broken link' : $real) . '): refused; nothing written';
+    }
+
+    return null;
 }
 
 function rl_valid_id(string $id): bool
@@ -320,7 +352,7 @@ function rl_log_lines(array $run): array
         return [];
     }
 
-    return array_values(array_filter(preg_split('/\R/', (string) file_get_contents($file)) ?: [], static fn (string $l): bool => $l !== ''));
+    return array_values(array_filter(preg_split('/\r\n|\n|\r/', (string) file_get_contents($file)) ?: [], static fn (string $l): bool => $l !== ''));
 }
 
 /**
@@ -342,6 +374,7 @@ function rl_step(array $run, string $number, string $name, string $event, string
     $word = match ($lower) {
         'start' => 'START',
         'end' => 'END',
+        'skip' => 'skip',
         default => $event,
     };
     [$text, $redacted] = rl_clean($text);
@@ -370,6 +403,12 @@ function rl_iter(array $run, string $ac, string $outcome, array $meta = []): int
         return rl_error('iter needs the outcome of the iteration');
     }
     if ($meta !== []) {
+        if (isset($meta['files'])) {
+            $meta['files'] = implode(',', array_map(
+                static fn (string $f): string => (string) preg_replace('#^(\./)+#', '', trim($f)),
+                explode(',', (string) $meta['files'])
+            ));
+        }
         foreach (['cause', 'files', 'edit', 'verdict'] as $key) {
             $meta[$key] = trim((string) preg_replace('/[^A-Za-z0-9._\/,:@-]+/', '_', $meta[$key] ?? ''));
             if ($meta[$key] === '') {
@@ -412,17 +451,20 @@ function rl_iter(array $run, string $ac, string $outcome, array $meta = []): int
  *
  * @param array{kind: string, id: string, rel: string, dir: string} $run
  *
- * @return list<array{cause: string, files: string, edit: string, verdict: string}>
+ * @return list<array{cause: string, files: string, edit: string, verdict: string}|null> one entry per iteration, null without meta
  */
 function rl_iter_meta(array $run, string $ac): array
 {
     $result = [];
     $current = false;
     foreach (rl_log_lines($run) as $line) {
-        if (preg_match('/ STEP 7 — self-correct iter=\d+ AC=(\S+) \|/u', $line, $m)) {
+        if (preg_match('/' . RL_TS . 'STEP 7 — self-correct iter=\d+ AC=(\S+) \|/u', $line, $m)) {
             $current = $m[1] === $ac;
+            if ($current) {
+                $result[] = null;
+            }
         } elseif ($current && preg_match('/\]   - meta cause=(\S+) files=(\S+) edit=(\S+) verdict=(\S+)$/', $line, $m)) {
-            $result[] = ['cause' => $m[1], 'files' => $m[2], 'edit' => $m[3], 'verdict' => $m[4]];
+            $result[count($result) - 1] = ['cause' => $m[1], 'files' => $m[2], 'edit' => $m[3], 'verdict' => $m[4]];
         } elseif (!str_contains($line, ']   - ')) {
             $current = false;
         }
@@ -441,9 +483,13 @@ function rl_stuck_signal(array $previous, array $now): ?string
     if ($before === null) {
         return null;
     }
+    foreach (['cause', 'edit'] as $key) {
+        $before[$key] = strtolower($before[$key]);
+        $now[$key] = strtolower($now[$key]);
+    }
     $sameFiles = static function (string $a, string $b): bool {
-        $a = explode(',', $a);
-        $b = explode(',', $b);
+        $a = array_map(static fn (string $f): string => (string) preg_replace('#^(\./)+#', '', $f), explode(',', $a));
+        $b = array_map(static fn (string $f): string => (string) preg_replace('#^(\./)+#', '', $f), explode(',', $b));
         sort($a);
         sort($b);
 
@@ -499,13 +545,14 @@ function rl_check_phases(array $run): int
     $steps = [];
     $iterLines = 0;
     foreach (rl_log_lines($run) as $line) {
-        if (preg_match('/\] PHASES on=(\S*) off=(\S*)$/', $line, $m)) {
+        if (preg_match('/' . RL_TS . 'PHASES on=(\S*) off=(\S*)$/', $line, $m)) {
             $on = array_filter(explode(',', $m[1]));
             $off = array_filter(explode(',', $m[2]));
-        } elseif (preg_match('/\] STEP 7 — self-correct iter=/u', $line)) {
+        } elseif (preg_match('/' . RL_TS . 'STEP 7 — self-correct iter=/u', $line)) {
             $iterLines++;
-        } elseif (preg_match('/\] STEP (\d+[a-z]?) — (.+?) \| (START|END|skip)\b/u', $line, $m)) {
-            $steps[] = [$m[1], strtolower($m[2]), $m[3]];
+        } elseif (preg_match('/' . RL_TS . 'STEP (\d+[a-z]?) — (.+?) \| (START|END|skip)\b/iu', $line, $m)) {
+            $event = strtolower($m[3]) === 'skip' ? 'skip' : strtoupper($m[3]);
+            $steps[] = [$m[1], strtolower($m[2]), $event];
         }
     }
     if ($on === null) {
@@ -536,9 +583,9 @@ function rl_check_phases(array $run): int
         }
     }
     foreach ($off as $phase) {
-        $ran = $phase === 'selfcorrect' ? $iterLines > 0 : array_diff($events($phase), ['skip']) !== [];
+        $ran = ($phase === 'selfcorrect' && $iterLines > 0) || array_diff($events($phase), ['skip']) !== [];
         if ($ran) {
-            $problems[] = "phase {$phase} is off, but run.log has " . ($phase === 'selfcorrect' ? 'iter lines' : 'STEP ' . RL_PHASES[$phase][0] . ' lines');
+            $problems[] = "phase {$phase} is off, but run.log has " . ($phase === 'selfcorrect' ? 'iter or STEP 7 lines' : 'STEP ' . RL_PHASES[$phase][0] . ' lines');
         }
     }
     echo 'Phase check: ' . ($problems === [] ? 'OK' : count($problems) . ' finding(s)') . ' (on: ' . implode(',', $on) . '; off: ' . implode(',', $off) . ")\n";
@@ -561,7 +608,7 @@ function rl_iterations(array $run): array
 {
     $iterations = [];
     foreach (rl_log_lines($run) as $line) {
-        if (preg_match('/ STEP 7 — self-correct iter=(\d+) AC=(\S+) \|/u', $line, $m)) {
+        if (preg_match('/' . RL_TS . 'STEP 7 — self-correct iter=(\d+) AC=(\S+) \|/u', $line, $m)) {
             $iterations[$m[2]] = max($iterations[$m[2]] ?? 0, (int) $m[1]);
         }
     }
@@ -576,7 +623,7 @@ function rl_attempt_value(array $run): int
 {
     $attempt = 1;
     foreach (rl_log_lines($run) as $line) {
-        if (preg_match('/ LOOPBACK attempt=(\d+) \|/', $line, $m)) {
+        if (preg_match('/' . RL_TS . 'LOOPBACK attempt=(\d+) \|/', $line, $m)) {
             $attempt = max($attempt, (int) $m[1]);
         }
     }
@@ -630,7 +677,7 @@ function rl_decision(array $run, string $text, bool $open): int
     foreach (array_slice($entry, 1) as $line) {
         $bullet[] = '  ' . ltrim($line);
     }
-    $lines = preg_split('/\R/', rtrim((string) file_get_contents($file), "\n")) ?: [];
+    $lines = preg_split('/\r\n|\n|\r/', rtrim((string) file_get_contents($file), "\n")) ?: [];
     if ($run['kind'] === 'spryker-customization') {
         $lines = $open ? rl_insert_in_section($lines, RL_CUSTOMIZATION_OPEN, $bullet) : rl_insert_before_heading($lines, RL_CUSTOMIZATION_OPEN, $bullet);
         $section = $open ? 'OPEN QUESTIONS / RISKS' : 'the decisions above OPEN QUESTIONS / RISKS';
@@ -716,7 +763,7 @@ function rl_status_value(array $run): ?string
     if (!is_file($file)) {
         return null;
     }
-    foreach (array_slice(preg_split('/\R/', (string) file_get_contents($file)) ?: [], 0, 5) as $line) {
+    foreach (array_slice(preg_split('/\r\n|\n|\r/', (string) file_get_contents($file)) ?: [], 0, 5) as $line) {
         if (preg_match('/^status:\s*(.*)$/', $line, $m)) {
             return trim($m[1]);
         }
@@ -749,14 +796,31 @@ function rl_status(array $run, string $status): int
                 $red[] = $ac . ' (no verdict)';
             }
         }
-        if ($facts['acs'] === null || $red !== []) {
-            return rl_error('status checked refused: ' . ($facts['acs'] === null ? 'no `ACs=<N>` line in run.log' : 'AC without a PASS verdict: ' . implode(', ', $red)));
+        if ($facts['acs'] === null || $facts['acs'] < 1 || $red !== []) {
+            return rl_error('status checked refused: ' . ($facts['acs'] === null ? 'no `ACs=<N>` line in run.log' : ($facts['acs'] < 1 ? '`ACs=0`: a run without an acceptance criterion cannot be checked' : 'AC without a PASS verdict: ' . implode(', ', $red))));
+        }
+        $bare = [];
+        for ($ac = 1; $ac <= $facts['acs']; $ac++) {
+            if (($facts['evidence'][(string) $ac] ?? '') === '') {
+                $bare[] = $ac;
+            }
+        }
+        if ($bare !== []) {
+            return rl_error('status checked refused: PASS without evidence for AC ' . implode(', ', $bare) . ' (the line is `PASS <evidence>`)');
         }
     }
-    if ($status === 'built' && !preg_match('/STEP 5 — .*\| END .*exit[ =]0\b/u', implode("\n", rl_log_lines($run)))) {
-        return rl_error('status built refused: no `STEP 5 … | END … exit 0` line in run.log');
+    if ($status === 'built') {
+        $refresh = null;
+        foreach (rl_log_lines($run) as $line) {
+            if (preg_match('/' . RL_TS . 'STEP 5 — [^|]*\| END (.*)$/u', $line, $m)) {
+                $refresh = trim($m[1]);
+            }
+        }
+        if ($refresh === null || !preg_match('/^exit[ =]0\b/', $refresh)) {
+            return rl_error('status built refused: the last `STEP 5 … | END` line ' . ($refresh === null ? 'is missing' : "says `{$refresh}`") . '; it must start with `exit 0`');
+        }
     }
-    $lines = preg_split('/\R/', (string) file_get_contents($file)) ?: [];
+    $lines = preg_split('/\r\n|\n|\r/', (string) file_get_contents($file)) ?: [];
     $found = false;
     $old = '';
     for ($i = 0; $i < min(5, count($lines)); $i++) {
@@ -766,6 +830,11 @@ function rl_status(array $run, string $status): int
             $found = true;
             break;
         }
+    }
+    if ($found && $old === $status) {
+        echo "status: {$status} (unchanged); nothing written\n";
+
+        return 0;
     }
     if (!$found) {
         $titleAt = null;
@@ -845,7 +914,7 @@ function rl_show(array $run, int $limit): int
     echo 'run.log: ' . count($lines) . ' line(s)' . ($first !== null ? ", {$first} … {$last}" : '') . "\n";
     $open = [];
     foreach ($lines as $line) {
-        if (preg_match('/ STEP (\S+) — (.+?) \| (START|END)\b/u', $line, $m)) {
+        if (preg_match('/' . RL_TS . 'STEP (\S+) — (.+?) \| (START|END)\b/u', $line, $m)) {
             if ($m[3] === 'START') {
                 $open[$m[1]] = 'STEP ' . $m[1] . ' — ' . $m[2];
             } else {
@@ -884,12 +953,12 @@ function rl_facts(array $run): array
 {
     $facts = ['acs' => null, 'verdicts' => [], 'evidence' => [], 'skipped' => []];
     foreach (rl_log_lines($run) as $line) {
-        if (preg_match('/ STEP 1 — .*\| END .*ACs=(\d+)/u', $line, $m)) {
+        if (preg_match('/' . RL_TS . 'STEP 1 — [^|]*\| END ACs=(\d+)\b/u', $line, $m)) {
             $facts['acs'] = (int) $m[1];
-        } elseif (preg_match('/ STEP 6 — verify AC=(\S+) \| END (PASS|FAIL|BLOCKED)\b\s*(.*)$/u', $line, $m)) {
+        } elseif (preg_match('/' . RL_TS . 'STEP 6 — verify AC=(\S+) \| END (PASS|FAIL|BLOCKED)\b\s*(.*)$/u', $line, $m)) {
             $facts['verdicts'][$m[1]] = $m[2];
             $facts['evidence'][$m[1]] = trim($m[3]);
-        } elseif (preg_match('/ STEP (\d+[a-z]?) — (.+?) \| skip\b\s*(.*)$/u', $line, $m)) {
+        } elseif (preg_match('/' . RL_TS . 'STEP (\d+[a-z]?) — (.+?) \| skip\b\s*(.*)$/iu', $line, $m)) {
             $facts['skipped'][$m[1]] = $m[2] . ($m[3] !== '' ? ': ' . $m[3] : '');
         }
     }
@@ -906,7 +975,7 @@ function rl_open_bullets(array $run): array
 {
     $bullets = [];
     $inSection = false;
-    foreach (preg_split('/\R/', (string) @file_get_contents($run['dir'] . '/decisions.md')) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\n|\r/', (string) @file_get_contents($run['dir'] . '/decisions.md')) ?: [] as $line) {
         if (str_starts_with($line, '## ')) {
             $inSection = str_starts_with($line, RL_CUSTOMIZATION_OPEN);
         } elseif ($inSection && str_starts_with($line, '- ')) {
@@ -918,19 +987,34 @@ function rl_open_bullets(array $run): array
 }
 
 /**
+ * The AC ids of a run: 1..N from `ACs=<N>`, and every id that has a verdict, in natural order.
+ *
+ * @return list<string>
+ */
+function rl_ac_ids(array $facts): array
+{
+    $ids = $facts['acs'] === null ? [] : array_map('strval', $facts['acs'] > 0 ? range(1, $facts['acs']) : []);
+    $ids = array_values(array_unique(array_merge($ids, array_map('strval', array_keys($facts['verdicts'])))));
+    natsort($ids);
+
+    return array_values($ids);
+}
+
+/**
  * @param array{kind: string, id: string, rel: string, dir: string} $run
  */
 function rl_report(string $root, array $run): int
 {
     $facts = rl_facts($run);
-    $acs = $facts['acs'] ?? count($facts['verdicts']);
+    $ids = rl_ac_ids($facts);
+    $acs = count($ids);
     $rows = [];
     $green = 0;
-    for ($ac = 1; $ac <= $acs; $ac++) {
-        $verdict = $facts['verdicts'][(string) $ac] ?? null;
+    foreach ($ids as $ac) {
+        $verdict = $facts['verdicts'][$ac] ?? null;
         $green += $verdict === 'PASS' ? 1 : 0;
         $status = $verdict === 'PASS' ? '✅ green' : ($verdict === 'BLOCKED' ? '❌ blocked' : ($verdict === 'FAIL' ? '❌ failed-after-retries' : '❌ no verdict'));
-        $rows[] = "| {$ac} | <short summary> | {$status} | " . ($facts['evidence'][(string) $ac] ?? '') . ' |';
+        $rows[] = "| {$ac} | <short summary> | {$status} | " . str_replace('|', '\\|', $facts['evidence'][$ac] ?? '') . ' |';
     }
     $files = [];
     $process = proc_open(['git', 'status', '--porcelain'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
@@ -981,13 +1065,19 @@ function rl_check_report(array $run, string $reportFile): int
     }
     $problems = [];
     $rows = [];
-    if (preg_match_all('/^\|\s*(\d+)\s*\|[^|]*\|\s*([^|]*?)\s*\|[^|]*\|\s*$/m', $text, $m, PREG_SET_ORDER)) {
-        foreach ($m as $row) {
-            $rows[$row[1]] = $row[2];
+    $section = preg_match('/^###\s*Acceptance Criteria[^\n]*\n(.*?)(?=^###|\z)/ms', $text, $a) ? $a[1] : $text;
+    foreach (preg_split('/\r\n|\n|\r/', $section) ?: [] as $line) {
+        if (!preg_match('/^\|\s*([A-Za-z0-9._-]+)\s*\|/', trim($line), $id) || !preg_match('/\d/', $id[1])) {
+            continue;
         }
+        $cells = array_map('trim', preg_split('/(?<!\\\\)\|/', trim(trim($line), '|')) ?: []);
+        if (isset($rows[$id[1]])) {
+            $problems[] = "duplicate row for AC {$id[1]}";
+        }
+        $rows[$id[1]] = $cells[2] ?? '';
     }
     $green = 0;
-    for ($ac = 1; $ac <= $facts['acs']; $ac++) {
+    foreach (rl_ac_ids($facts) as $ac) {
         $verdict = $facts['verdicts'][(string) $ac] ?? 'none';
         $green += $verdict === 'PASS' ? 1 : 0;
         if (!isset($rows[(string) $ac])) {
@@ -996,13 +1086,14 @@ function rl_check_report(array $run, string $reportFile): int
             $problems[] = "AC {$ac}: the report says `{$rows[(string) $ac]}`, run.log says {$verdict}";
         }
     }
-    if (count($rows) !== $facts['acs']) {
-        $problems[] = 'the report has ' . count($rows) . " AC rows, run.log has {$facts['acs']} ACs";
+    $acCount = count(rl_ac_ids($facts));
+    if (count($rows) !== $acCount) {
+        $problems[] = 'the report has ' . count($rows) . " AC rows, run.log has {$acCount} ACs";
     }
-    if (!preg_match('/(\d+) of (\d+) ACs green/', $text, $t)) {
-        $problems[] = 'no `<X of N> ACs green` line';
-    } elseif ((int) $t[1] !== $green || (int) $t[2] !== $facts['acs']) {
-        $problems[] = "the report says {$t[1]} of {$t[2]} ACs green, run.log says {$green} of {$facts['acs']}";
+    if (preg_match_all('/(\d+) of (\d+) ACs green/', $text, $t, PREG_SET_ORDER) !== 1) {
+        $problems[] = count($t) === 0 ? 'no `<X of N> ACs green` line' : 'more than one `<X of N> ACs green` line';
+    } elseif ((int) $t[0][1] !== $green || (int) $t[0][2] !== $acCount) {
+        $problems[] = "the report says {$t[0][1]} of {$t[0][2]} ACs green, run.log says {$green} of {$acCount}";
     }
     $caveats = preg_match('/^###\s*Caveats[^\n]*\n(.*?)(?=^###|\z)/ms', $text, $c) ? strtolower($c[1]) : '';
     foreach (rl_open_bullets($run) as $bullet) {
@@ -1011,7 +1102,8 @@ function rl_check_report(array $run, string $reportFile): int
         }
     }
     foreach ($facts['skipped'] as $number => $what) {
-        if (!str_contains($caveats, 'step ' . $number) && !str_contains($caveats, strtolower((string) strtok($what, ':')))) {
+        $name = strtolower(trim((string) strtok($what, ':')));
+        if (!preg_match('/\bstep ' . preg_quote((string) $number, '/') . '\b/', $caveats) && !($name !== '' && preg_match('/(?<![\w-])' . preg_quote($name, '/') . '(?![\w-])/', $caveats))) {
             $problems[] = "skipped STEP {$number} not in Caveats: {$what}";
         }
     }
@@ -1056,7 +1148,7 @@ function rl_main(array $argv): int
             }
             $options[substr($arg, 2)] = $args[++$i];
         } else {
-            return rl_error("Unknown option {$arg}. Run: php run-log.php --help");
+            return rl_error('Unknown option ' . (string) strtok($arg, '=') . '. Run: php run-log.php --help');
         }
     }
     $root = (string) realpath((string) getcwd());
@@ -1070,6 +1162,10 @@ function rl_main(array $argv): int
     $run = rl_parse_run($root, $positional[1]);
     if (is_string($run)) {
         return rl_error($run);
+    }
+    $outside = rl_outside_root($root, $run['dir']);
+    if ($outside !== null) {
+        return rl_error($outside);
     }
     $count = count($positional);
     if ($mode === 'init') {

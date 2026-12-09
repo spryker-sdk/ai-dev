@@ -31,4 +31,16 @@ check('free text without a VERDICT line: exit 1', $code === 1 && str_contains($o
 [$code] = vd_check($dir . '/missing.md', null);
 check('no report file: exit 2', $code === 2);
 
+foreach (['ac-prefix' => "VERDICT 1: PASS\nVERDICT AC1: PASS\n", 'letter' => "VERDICT 1: PASS\nVERDICT 1a: PASS\n"] as $case => $text) {
+    file_put_contents($dir . "/$case.md", $text);
+    [$code, $out] = vd_check($dir . "/$case.md", 2);
+    check("two ids for one AC ($case) do not satisfy --expect 2", $code === 1 && str_contains($out, 'no verdict for AC 2'));
+}
+file_put_contents($dir . '/secret.md', "VERDICT 1: FAIL login with password=Hunter2xyz failed\n");
+[, $out] = vd_check($dir . '/secret.md', null);
+check('a password in a reason is printed as ***', !str_contains($out, 'Hunter2xyz'));
+$p = proc_open([PHP_BINARY, __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/spryker-customization/scripts/verdict.php', ''], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $dir);
+$o = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+check('an empty argument gives no PHP warning', proc_close($p) === 2 && !str_contains($o, 'Warning'));
+
 exit($failures === 0 ? 0 : 1);
