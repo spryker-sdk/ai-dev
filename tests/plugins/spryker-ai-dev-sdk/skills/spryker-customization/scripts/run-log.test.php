@@ -428,6 +428,75 @@ rl($ph, ['step', $phr, '7a', 'cypress', 'Skip', 'no cypress']);
 check('check-phases: STEP 7 via step counts for selfcorrect', $code === 1 && str_contains($out, 'selfcorrect is off'));
 check('check-phases: Skip is read as skip', !str_contains($out, 'phase cypress is on'));
 
+// --- recheck ---
+// status built: the last STEP 5 event decides
+$rb = project('r-built');
+$rbr = 'spryker-customization/rb';
+rl($rb, ['init', $rbr, '--title', 't']);
+foreach ([
+    'a later fail event' => [['5', 'refresh', 'end', 'exit 0'], ['5', 'refresh', 'fail', 'exit 1']],
+    'a restart without END' => [['5', 'refresh', 'end', 'exit 0'], ['5', 'refresh', 'start']],
+    'exit 0, then exit 1' => [['5', 'refresh', 'end', 'exit 0, then exit 1 on rerun']],
+] as $case => $steps) {
+    foreach ($steps as $step) {
+        rl($rb, array_merge(['step', $rbr], $step));
+    }
+    [$code] = rl($rb, ['status', $rbr, 'built']);
+    check("status built: refused after '$case'", $code === 2);
+}
+rl($rb, ['step', $rbr, '5', 'refresh', 'end', 'exit 0 (2 warnings)']);
+[$code] = rl($rb, ['status', $rbr, 'built']);
+check('status built: `exit 0 (2 warnings)` passes', $code === 0);
+
+// status checked: placeholder evidence, and a verify step opened again
+$rc = project('r-checked');
+$rcr = 'spryker-customization/rc';
+rl($rc, ['init', $rcr, '--title', 't']);
+rl($rc, ['step', $rcr, '1', 'acceptance criteria', 'end', 'ACs=1']);
+foreach (['PASS -', 'PASS evidence: none', 'PASS n/a', 'PASS ...'] as $verdict) {
+    rl($rc, ['step', $rcr, '6', 'verify AC=1', 'end', $verdict]);
+    [$code] = rl($rc, ['status', $rcr, 'checked']);
+    check("status checked: placeholder evidence '$verdict' is refused", $code === 2);
+}
+rl($rc, ['step', $rcr, '6', 'verify AC=1', 'end', 'PASS cart total 10.00 in the screenshot']);
+rl($rc, ['step', $rcr, '6', 'verify AC=1', 'start']);
+[$code] = rl($rc, ['status', $rcr, 'checked']);
+check('status checked: a verify step started again after its END is open', $code === 2);
+rl($rc, ['step', $rcr, '6', 'verify AC=1', 'end', 'PASS cart total 10.00 in the screenshot']);
+[$code] = rl($rc, ['status', $rcr, 'checked']);
+check('status checked: real evidence passes', $code === 0);
+
+// secrets by the form of the value
+$rs = project('r-secrets');
+$rsr = 'spryker-customization/rs';
+rl($rs, ['init', $rsr, '--title', 't']);
+foreach (['redis-cli -a Hunter2xyz', 'redis-cli -aHunter2xyz ping', 'Login admin@spryker.com with password Hunter2xyz', 'client_secret Hunter2xyz', 'export DB_PASS=Hunter2xyz', "-H 'Authorization: Token Hunter2xyz'", 'Authorization: Digest Hunter2xyz', 'SPRYKER_OAUTH_KEY=Hunter2xyz', 'GITHUB_TOKEN=Hunter2xyz', '--password=Hunter2xyz'] as $secret) {
+    rl($rs, ['note', $rsr, '--', $secret]);
+    check("secret masked: $secret", !str_contains(lastLine($rs, $rsr), 'Hunter2xyz'));
+}
+check('the scheme word stays: Authorization: Digest ***', str_contains(implode("\n", logLines($rs, $rsr)), 'Authorization: Digest ***'));
+rl($rs, ['note', $rsr, 'the token and the key are read from the env; the password field is empty']);
+check('prose with the words token, key and password is not masked', lastLine($rs, $rsr) === 'NOTE the token and the key are read from the env; the password field is empty');
+
+// every written file: symlinks of files and sub-folders are refused
+$rk = project('r-links');
+$rkr = 'spryker-customization/ok';
+rl($rk, ['init', $rkr, '--title', 't']);
+$outRl = $tmp . '/out-rl';
+mkdir($outRl);
+file_put_contents($outRl . '/run.log', '');
+file_put_contents($outRl . '/dec.md', "title: t\nstatus: in-progress\n");
+unlink($rk . '/.ai-dev/' . $rkr . '/run.log');
+symlink($outRl . '/run.log', $rk . '/.ai-dev/' . $rkr . '/run.log');
+[$code] = rl($rk, ['note', $rkr, 'x']);
+check('a run.log symlink out of the project is refused', $code === 2 && (string) file_get_contents($outRl . '/run.log') === '');
+unlink($rk . '/.ai-dev/' . $rkr . '/run.log');
+file_put_contents($rk . '/.ai-dev/' . $rkr . '/run.log', '');
+unlink($rk . '/.ai-dev/' . $rkr . '/decisions.md');
+symlink($outRl . '/dec.md', $rk . '/.ai-dev/' . $rkr . '/decisions.md');
+[$code] = rl($rk, ['decision', $rkr, 'x']);
+check('a decisions.md symlink out of the project is refused', $code === 2 && !str_contains((string) file_get_contents($outRl . '/dec.md'), '- x'));
+
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {
     $entry->isDir() && !$entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());

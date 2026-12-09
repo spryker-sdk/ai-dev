@@ -110,8 +110,9 @@ decision  Appends `- <text>` to decisions.md and the first line to run.log as `D
 status    spryker-customization only: sets the `status:` header line to one of in-progress, built,
           checked, `partly: <what is missing>`, `failed: <where it stopped>`; appends `STATUS <status>`.
           `checked` is refused (exit 2) unless the run has `ACs=<N>` with N >= 1 and each AC has a
-          `PASS <evidence>` verdict; `built` is refused unless the last `STEP 5 … | END` line starts
-          with `exit 0`. The same status again writes nothing. Only event lines count: a NOTE, a
+          `PASS <evidence>` verdict (not `-` or `none`) and no verify step is open again (an event
+          after its END); `built` is refused unless the last STEP 5 event is `END exit 0` (a note
+          in parentheses allowed). The same status again writes nothing. Only event lines count: a NOTE, a
           detail line or another step that quotes a verdict does not.
 report    Prints the Implementation Report from run.log, decisions.md and `git status --porcelain`
           and writes it to <run>/report.md. The purpose of each file and the evidence stay to fill in.
@@ -126,7 +127,9 @@ show      Prints the folder, the status, the steps with a START and no END, the 
           the attempt, and the last lines of run.log (--lines, default 10).
 
 Values that look like a password, a token, a cookie or URL credentials are written as ***:
-`NAME_PASSWORD=x`, `password: x`, `X-Api-Key: x`, `--password x`, `-u user:x`, `mysql -px`.
+`NAME_PASSWORD=x`, `*_TOKEN=x`, `*_KEY=x`, `password: x`, `password x`, `Authorization: <scheme> x`
+(the scheme word stays), `--password x`, `-u user:x`, `mysql -px`, `redis-cli -a x`. Every file the
+mode writes is checked first: a symlink or a path outside the project root is exit 2.
 
 Exit codes: 0 written or shown; 1 written, and a budget is reached (iteration 10 on one AC, a stuck
 signal, or attempt > 3), or check-phases found a finding; 2 usage, not the project root, no run folder, or a value the format refuses.
@@ -164,18 +167,30 @@ function rl_clean(string $text): array
     $text = str_replace(["\r\n", "\r", "\t"], ["\n", "\n", ' '], $text);
     $text = (string) preg_replace('/[\x00-\x09\x0B-\x1F\x7F]/', '', $text);
     $count = 0;
+    // Masked by the form of the value; the name and a scheme word stay.
+    $name = '[A-Za-z0-9_.-]*(?:password|passwd|pwd|pass|token|secret|api[_-]?key|_key|cookie|phpsessid|session[_-]?id|auth)';
+    $value = '("[^"]*"|\'[^\']*\'|[^\s"\',;&]+)';
     $patterns = [
         '#\b([a-z][a-z0-9+.-]*://)[^/\s@]+@#i' => '$1***@',
         '/\b(gh[pousr]_|github_pat_|glpat-|xox[abprs]-|sk-)[A-Za-z0-9_-]{16,}/' => '***',
-        '/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/i' => '$1 ***',
-        '/"([A-Za-z0-9_-]*(?:password|passwd|pwd|token|secret|api[_-]?key|cookie|authorization))"\s*:\s*"[^"]*"/i' => '"$1": "***"',
-        '/(?<![A-Za-z0-9])([A-Za-z0-9_-]*(?:password|passwd|pwd|token|secret|api[_-]?key|cookie|phpsessid|session[_-]?id|authorization|auth))(\s*[=:]\s*)(?!\*\*\*)(?:Bearer\s+|Basic\s+)?("[^"]*"|\'[^\']*\'|[^\s"\',;&]+)/i' => '$1$2***',
-        '/(?<!\S)(--password|--pass|--token|--secret)\s+(?!\*\*\*)(\S+)/i' => '$1 ***',
+        // Authorization: <scheme> <token> (any scheme word), and a scheme word alone before a token.
+        '/\b((?:proxy-)?authorization)(\s*[:=]\s*)([A-Za-z][A-Za-z0-9_-]*)\s+(?!\*\*\*)(\S+)/i' => '$1$2$3 ***',
+        '/\b(Bearer|Basic|Token|Digest|Negotiate)\s+(?!\*\*\*)[A-Za-z0-9._~+\/=-]{8,}/i' => '$1 ***',
+        '/"(' . $name . ')"\s*:\s*"[^"]*"/i' => '"$1": "***"',
+        '/(?<![A-Za-z0-9])(' . $name . ')(\s*[=:]\s*)(?!\*\*\*)' . $value . '/i' => '$1$2***',
+        // `password <value>`, `client_secret <value>`: the value has a digit or a sign, so prose stays.
+        '/\b(' . $name . ')\s+(?!\*\*\*)(?=\S*[0-9!@#$%^&*+=?])(?!(?:is|was|of|for|and|or|to|the|a|an|reset|field|change|policy)\b)(\S+)/i' => '$1 ***',
+        '/(?<!\S)(--password|--pass|--token|--secret|--api-key)(\s+|=)(?!\*\*\*)(\S+)/i' => '$1$2***',
         '/(?<!\S)(-u|--user)(\s*)([^\s:]+):(?!\*\*\*)(\S+)/' => '$1$2$3:***',
     ];
     // `mysql -p<password>` and the other MySQL clients: the password is glued to -p.
     if (preg_match('/\b(mysql|mariadb|mysqldump|mysqladmin|mysqlimport)\b/i', $text)) {
         $text = (string) preg_replace('/(?<!\S)-p(?!\*\*\*)(\S+)/', '-p***', $text, -1, $replaced);
+        $count += $replaced;
+    }
+    // `redis-cli -a <password>` (also glued, and --pass).
+    if (preg_match('/\bredis-cli\b/i', $text)) {
+        $text = (string) preg_replace('/(?<!\S)-a(\s*)(?!\*\*\*)(\S+)/', '-a$1***', $text, -1, $replaced);
         $count += $replaced;
     }
     foreach ($patterns as $pattern => $replacement) {
@@ -224,6 +239,36 @@ function rl_outside_root(string $root, string $dir): ?string
     $real = realpath($path);
     if ($real === false || ($real !== $root && !str_starts_with($real . '/', $root . '/'))) {
         return 'the run folder resolves outside the project root (' . ($real === false ? 'a broken link' : $real) . '): refused; nothing written';
+    }
+
+    return null;
+}
+
+/**
+ * Why one of the files that a mode writes is unsafe: a symlink, or a path that resolves outside the
+ * project root through any folder on the way. Null when every target is inside.
+ *
+ * @param list<string> $files
+ */
+function rl_unsafe_target(string $root, array $files): ?string
+{
+    foreach ($files as $file) {
+        $path = $file;
+        while (true) {
+            if (is_link($path) || file_exists($path)) {
+                $real = realpath($path);
+                if ($real === false || ($real !== $root && !str_starts_with($real . '/', $root . '/'))) {
+                    return "{$path} resolves outside the project root (" . ($real === false ? 'a broken link' : $real) . '): refused; nothing written';
+                }
+                if ($path === $file && is_link($path)) {
+                    return "{$path} is a symlink: refused; nothing written";
+                }
+            }
+            if ($path === $root || dirname($path) === $path) {
+                break;
+            }
+            $path = dirname($path);
+        }
     }
 
     return null;
@@ -772,6 +817,15 @@ function rl_status_value(array $run): ?string
     return null;
 }
 
+/** Evidence is real text: not only punctuation, and not a word that says there is none. */
+function rl_real_evidence(string $evidence): bool
+{
+    $plain = strtolower(trim((string) preg_replace('/^evidence\s*:?/i', '', trim($evidence))));
+    $plain = trim($plain, " \t.,;:-–—_*`'\"()[]");
+
+    return $plain !== '' && !preg_match('/^(none|n\/?a|tbd|todo|nothing|no evidence|-+|\?+)$/', $plain) && preg_match('/[\p{L}\p{N}]/u', $plain);
+}
+
 /**
  * @param array{kind: string, id: string, rel: string, dir: string} $run
  */
@@ -799,9 +853,12 @@ function rl_status(array $run, string $status): int
         if ($facts['acs'] === null || $facts['acs'] < 1 || $red !== []) {
             return rl_error('status checked refused: ' . ($facts['acs'] === null ? 'no `ACs=<N>` line in run.log' : ($facts['acs'] < 1 ? '`ACs=0`: a run without an acceptance criterion cannot be checked' : 'AC without a PASS verdict: ' . implode(', ', $red))));
         }
+        if ($facts['open'] !== []) {
+            return rl_error('status checked refused: the last event of verify AC ' . implode(', ', array_keys($facts['open'])) . ' is not an END (the step is open again)');
+        }
         $bare = [];
         for ($ac = 1; $ac <= $facts['acs']; $ac++) {
-            if (($facts['evidence'][(string) $ac] ?? '') === '') {
+            if (!rl_real_evidence($facts['evidence'][(string) $ac] ?? '')) {
                 $bare[] = $ac;
             }
         }
@@ -810,14 +867,9 @@ function rl_status(array $run, string $status): int
         }
     }
     if ($status === 'built') {
-        $refresh = null;
-        foreach (rl_log_lines($run) as $line) {
-            if (preg_match('/' . RL_TS . 'STEP 5 — [^|]*\| END (.*)$/u', $line, $m)) {
-                $refresh = trim($m[1]);
-            }
-        }
-        if ($refresh === null || !preg_match('/^exit[ =]0\b/', $refresh)) {
-            return rl_error('status built refused: the last `STEP 5 … | END` line ' . ($refresh === null ? 'is missing' : "says `{$refresh}`") . '; it must start with `exit 0`');
+        $refresh = rl_facts($run)['refresh'];
+        if ($refresh === null || $refresh[0] !== 'END' || !preg_match('/^exit[ =]0(?:\s*\([^()]*\))?$/', $refresh[1])) {
+            return rl_error('status built refused: the last STEP 5 event ' . ($refresh === null ? 'is missing' : "is `{$refresh[0]} {$refresh[1]}`") . '; it must be `END exit 0` (a note in parentheses is allowed)');
         }
     }
     $lines = preg_split('/\r\n|\n|\r/', (string) file_get_contents($file)) ?: [];
@@ -947,12 +999,23 @@ function rl_show(array $run, int $limit): int
  *
  * @param array{kind: string, id: string, rel: string, dir: string} $run
  *
- * @return array{acs: ?int, verdicts: array<string, string>, evidence: array<string, string>, skipped: array<string, string>}
+ * @return array{acs: ?int, verdicts: array<string, string>, evidence: array<string, string>, skipped: array<string, string>, open: array<string, string>, refresh: ?array{0: string, 1: string}}
  */
 function rl_facts(array $run): array
 {
-    $facts = ['acs' => null, 'verdicts' => [], 'evidence' => [], 'skipped' => []];
+    $facts = ['acs' => null, 'verdicts' => [], 'evidence' => [], 'skipped' => [], 'open' => [], 'refresh' => null];
     foreach (rl_log_lines($run) as $line) {
+        // The last event of a step decides: an event after its END (start, fail, probe) opens it again.
+        if (preg_match('/' . RL_TS . 'STEP 6 — verify AC=(\S+) \| (\S+)/u', $line, $m)) {
+            if ($m[2] === 'END') {
+                unset($facts['open'][$m[1]]);
+            } else {
+                $facts['open'][$m[1]] = $m[2];
+            }
+        }
+        if (preg_match('/' . RL_TS . 'STEP 5 — [^|]*\| (\S+)\s*(.*)$/u', $line, $m)) {
+            $facts['refresh'] = [$m[1], trim($m[2])];
+        }
         if (preg_match('/' . RL_TS . 'STEP 1 — [^|]*\| END ACs=(\d+)\b/u', $line, $m)) {
             $facts['acs'] = (int) $m[1];
         } elseif (preg_match('/' . RL_TS . 'STEP 6 — verify AC=(\S+) \| END (PASS|FAIL|BLOCKED)\b\s*(.*)$/u', $line, $m)) {
@@ -1163,7 +1226,9 @@ function rl_main(array $argv): int
     if (is_string($run)) {
         return rl_error($run);
     }
-    $outside = rl_outside_root($root, $run['dir']);
+    $outside = rl_outside_root($root, $run['dir']) ?? rl_unsafe_target($root, [
+        $run['dir'] . '/run.log', $run['dir'] . '/decisions.md', $run['dir'] . '/report.md', $root . '/.ai-dev/.gitignore',
+    ]);
     if ($outside !== null) {
         return rl_error($outside);
     }
