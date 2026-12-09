@@ -5106,7 +5106,8 @@ TXT,
 `translation-done --locale <l> [--from en_US] [--preserve <file>] [<yml>|<dir>|<csv>…]` — the four files
 carry the locale: glossary `translation` per key, `navigation_node` `title`/`url`, `content_banner`
 `title`/`subtitle`/`click_url`/`image_url`/`alt_text`, `cms_page` `name`/`url`. Each cell is non-empty and, for
-labels and URLs, not identical to the `--from` locale's cell. A `label` navigation node needs no URL; a banner
+labels and URLs, not identical to the `--from` locale's cell. A file with the locale's columns but no `--from` column, or a `--from` column whose cells are all empty while the
+locale's are filled, is a finding (not compared); an empty `--from` column falls back to `<base>.default`. A `label` navigation node needs no URL; a banner
 row with the locale left fully empty passes. A `--from` locale with no rows or columns exits 2. `--preserve` names keys or source values (one per
 line) left identical on purpose. A missing file or column is a finding. Exit 2 on a finding.
 TXT,
@@ -5415,6 +5416,22 @@ function validate_translation_done(array $files, string $locale, string $from, a
             if ($differIn !== [] && $fromCols === []) {
                 $findings[] = ['file' => $file, 'where' => implode(',', $differIn) . '.' . $from, 'problem' => "no {$from} column: not compared"];
             }
+            // The source column of each base: `<base>.<from>`, or `<base>.default` when every `<from>` cell is empty
+            // (the demo-shop banners keep the English text in `.default`).
+            $srcCol = [];
+            foreach ($bases as $b) {
+                $srcCol[$b] = $b . '.' . $from;
+            }
+            $filled = static fn (string $col): bool => array_filter($data['rows'], static fn (array $r): bool => trim($r[$col] ?? '') !== '') !== [];
+            foreach ($fromCols as $b) {
+                if (!$filled($b . '.' . $from) && $filled($b . '.default')) {
+                    $srcCol[$b] = $b . '.default';
+                    continue;
+                }
+                if (!$filled($b . '.' . $from) && $filled($b . '.' . $locale)) { // a locale left out in both columns is allowed
+                    $findings[] = ['file' => $file, 'where' => $b . '.' . $from, 'problem' => "every {$from} cell is empty: not compared"];
+                }
+            }
             foreach ($bases as $b) {
                 $col = $b . '.' . $locale;
                 if (!in_array($col, $data['header'], true)) {
@@ -5423,7 +5440,7 @@ function validate_translation_done(array $files, string $locale, string $from, a
                 }
                 foreach ($data['rows'] as $i => $row) {
                     $v = trim($row[$col] ?? '');
-                    $sv = trim($row[$b . '.' . $from] ?? '');
+                    $sv = trim($row[$srcCol[$b]] ?? '');
                     if (($skipRow[$i] ?? false) || ($stem === 'navigation_node' && $b === 'url' && $v === '' && strtolower(trim($row['node_type'] ?? '')) === 'label')) {
                         continue; // a label node has no URL by design
                     }
