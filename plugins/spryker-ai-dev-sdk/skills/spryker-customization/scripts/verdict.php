@@ -8,8 +8,8 @@
  *
  * <report> defaults to .ai-dev/verifier-report.md. A verdict line starts at the line start:
  *   VERDICT <ac>: PASS|FAIL|BLOCKED [<one-line reason>]
- * The last line of an AC counts. --expect <N>: the ACs are numbered 1..N, and each of the ids 1..N
- * must have a verdict; any other id is listed as unexpected. Without --expect a missing AC is not
+ * The last line of an AC counts. --expect <N>: the ACs are numbered 1..N (`AC1` and `01` also mean
+ * AC 1), and each of 1..N must have a verdict; any other id is listed as unexpected. Without --expect a missing AC is not
  * detected. Values that look like a password or a token in a reason are printed as ***.
  *
  * Exit codes: 0 every AC is PASS (and, with --expect, each of 1..N has a verdict and no other id
@@ -32,6 +32,12 @@ function vd_parse(string $text): array
     }
 
     return $verdicts;
+}
+
+/** The AC number an id means: `AC1`, `AC-1`, `ac_01` and `01` are AC 1; another id stays as written. */
+function vd_ac_number(string $id): string
+{
+    return preg_match('/^(?:ac[-_ ]?)?0*(\d+)$/i', $id, $m) ? $m[1] : $id;
 }
 
 function vd_mask(string $text): string
@@ -63,8 +69,12 @@ function vd_check(string $file, ?int $expect): array
     }
     if ($expect !== null) {
         $wanted = $expect > 0 ? array_map('strval', range(1, $expect)) : [];
-        $missing = array_diff($wanted, array_map('strval', array_keys($verdicts)));
-        $unexpected = array_diff(array_map('strval', array_keys($verdicts)), $wanted);
+        $ids = array_map(static fn ($id): string => vd_ac_number((string) $id), array_keys($verdicts));
+        $missing = array_diff($wanted, $ids);
+        $unexpected = array_diff(array_map('strval', array_keys($verdicts)), array_keys(array_filter(
+            array_combine(array_map('strval', array_keys($verdicts)), $ids),
+            static fn (string $n): bool => in_array($n, $wanted, true)
+        )));
         if ($missing !== []) {
             $out .= '  no verdict for AC ' . implode(', ', $missing) . " (expected AC 1..{$expect})\n";
             $problem = true;

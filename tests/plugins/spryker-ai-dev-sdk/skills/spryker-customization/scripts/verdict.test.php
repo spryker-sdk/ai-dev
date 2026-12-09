@@ -43,4 +43,10 @@ $p = proc_open([PHP_BINARY, __DIR__ . '/../../../../../../plugins/spryker-ai-dev
 $o = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
 check('an empty argument gives no PHP warning', proc_close($p) === 2 && !str_contains($o, 'Warning'));
 
+foreach (['AC prefix' => "VERDICT AC1: PASS a\nVERDICT AC2: PASS b\n", 'leading zero' => "VERDICT 01: PASS a\nVERDICT 02: PASS b\n"] as $case => $text) {
+    file_put_contents($dir . '/n5.md', $text);
+    [$code, $out] = vd_check($dir . '/n5.md', 2);
+    check("--expect 2 accepts the ids written as '$case'", $code === 0);
+}
+
 exit($failures === 0 ? 0 : 1);
