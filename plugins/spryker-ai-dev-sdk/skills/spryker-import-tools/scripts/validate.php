@@ -2931,8 +2931,11 @@ function validate_locale_coverage(string $ymlPath, string $baseDir, array $local
  */
 function validate_translation_skip_base(string $base): bool
 {
+    if (preg_match('/(^|\.)is_[a-z_]+$/i', $base) === 1) {
+        return true; // a boolean flag such as is_searchable.<locale>
+    }
     $skip = [
-        'url', 'urls', 'image', 'images', 'imageurl', 'image_url', 'click_url', 'sku', 'skus',
+        'url', 'urls', 'image', 'images', 'imageurl', 'image_url', 'click_url', 'link', 'links', 'sku', 'skus',
         'key', 'keys', 'code', 'codes', 'reference', 'references', 'price', 'prices',
         'css', 'class', 'path', 'template', 'slug', 'id', 'uuid', 'type',
     ];
@@ -5021,7 +5024,8 @@ whose two cells are identical (non-empty, at least three letters) — an English
 reads as translated to every other check. Not in `gate` (it needs the two locales named); run it after
 `duplicate-columns` and again when the translation is claimed done. Per-locale glossary files
 (`glossary.<from>.csv` against `glossary.<to>.csv`, joined by `key`) are compared too: a target value identical
-to its source is a finding unless its key or value is a line of the `--preserve <file>`. `columnsCompared: 0`
+to its source (after trim) is a finding unless its key or value is a line of the `--preserve <file>`; a source key with
+no or an empty target value is a `missing` finding. `columnsCompared: 0`
 (nothing could be compared) exits 2 — it is not a pass.
 TXT,
         'inventory' => <<<'TXT'
@@ -5070,7 +5074,7 @@ TXT,
         'translation-targets' => <<<'TXT'
 `translation-targets --locale <l> [<import-config.yml>|<dir>|<csv>…]` — lists every column to translate
 (`translate`), every column to leave alone with the reason (`never`: `attribute_key_N.<l>`, the unsuffixed
-`key`/`values` of `product_management_attribute`, `url.<l>`, image/class/code columns), and the columns it
+`key`/`values` of `product_management_attribute`, `url.<l>`, link/image/class/code columns, `is_*` flags), and the columns it
 cannot classify (`findings`, exit 1: decide by hand). Display labels with key-like names
 (`key_translation.<l>`, `value_translations.<l>`, `key.<l>` of `product_search_attribute`) are `translate`.
 TXT,
@@ -5250,11 +5254,13 @@ function validate_is_path_value(string $v): bool
 function validate_locale_paths(array $files, string $locale): array
 {
     $lang = strtolower(substr($locale, 0, 2));
-    $ok = static fn (string $v): bool => preg_match('~^/' . preg_quote($lang, '~') . '(/|$|[?#])~i', $v) === 1;
+    // The language prefix is lower case: `/IT/` is the shape of a store prefix, not a locale prefix.
+    $ok = static fn (string $v): bool => preg_match('~^/' . preg_quote($lang, '~') . '(/|$|[?#])~', $v) === 1;
     $findings = [];
     foreach (validate_glossary_map($files, $locale) ?? [] as $key => $value) {
-        if (validate_is_path_value($value) && !$ok($value)) {
-            $findings[] = ['file' => 'glossary', 'where' => $key, 'value' => $value, 'expected' => "/{$lang}/"];
+        $trimmed = trim($value);
+        if (validate_is_path_value($trimmed) && (!$ok($trimmed) || $trimmed !== $value)) {
+            $findings[] = ['file' => 'glossary', 'where' => $key, 'value' => $value, 'expected' => $trimmed !== $value ? "/{$lang}/… without leading or trailing space" : "/{$lang}/"];
         }
     }
     foreach ($files as $file) {
@@ -5267,8 +5273,9 @@ function validate_locale_paths(array $files, string $locale): array
                 continue;
             }
             foreach ($data['rows'] as $i => $row) {
-                $v = trim($row[$column] ?? '');
-                if ($v === '' || preg_match('~^(https?:|mailto:|tel:|#)~i', $v) === 1 || str_starts_with($v, '/assets/') || $ok($v)) {
+                $raw = $row[$column] ?? '';
+                $v = trim($raw);
+                if ($v === '' || preg_match('~^(https?:|mailto:|tel:|#)~i', $v) === 1 || str_starts_with($v, '/assets/') || ($ok($v) && $v === $raw)) {
                     continue;
                 }
                 $findings[] = ['file' => $file, 'where' => $column . ' row ' . ($i + 2), 'value' => $v, 'expected' => "/{$lang}/"];
@@ -5788,16 +5795,22 @@ function validate_glossary_diff(array $files, string $from, string $to, array $p
 {
     $src = validate_glossary_map($files, $from);
     $dst = validate_glossary_map($files, $to);
-    if ($src === null || $dst === null || $src === [] || $dst === []) {
+    if ($src === null || $dst === null || $src === []) {
         return ['findings' => [], 'compared' => 0];
     }
     $keep = array_fill_keys($preserve, true);
     $identical = 0;
     $compared = 0;
     $sample = [];
+    $missing = [];
     foreach ($src as $key => $sv) {
-        $tv = $dst[$key] ?? null;
-        if ($tv === null || $tv === '' || $sv === '') {
+        $sv = trim($sv);
+        $tv = trim($dst[$key] ?? '');
+        if ($sv === '') {
+            continue;
+        }
+        if ($tv === '') {
+            $missing[] = $key;
             continue;
         }
         $compared++;
@@ -5810,6 +5823,13 @@ function validate_glossary_diff(array $files, string $from, string $to, array $p
             $sample[] = $key;
         }
     }
+    $findings = [];
+    if ($identical > 0) {
+        $findings[] = ['file' => 'glossary', 'base' => 'translation', 'identical' => $identical, 'compared' => $compared, 'sample' => $sample];
+    }
+    if ($missing !== []) {
+        $findings[] = ['file' => 'glossary', 'base' => 'translation', 'missing' => count($missing), 'compared' => $compared, 'sample' => array_slice($missing, 0, 3), 'problem' => "keys of glossary.{$from} with no or an empty glossary.{$to} value"];
+    }
 
-    return ['findings' => $identical > 0 ? [['file' => 'glossary', 'base' => 'translation', 'identical' => $identical, 'compared' => $compared, 'sample' => $sample]] : [], 'compared' => 1];
+    return ['findings' => $findings, 'compared' => 1];
 }

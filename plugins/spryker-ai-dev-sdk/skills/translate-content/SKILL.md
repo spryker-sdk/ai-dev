@@ -100,7 +100,7 @@ When the project is booted, read `references/apply-live.md` before the import. P
 - **DONE = a coverage sweep, never a hand-picked column list.** The locale is finished only when **no target-locale cell is still identical to its source cell**: `php "$VALIDATE" translation-coverage --from <source locale> --to <target locale> <manifest>` → zero findings, or every remaining finding named as a decided preserve-list entry. Naming the columns you checked is not coverage: it reports "translation complete" while product descriptions and facet values are still in the source language.
 
 
-> `translation-coverage` also compares per-locale glossary files (`glossary.<from>.csv` against `glossary.<to>.csv`, by `key`; `--preserve <file>` excepts decided keys). `columnsCompared: 0` means nothing was compared and exits 2. It is not a pass.
+> `translation-coverage` also compares per-locale glossary files (`glossary.<from>.csv` against `glossary.<to>.csv`, by `key`; `--preserve <file>` excepts decided keys; values are compared after trim; a source key with no or an empty target value is a `missing` finding). `columnsCompared: 0` means nothing was compared and exits 2. It is not a pass.
 
 - `apply-translations` changes only the target column's values (the file is re-encoded canonically) — verify by spot-checking the column's values, not a raw byte-diff.
 - Sanity: the target column now contains target-language text where mapped (`distinct` spot-check), source and other locales unchanged.
