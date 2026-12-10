@@ -11,12 +11,15 @@
  * table: the replacement is the first class name of the `@deprecated` note. Flags per row:
  * "registered" (the replacement is already named in a file of the old item), "shared" (another
  * item names the same replacement), "interface" (the vendor files of both classes list different
- * interfaces). Decisions of an earlier run stay.
+ * interfaces). Decisions of an earlier run stay, and so do the hand-filled columns of
+ * deprecation-table.md (Difference, Possible consequences, Recommendation). An item that left the
+ * report (an applied swap) stays in the table while it has a decision.
  * verify: `apply` needs the full class name of the old item (a `use` line or `\\Fqcn`, not in a
  * comment) gone from its files; `defer` and `keep` need it still there; an item without a decision is
  * a problem; a usedIn file that is gone is a problem unless `decide … apply --removed <file>` recorded
- * it. Each item of plugin-usage-report.json must be in the table, and the table must not be older
- * than the report. An item without `usedIn` files (a project plugin to port) is listed as not checked.
+ * it. Each item of plugin-usage-report.json must be in the table with the same usedIn files; the
+ * content counts, not the file time, so a new run of check-plugin-usage.php with the same result
+ * passes. An item without `usedIn` files (a project plugin to port) is listed as not checked.
  * A class name in a string (`"Spryker\\...\\FooPlugin"`) counts as a use.
  * table refuses a report without either key or with an entry that lacks a field; decide refuses a
  * blank reason; verify without deprecations.json is exit 2.
@@ -98,6 +101,30 @@ function dep_names_class(string|array $code, string $fqcn): bool
     return false;
 }
 
+/**
+ * The hand-filled columns (Difference, Possible consequences, Recommendation) of each item of an
+ * existing deprecation-table.md, by item name.
+ *
+ * @return array<string, list<string>>
+ */
+function dep_hand_filled(string $file): array
+{
+    $filled = [];
+    foreach (spryker_upgrade_md_rows($file) as $cells) {
+        $hand = array_slice(array_pad($cells, 7, ''), 4, 3);
+        if (implode('', $hand) !== '') {
+            $filled[trim($cells[0], '` ')] = $hand;
+        }
+    }
+
+    return $filled;
+}
+
+function dep_cell(string $text): string
+{
+    return str_replace('|', '\\|', $text);
+}
+
 function dep_text(string $root, string $file): string
 {
     return is_file($root . '/' . $file) ? (string)file_get_contents($root . '/' . $file) : '';
@@ -150,6 +177,12 @@ if ($mode === 'table') {
     foreach ((array)($report['projectPluginsNeedingPorting'] ?? []) as $p) {
         $items[$p['projectPlugin']] = ['replacement' => '', 'usedIn' => [], 'note' => (string)($p['reason'] ?? ''), 'porting' => true];
     }
+    foreach ($data['items'] as $name => $earlier) {
+        if (!isset($items[$name]) && ($earlier['decision'] ?? null) !== null) {
+            $items[$name] = $earlier + ['replacement' => '', 'note' => ''];
+        }
+    }
+    $handFilled = dep_hand_filled($stateDir . '/deprecation-table.md');
     $successors = array_count_values(array_filter(array_column($items, 'replacement')));
     $lines = ['| Item | Where it is used | Replacement | Flags | Difference | Possible consequences | Recommendation |', '|---|---|---|---|---|---|---|'];
     foreach ($items as $name => &$item) {
@@ -167,8 +200,9 @@ if ($mode === 'table') {
         $item['flags'] = $flags;
         $item['decision'] = $data['items'][$name]['decision'] ?? null;
         $item['reason'] = $data['items'][$name]['reason'] ?? null;
+        $hand = array_map(static fn (string $cell): string => $cell === '' ? '' : ' ' . dep_cell($cell), $handFilled[$name] ?? ['', '', '']);
         $lines[] = '| `' . $name . '` | ' . implode(', ', $item['usedIn']) . ' | ' . ($item['replacement'] !== '' ? '`' . $item['replacement'] . '`' : 'none named')
-            . ' | ' . implode(', ', $flags) . ' | | | |';
+            . ' | ' . implode(', ', $flags) . ' |' . implode(' |', $hand) . ' |';
     }
     unset($item);
     $data['items'] = $items;
@@ -205,7 +239,7 @@ if ($mode === 'decide') {
 
 $problems = [];
 $notChecked = [];
-// The table must cover the current plugin-usage-report.json: each item of it, and not older than it.
+// The table must cover the current plugin-usage-report.json: each item of it, with the same files.
 $reportFile = $stateDir . '/plugin-usage-report.json';
 $report = is_file($reportFile) ? json_decode((string)file_get_contents($reportFile), true) : null;
 if (!is_array($report)) {
@@ -221,8 +255,15 @@ foreach (array_filter($reportItems) as $name) {
         $problems[] = "$name is in plugin-usage-report.json but not in the table: run deprecations.php table again, then decide it";
     }
 }
-if (filemtime($reportFile) > filemtime($stateDir . '/' . DEP_FILE)) {
-    $problems[] = 'plugin-usage-report.json is newer than ' . DEP_FILE . ': run deprecations.php table again';
+foreach ((array)($report['deprecated'] ?? []) as $d) {
+    $name = (string)($d['plugin'] ?? '');
+    $reportFiles = array_map('strval', (array)($d['usedIn'] ?? []));
+    $tableFiles = array_map('strval', (array)($data['items'][$name]['usedIn'] ?? []));
+    sort($reportFiles);
+    sort($tableFiles);
+    if (isset($data['items'][$name]) && $reportFiles !== $tableFiles) {
+        $problems[] = "$name: the usedIn files in plugin-usage-report.json differ from the table: run deprecations.php table again (decisions and hand-filled columns stay)";
+    }
 }
 foreach ($data['items'] as $name => $item) {
     $text = array_map(static fn (string $f): string => dep_text($root, (string)$f), $item['usedIn']);

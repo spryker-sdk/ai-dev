@@ -4,8 +4,8 @@
  * Parsing of the PHPStan, code sniffer, evaluator and Codeception output files.
  *
  * Used by check-baselines.php (does a file hold a result), run-tools.php (one result line per tool),
- * compare-tool-runs.php (new findings against the baseline) and spryker-feature-install's
- * compare-baselines.php. Every function takes the raw file contents or the plain text and has no
+ * compare-tool-runs.php (new findings against the baseline), check-upgrade-report.php (is a run
+ * complete) and spryker-feature-install's compare-baselines.php. Every function takes the raw file contents or the plain text and has no
  * side effects.
  */
 
@@ -85,14 +85,18 @@ function to_result_problem(string $tool, string $contents, ?int $exitCode = null
     }
     $endCodes = TO_END_EXIT_CODES[$tool] ?? TO_END_EXIT_CODES['evaluator'];
     if ($exitCode !== null && !in_array($exitCode, $endCodes, true)) {
-        return sprintf('exit %d: the tool stopped before its end (%s)', $exitCode, to_last_line($text));
+        return sprintf('exit %d: the tool stopped before its end (%s)', $exitCode, to_stop_reason($text));
     }
     if ($tool === 'codecept') {
         return preg_match('/\bOK \(\d+ tests?|\bTests: \d+|FAILURES!|ERRORS!/', $text) === 1
             ? null
-            : 'no codecept summary line (`OK (`, `Tests:`, `FAILURES!`)';
+            : 'no codecept summary line (`OK (`, `Tests:`, `FAILURES!`): ' . to_stop_reason($text);
     }
     if ($tool === 'phpstan') {
+        if (to_phpstan_incomplete($text)) {
+            return 'the PHPStan result is incomplete: a severe error stopped the analysis; fix the error it names, then run PHPStan again';
+        }
+
         return preg_match('/\[OK\]|Found \d+ (?:\S+ )?errors?/', $text) === 1
             ? null
             : 'no PHPStan result line (`[OK] No errors` or `Found N errors`)';
@@ -144,6 +148,43 @@ function to_last_line(string $text): string
 }
 
 /**
+ * The bytes of the PHP memory limit that the output says was exhausted, or null.
+ */
+function to_memory_exhausted(string $text): ?int
+{
+    return preg_match('/Allowed memory size of (\d+) bytes exhausted/', $text, $m) === 1 ? (int)$m[1] : null;
+}
+
+/**
+ * Why a tool stopped before its end: the exhausted memory limit, the line after Codeception's
+ * `FATAL ERROR. TESTS NOT FINISHED.`, a PHP fatal error line, or else the last line of the text.
+ */
+function to_stop_reason(string $text): string
+{
+    $bytes = to_memory_exhausted($text);
+    if ($bytes !== null) {
+        return sprintf('memory limit of %dM exhausted', intdiv($bytes, 1024 * 1024));
+    }
+    if (preg_match('/TESTS NOT FINISHED\.?\s*\n\s*(\S[^\n]*)/', $text, $m) === 1) {
+        return trim($m[1]);
+    }
+    if (preg_match('/^\s*(?:PHP )?Fatal error:\s*(\S[^\n]*)/m', $text, $m) === 1) {
+        return 'Fatal error: ' . trim($m[1]);
+    }
+
+    return to_last_line($text);
+}
+
+/**
+ * True when PHPStan says that a severe error stopped the analysis: the errors it lists are not all
+ * errors of the code, so the count compares with nothing.
+ */
+function to_phpstan_incomplete(string $text): bool
+{
+    return preg_match('/Result is incomplete because of severe errors/i', $text) === 1;
+}
+
+/**
  * The first line of the output that says the tool did not start, or null.
  */
 function to_start_failure(string $text): ?string
@@ -164,7 +205,7 @@ function to_squash(string $text): string
 
 function to_phpstan_count(string $text): ?int
 {
-    if (!to_ran_to_end('phpstan', $text)) {
+    if (!to_ran_to_end('phpstan', $text) || to_phpstan_incomplete($text)) {
         return null;
     }
     if (preg_match('/Found (\d+) (?:\S+ )?errors?/', $text, $m)) {
@@ -504,4 +545,76 @@ function to_codecept_counts(string $text): array
     }
 
     return ['tests' => null, 'passed' => null, 'failed' => null, 'skipped' => null];
+}
+
+/**
+ * The failure message of each test of the failure list ("1) FooTest: bar"): the first line after
+ * the `Test` and `Step` lines, without the `Fail` label, normalised (see to_failure_key()). The first
+ * entry of a test name wins.
+ *
+ * @return array<string, string> test name => normalised message
+ */
+function to_codecept_failure_messages(string $text): array
+{
+    $messages = [];
+    $test = null;
+    foreach (explode("\n", $text) as $row) {
+        if (preg_match('/^\s*\d+\) (\S.*?)\s*$/', $row, $m) === 1) {
+            $test = $m[1];
+            continue;
+        }
+        if ($test === null || trim($row) === '' || preg_match('/^\s*(?:Test|Step)\s{2,}/', $row) === 1) {
+            continue;
+        }
+        if (preg_match('/^\s*(?:FAILURES!|ERRORS!|OK \(|Tests: \d|There (?:was|were) \d|Scenario Steps:|Artifacts:)/', $row) === 1) {
+            $test = null;
+            continue;
+        }
+        $messages[$test] ??= to_failure_key((string)preg_replace('/^\s*Fail\s{2,}/', '', $row));
+        $test = null;
+    }
+
+    return $messages;
+}
+
+/**
+ * A failure message as a group key: spaces squashed, UUIDs, e-mail addresses and numbers of four or
+ * more digits replaced, cut at 160 characters. Generated test data then does not split one cause into
+ * several groups; short numbers such as HTTP status codes stay.
+ */
+function to_failure_key(string $message): string
+{
+    $key = (string)preg_replace(
+        ['/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i', '/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/', '/\d{4,}/'],
+        ['<uuid>', '<email>', '<n>'],
+        to_squash($message)
+    );
+
+    return preg_match('/^.{161}/us', $key) === 1 && preg_match('/^.{157}/us', $key, $m) === 1 ? $m[0] . '...' : $key;
+}
+
+/**
+ * The share of red tests above which a suite of a baseline gives no signal: a new failure in it
+ * cannot be told apart from the failures that were there before.
+ */
+const TO_NO_SIGNAL_RED_SHARE = 0.10;
+
+/**
+ * The suites whose red share (failed / (passed + failed)) is above TO_NO_SIGNAL_RED_SHARE.
+ *
+ * @param array<string, array{passed: list<string>, failed: list<string>, skipped: list<string>}> $suites from to_codecept_suites()
+ *
+ * @return array<string, array{failed: int, run: int}> suite => red and run test counts
+ */
+function to_no_signal_suites(array $suites): array
+{
+    $noSignal = [];
+    foreach ($suites as $name => $suite) {
+        $run = count($suite['passed']) + count($suite['failed']);
+        if ($run > 0 && count($suite['failed']) / $run > TO_NO_SIGNAL_RED_SHARE) {
+            $noSignal[$name] = ['failed' => count($suite['failed']), 'run' => $run];
+        }
+    }
+
+    return $noSignal;
 }

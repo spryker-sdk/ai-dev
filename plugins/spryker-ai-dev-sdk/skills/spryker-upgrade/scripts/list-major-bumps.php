@@ -11,6 +11,9 @@
  *   MINOR/PATCH — changelog review sufficient
  *   NEW   — feeds the developer opt-in feature gate
  *   REMOVED — must be explained (replaced? dropped?)
+ *   FEATURE_RELEASE — a spryker-feature/* metapackage moved to another release group
+ *     (202512.0 -> 202610.0). It installs no code and has no migration guide: its modules are
+ *     classified on their own lines. Listed apart, never as MAJOR.
  *
  * Usage:
  *   php $UP/list-major-bumps.php          # human output
@@ -35,13 +38,20 @@ if (!is_file($beforeFile)) {
     exit(2);
 }
 
-/** @return array<string, string> package => version */
-function lockVersions(string $file): array
+/**
+ * @param array<string, true> $metapackages filled with the names of metapackages
+ *
+ * @return array<string, string> package => version
+ */
+function lockVersions(string $file, array &$metapackages = []): array
 {
     $data = json_decode((string)file_get_contents($file), true);
     $versions = [];
     foreach (array_merge($data['packages'] ?? [], $data['packages-dev'] ?? []) as $pkg) {
         $versions[$pkg['name']] = $pkg['version'];
+        if (($pkg['type'] ?? '') === 'metapackage' || str_starts_with($pkg['name'], 'spryker-feature/')) {
+            $metapackages[$pkg['name']] = true;
+        }
     }
 
     return $versions;
@@ -67,10 +77,11 @@ function moduleName(string $package): string
     return str_replace('-', '', ucwords($short, '-'));
 }
 
-$before = lockVersions($beforeFile);
-$after = lockVersions($root . '/composer.lock');
+$metapackages = [];
+$before = lockVersions($beforeFile, $metapackages);
+$after = lockVersions($root . '/composer.lock', $metapackages);
 
-$major = $minorPatch = $new = $removed = [];
+$major = $minorPatch = $new = $removed = $featureReleases = [];
 
 foreach ($after as $name => $version) {
     if (!isSprykerPackage($name)) {
@@ -87,7 +98,9 @@ foreach ($after as $name => $version) {
     [$newMajor] = semver($version);
     $entry = ['package' => $name, 'from' => $before[$name], 'to' => $version];
 
-    if ($newMajor > $oldMajor) {
+    if (isset($metapackages[$name])) {
+        $featureReleases[] = $entry;
+    } elseif ($newMajor > $oldMajor) {
         $module = moduleName($name);
         $entry += [
             'module' => $module,
@@ -112,10 +125,12 @@ $sort($major);
 $sort($minorPatch);
 $sort($new);
 $sort($removed);
+$sort($featureReleases);
 
 $report = [
     'createdAt' => date('c'),
     'major' => $major,
+    'featureReleases' => $featureReleases,
     'minorPatch' => $minorPatch,
     'new' => $new,
     'removed' => $removed,
@@ -141,13 +156,16 @@ foreach ($removed as $r) {
     $findings[] = spryker_upgrade_finding('REMOVED', sprintf('%s (was %s)', $r['package'], $r['version']));
 }
 $notes = [];
+if ($featureReleases !== []) {
+    $notes[] = sprintf('FEATURE_RELEASE: %d spryker-feature/* metapackage(s) moved to another release group. They have no migration guide and need no Lane 0 record; the release notes of the release groups cover them (Phase 6). Report key: featureReleases.', count($featureReleases));
+}
 if ($new !== []) {
     $notes[] = 'NEW: developer opt-in gate before wiring anything. REMOVED: verify each was replaced or dropped on purpose.';
 }
 spryker_upgrade_print_summary(
     'list-major-bumps',
     $major !== [],
-    ['major' => count($major), 'new' => count($new), 'removed' => count($removed), 'minor/patch' => count($minorPatch)],
+    ['major' => count($major), 'new' => count($new), 'removed' => count($removed), 'minor/patch' => count($minorPatch), 'feature releases' => count($featureReleases)],
     $findings,
     $reportFile,
     $root,

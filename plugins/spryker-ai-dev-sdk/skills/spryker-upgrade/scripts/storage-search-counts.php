@@ -44,7 +44,8 @@
  * Exit: --snapshot 0 written, 1 a queue is not empty, 2 usage, no data/import yml file, connection
  * or broker error. --compare
  * 0 no table lost rows, 1 a table lost rows, was emptied or disappeared, or the inputs hash differs,
- * 2 usage error or a missing snapshot.
+ * 2 usage error or a missing snapshot. A snapshot written in the container is on the host only after
+ * the file sync copied it: the missing-snapshot message names `mutagen sync flush --all`.
  */
 
 declare(strict_types=1);
@@ -448,7 +449,8 @@ function ssc_main(array $argv): int
         $files = array_map('ssc_snapshot_file', $positional);
         foreach ($files as $index => $file) {
             if ($file === null) {
-                fwrite(STDERR, "No snapshot found for '{$positional[$index]}' (storage-search-counts-{$positional[$index]}.json).\n");
+                fwrite(STDERR, "No snapshot found for '{$positional[$index]}' (storage-search-counts-{$positional[$index]}.json).\n"
+                    . "A snapshot written in the container reaches the host through the file sync. Run `mutagen sync flush --all` (or wait for the sync), then run --compare again; or run --compare in the container too.\n");
 
                 return 2;
             }

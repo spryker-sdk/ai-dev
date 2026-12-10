@@ -10,6 +10,12 @@
  * checked for its tool's result line. The Phase 1.2 re-takes (`*-post-tooling.txt`) are checked the
  * same way when they exist.
  *
+ * A test baseline whose suite has more than 10 % red tests (TO_NO_SIGNAL_RED_SHARE) gives no signal for
+ * that suite: a NOTE names each such suite. It does not change the exit code; the developer is told,
+ * and the report lists the suite as not proven. A post-tooling re-take that a PHP fatal error or a
+ * severe PHPStan error of the upgraded code stopped gets the order of work in its line: fix that
+ * error first, then re-take.
+ *
  * Usage:
  *   php $UP/check-baselines.php                   # all baselines required
  *   php $UP/check-baselines.php --no-backoffice   # Back Office smoke baseline not required
@@ -88,6 +94,41 @@ function bl_content_problem(string $file, string $contents): ?string
 }
 
 /**
+ * The suites of the test baselines (Phase 0 and the post-tooling re-take) whose red share gives no
+ * signal (see to_no_signal_suites()), with their counts and the file.
+ *
+ * @return array<string, array{failed: int, run: int, file: string}>
+ */
+function bl_no_signal_suites(string $stateDir): array
+{
+    $noSignal = [];
+    foreach (['codecept-baseline.txt', 'codecept-post-tooling.txt'] as $file) {
+        $contents = is_file($stateDir . '/' . $file) ? (string)file_get_contents($stateDir . '/' . $file) : '';
+        if ($contents === '' || bl_content_problem($file, $contents) !== null) {
+            continue;
+        }
+        foreach (to_no_signal_suites(to_codecept_suites(to_plain_text($contents))) as $suite => $counts) {
+            $noSignal[$suite] ??= $counts + ['file' => $file];
+        }
+    }
+
+    return $noSignal;
+}
+
+/**
+ * The order of work for a post-tooling re-take that the upgraded code stopped, or null.
+ */
+function bl_post_tooling_hint(string $contents): ?string
+{
+    $text = to_plain_text($contents);
+    if (!to_phpstan_incomplete($text) && preg_match('/(?:PHP )?Fatal error|FATAL ERROR/', $text) !== 1) {
+        return null;
+    }
+
+    return 'the upgraded code stops the tool: fix that error first (a PHP 8.3 typed-member fatal: php $UP/check-typed-members.php, Lane 1), commit the fix on its own, then re-take';
+}
+
+/**
  * Required baseline files, plus the post-tooling re-takes that exist, mapped to null when the file
  * holds a real result, or to the reason it does not ('missing' when absent).
  *
@@ -143,6 +184,7 @@ function bl_main(array $argv): int
         'checked' => array_keys($status),
         'missing' => $missing,
         'noResult' => $noResult,
+        'noSignalSuites' => (object)bl_no_signal_suites($stateDir),
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
 
     fwrite(STDOUT, sprintf("Baselines in %s\n\n", spryker_upgrade_rel($stateDir, $root)));
@@ -155,9 +197,16 @@ function bl_main(array $argv): int
         $detail = match (true) {
             $problem === null => '',
             $problem === 'missing' => BL_REQUIRED[$file] ?? BL_POST_TOOLING[$file],
-            default => $problem . ' — re-run: ' . (BL_REQUIRED[$file] ?? BL_POST_TOOLING[$file]),
+            default => $problem . ' — ' . (isset(BL_POST_TOOLING[$file]) ? (bl_post_tooling_hint((string)file_get_contents($stateDir . '/' . $file)) ?? 're-run') : 're-run') . ': ' . (BL_REQUIRED[$file] ?? BL_POST_TOOLING[$file]),
         };
         fwrite(STDOUT, sprintf("  %-10s %-34s %s\n", $label, $file, $detail));
+    }
+    $noSignal = bl_no_signal_suites($stateDir);
+    if ($noSignal !== []) {
+        fwrite(STDOUT, sprintf("\n  NOTE: %d test suite(s) with more than %d %% red tests give no signal for upgrade damage. Tell the developer; the report lists each as not proven:\n", count($noSignal), (int)round(TO_NO_SIGNAL_RED_SHARE * 100)));
+        foreach ($noSignal as $suite => $counts) {
+            fwrite(STDOUT, sprintf("    %s: %d of %d red (%s)\n", $suite, $counts['failed'], $counts['run'], $counts['file']));
+        }
     }
     if (!$requireData) {
         fwrite(STDOUT, "\n  --no-data: no storage/search counts baseline, so the publish check (storage-search-counts --compare) is not done.\n");

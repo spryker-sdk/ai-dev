@@ -79,8 +79,19 @@ For the handover report, also:
   point each cross-reference ("Part 4") at the rendered number.
 
 `php $UP/check-upgrade-report.php handover <file>` checks that every security issue, every finding
-(its `<where>`) and every deferred performance fix is in the report, as whole ids; that each finding
-has a status of the list below; and that each release step is `verified` or `not needed`. Exit 0: no problem. Exit 1: a problem; detail in `report-check.txt`.
+(its `<where>`) and every deferred performance fix is in the report, as whole ids, and that each
+finding has a status of the list below. Each release step in the log has one of these states; a
+note may follow the state word:
+
+- `verified` — needs the state comparison result ([release-steps.md](release-steps.md) § 3).
+- `not needed`.
+- `to verify: <reason>` or `not proven: <reason>` — the run could not prove the step, for example
+  it needs production data, a manual content check or one more reset. The reason is required, and
+  the report names the action (§ 3.4).
+
+Exit 0: no problem and no open item. Exit 1: a problem; detail in `report-check.txt`. Exit 2: no
+report file. Exit 3: no problem, and the script lists the open items (the steps to verify and not
+proven): tell the developer each one.
 
 ## The findings log
 
@@ -151,13 +162,17 @@ with no visible effect.
 data-loss risk (from the Phase 5 migration record). Then say that a schema change blocks writes to
 its table while it runs, and whether the production table sizes were measured.
 
-**2.6 Security fixes** — from `.spryker-upgrade/state/security-fixes.md`. First the security release
-notes that were read. Then a table: issue, affected modules, extra steps, status. The status is
+**2.6 Security fixes** — from `.spryker-upgrade/state/security-fixes.md`. First the `Security
+releases` line of security-fixes.md: the range and the releases that were read. Then a table: issue,
+affected modules, extra steps, status. A row with a status per part (`composer: …; npm: …`) is
+reported per part. The status is
 `Fixed in the upgrade pull request`, `Fixed in the upgrade pull request; release step in §3.4`, `Not
 fixed` with the reason, or `Not affected` with the reason. A module update alone does not always fix
 an issue, so name each extra step and where it was done. When the project overrides a file that the
 fix changed, the status is `Not fixed: the project overrides <file>`, followed by the recommended fix
-for that file; §3.5 lists it again. When the notes could not be read, say that the security fixes
+for that file; §3.5 lists it again. Then list the reviewed overrides of
+`.spryker-upgrade/state/security-overrides.md` (rows `| <issue> | <file> | reviewed: <why> |`): the
+file and why it does not hide the fix. When the notes could not be read, say that the security fixes
 are not checked.
 
 **2.7 Known existing issues** — only with findings: the count, that they exist on the starting
@@ -179,8 +194,10 @@ release, which ones were fixed and in which pull request, and a pointer to Part 
 - **3.4 Release steps** — from the release-steps log, `verified` entries only, written as
   [release-steps.md](release-steps.md) § 3 says: staging first, then production; per
   step what to run, why and where; the environment variables; the tests and the regression check of
-  the critical workflows after the deploy. When Phase 6.8 did not run, say that the release steps
-  are not verified, and list the candidates.
+  the critical workflows after the deploy. Then, under "Not verified", each step `to verify` or
+  `not proven`: the action, the reason, and what the development team must check before the
+  release. When Phase 6.8 did not run, say that the release steps are not verified, and list the
+  candidates.
 - **3.5 Not done in this upgrade** — each item with the reason it was not done: deprecations deferred
   or kept, features left for later, security fixes that a project override blocks (with the
   recommended fix), storefront placements from Phase 6.1 the developer deferred or declined (widget,

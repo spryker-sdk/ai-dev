@@ -25,6 +25,8 @@ final class CoverageGapsTest extends TestCase
 
     private const FIXTURE_LOAD_CHECK = __DIR__ . '/fixture-load-check';
 
+    private const FIXTURE_REFERENCES = __DIR__ . '/fixture-references';
+
     /**
      * @var string
      */
@@ -649,18 +651,48 @@ final class CoverageGapsTest extends TestCase
         $this->assertStringContainsString('Example\Client\Gizmo\GizmoClient::getRemoteGizmo() — client method only calls a Zed stub', $output);
     }
 
-    public function testGivenWhyFlagWhenAnalysingThenCallPathFromEntryPointIsPrinted(): void
+    public function testGivenWhyFlagWhenAnalysingThenCallPathFromEntryPointIsPrintedAfterTheSummary(): void
     {
-        $stderr = $this->runReport('--why=Example/Zed/Gizmo/Business/Model/OtherStep')['stderr'];
+        $result = $this->runReport('--why=Example/Zed/Gizmo/Business/Model/OtherStep');
 
-        $this->assertMatchesRegularExpression('/GizmoFacade::runOtherSteps\(\)\s+→ .*StepImporter::import\(\)\s+→ .*OtherStep::execute\(\)/s', $stderr);
+        $this->assertStringStartsWith('coverage-gaps: FOUND ', $result['stdout']);
+        $this->assertMatchesRegularExpression('/Core-extended classes with untested methods.*\n--why .*OtherStep: .*GizmoFacade::runOtherSteps\(\)\s+→ .*StepImporter::import\(\)\s+→ .*OtherStep::execute\(\)\n$/s', $result['stdout']);
+        $this->assertStringNotContainsString('--why', $result['stderr']);
+    }
+
+    public function testGivenWhyAndJsonFlagsWhenAnalysingThenStdoutIsOnlyTheReportAndTheCallPathGoesToStderr(): void
+    {
+        $result = $this->runReport('--json', '--why=Example/Zed/Gizmo/Business/Model/OtherStep');
+
+        $this->assertIsArray(json_decode($result['stdout'], true, 512, JSON_THROW_ON_ERROR));
+        $this->assertMatchesRegularExpression('/GizmoFacade::runOtherSteps\(\)\s+→ .*OtherStep::execute\(\)/s', $result['stderr']);
     }
 
     public function testGivenWhyFlagForATestedClassWhenAnalysingThenItSaysSo(): void
     {
-        $stderr = $this->runReport('--why=Example/Zed/Gizmo/Business/Model/Rounder')['stderr'];
+        $stdout = $this->runReport('--why=Example/Zed/Gizmo/Business/Model/Rounder')['stdout'];
 
-        $this->assertStringContainsString('--why Example\Zed\Gizmo\Business\Model\Rounder: every counted method of this class is reached by a test or skipped', $stderr);
+        $this->assertStringContainsString('--why Example\Zed\Gizmo\Business\Model\Rounder: every counted method of this class is reached by a test or skipped', $stdout);
+    }
+
+    public function testGivenFormTypesAddedAsFieldsWhenAnalysingThenTheyAreReachedFromTheControllerAndNotUnused(): void
+    {
+        $root = static::workDir() . '/references';
+        if (!is_dir($root)) {
+            static::copyDirectory(static::FIXTURE . '/src', $root . '/src');
+            static::copyDirectory(static::FIXTURE . '/tests', $root . '/tests');
+            foreach (['Controller/FormController.php', 'Form/GizmoParentForm.php', 'Form/GizmoDetailsForm.php', 'Form/GizmoLabelForm.php'] as $file) {
+                copy(static::FIXTURE_REFERENCES . '/src/Example/Zed/Gizmo/Communication/' . $file, $root . '/src/Example/Zed/Gizmo/Communication/' . $file);
+            }
+        }
+        $result = $this->runScript(['--root=' . $root, '--json']);
+        $report = json_decode($result['stdout'], true, 512, JSON_THROW_ON_ERROR);
+
+        foreach (['GizmoDetailsForm', 'GizmoLabelForm'] as $form) {
+            $class = 'Example\Zed\Gizmo\Communication\Form\\' . $form;
+            $this->assertSame(['Example\Zed\Gizmo\Communication\Controller\FormController::indexAction'], $report['gaps'][$class]['testVia'], $form);
+            $this->assertArrayNotHasKey($class, $report['unused'], $form);
+        }
     }
 
     public function testGivenUnloadableClassesAndParseErrorsWhenAnalysingThenTheyAreReportedAndTheExitCodeIs3(): void
@@ -771,6 +803,10 @@ final class CoverageGapsTest extends TestCase
         return [
             'no mock' => ['PlainTest.php', true, true, []],
             'setFactory()' => ['SetFactoryTest.php', true, false, []],
+            'setFactory() with the real factory on a facade built in the test' => ['SetFactoryRealTest.php', true, true, []],
+            'partial mock that replaces another method' => ['PartialMockTest.php', true, true, []],
+            'partial mock that replaces getFactory()' => ['PartialMockGetterTest.php', true, false, []],
+            'partial mock that replaces the called method' => ['PartialMockReplacedTest.php', false, false, []],
             'mockFactoryMethod()' => ['MockFactoryMethodTest.php', true, false, []],
             'createMock() of the project class' => ['CreateMockTest.php', true, false, []],
             'markTestSkipped() before the call' => ['SkippedBeforeTest.php', false, false, []],

@@ -21,7 +21,9 @@
  *   php $UP/unpin-feature-driven-modules.php --match=... --dry-run
  *
  * Only removes a pin when some installed `spryker-feature/*` package actually requires that
- * module, so nothing the features do NOT govern is ever silently dropped.
+ * module, so nothing the features do NOT govern is ever silently dropped. With --match, the
+ * matching root pins that no feature package governs are listed apart (notGoverned): they stay,
+ * and resolve-constraints.php raises them as cohort holders.
  */
 
 declare(strict_types=1);
@@ -95,10 +97,8 @@ $raw = (string)file_get_contents($composerFile);
 $json = json_decode($raw, true);
 
 $candidates = [];
+$notGoverned = [];
 foreach (($json['require'] ?? []) as $module => $constraint) {
-    if (!isset($governed[$module])) {
-        continue;
-    }
     if (!$all) {
         $hit = false;
         foreach ($match as $needle) {
@@ -110,6 +110,12 @@ foreach (($json['require'] ?? []) as $module => $constraint) {
         if (!$hit) {
             continue;
         }
+    }
+    if (!isset($governed[$module])) {
+        if (!$all) {
+            $notGoverned[$module] = $constraint;
+        }
+        continue;
     }
     $candidates[$module] = [
         'constraint' => $constraint,
@@ -124,11 +130,18 @@ file_put_contents($reportFile, json_encode([
     'createdAt' => date('c'),
     'dryRun' => $dryRun,
     'unpinned' => $candidates,
+    'notGoverned' => $notGoverned,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
 
 printf("%d feature-governed module pin(s) matched:\n", count($candidates));
 foreach ($candidates as $module => $info) {
     printf("  %-62s %-12s (via %s)\n", $module, $info['constraint'], $info['governedBy'][0]);
+}
+if ($notGoverned !== []) {
+    printf("%d matching root pin(s) no spryker-feature package governs; they stay. resolve-constraints.php raises each cohort holder to a release that accepts the new major:\n", count($notGoverned));
+    foreach ($notGoverned as $module => $constraint) {
+        printf("  %-62s %s\n", $module, $constraint);
+    }
 }
 
 if ($candidates === []) {

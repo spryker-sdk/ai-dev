@@ -3,25 +3,44 @@
 Read this in Phase 0 before the first boot, again in Phase 4.9, and whenever a command behaves
 differently in the container than on the host.
 
-## The `docker/` directory is usually a submodule
+## The `docker/` directory: a pinned clone or a submodule
 
-Never conclude the environment is unavailable from a missing or empty `docker/` directory. In most
-Spryker projects `docker/` is a git submodule, and an un-initialised submodule looks exactly like an
-absent one — an empty directory. Establish it with three commands before making any claim, and re-run
-them before writing "not verifiable" in a report:
+Never conclude the environment is unavailable from a missing or empty `docker/` directory. A Spryker
+project pins the Docker SDK in one of two ways:
+
+- **`.git.docker`** (the demo shops): the file names a tag or a commit, and `docker/` is a
+  gitignored clone of `https://github.com/spryker/docker-sdk.git` checked out at it. A missing
+  `docker/` is a clone not made yet.
+- **A git submodule**: `git submodule status` lists `docker`. A leading `-` means present but not
+  initialised, an empty directory.
+
+Establish it before making any claim, and again before writing "not verifiable" in a report:
 
 ```bash
-git submodule status                 # a leading '-' means present but not initialised
-git submodule update --init --depth 1 docker
+php $UP/check-tooling-alignment.php --docker-checkout   # prints the clone, checkout or submodule command
 docker info --format '{{.ServerVersion}} CPUs={{.NCPU}} Mem={{.MemTotal}}'
 ```
 
-An uninitialised submodule next to a running Docker daemon means everything downstream — migration
-diff, index map, the asset build, the Back Office crawl, every browser check — is reachable. Record
-work as unverifiable only after these commands show that the environment cannot run it.
+A missing `docker/` next to a running Docker daemon means everything downstream — migration diff,
+index map, the asset build, the Back Office crawl, every browser check — is reachable. Record work as
+unverifiable only after these commands show that the environment cannot run it.
 
-Phase 1.2 moves this submodule to the Docker SDK version of the target release. Until then it stays on
-the version the project already pins.
+Phase 1.2 moves the pin to the Docker SDK version of the target release. Until then the checkout stays
+on the version the project already pins.
+
+## Before the Phase 0 boot
+
+1. **The Docker SDK checkout is at the pin.** `php $UP/check-tooling-alignment.php
+   --docker-checkout` exits 0. On exit 1, run the command it prints. A checkout on another Docker SDK
+   version boots a different environment, and every baseline taken in it is wrong.
+2. **No stale generated state and no leftovers.** List them with `git status --short --ignored`:
+   generated state (`data/cache/`, `src/Generated/`, the Propel `Base` and `Map` classes under
+   `src/Orm/`) and untracked files the project does not create (for example a frontend build
+   configuration left by an earlier run). Generated state of another code version breaks the boot (a
+   compiled Symfony container that names classes `vendor/` does not have). Show the list to the
+   developer. Delete the generated state, and delete or move aside each leftover, only with the
+   developer's yes. The boot creates the generated state again. On a mutagen project delete in the
+   container too (§ Running commands).
 
 ## Running commands
 
@@ -41,7 +60,7 @@ Delegate the boot itself to the `boot-and-verify` sibling skill where it applies
 what an upgrade specifically needs from the boot.
 
 ```bash
-git submodule update --init --depth 1 docker
+php $UP/check-tooling-alignment.php --docker-checkout   # exit 0: docker/ is at the pin
 script -q /dev/null docker/sdk boot deploy.dev.yml  # generation only, cheap, validates the deploy file
 script -q /dev/null docker/sdk up -t --build --assets --data
 ```
@@ -74,8 +93,8 @@ and no output then looks the same as "still building".
 
 If the boot cannot complete (insufficient memory, an image the project has no credentials for),
 record which checks it costs, using the Phase 5, 5.5 and 6.5 lists as the
-inventory of what is now unproven. "Could not boot" is only acceptable after `git submodule status`
-and `docker info` have both been shown.
+inventory of what is now unproven. "Could not boot" is only acceptable after `check-tooling-alignment.php
+--docker-checkout` and `docker info` have both been shown.
 
 ## Console commands outside docker (fallback when `docker/sdk` is absent)
 

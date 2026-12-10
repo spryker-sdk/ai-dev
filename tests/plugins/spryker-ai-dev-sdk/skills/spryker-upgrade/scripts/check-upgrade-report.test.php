@@ -68,9 +68,10 @@ put($state . '/lock-diff-report.json', json_encode(['major' => [['package' => 's
 put($state . '/failing-tests-baseline.txt', "FooTest::testBar\n");
 put($dir . '/rep.md', $report);
 // all other evidence files exist except the two named in the report
-foreach (['backoffice-smoke-report.json', 'storage-search-counts-report.json', 'codecept-final.txt', 'verifier-report.md', 'tool-runs-final.json', 'security-fixes.md'] as $f) {
+foreach (['backoffice-smoke-report.json', 'storage-search-counts-report.json', 'verifier-report.md', 'tool-runs-final.json', 'security-fixes.md'] as $f) {
     put($state . '/' . $f, '[]');
 }
+put($state . '/codecept-final.txt', "Tests: 2, Assertions: 2, Failures: 1.\nFAILURES!\nexit 1\n");
 put($state . '/performance-fixes.json', '{"pages":{}}');
 proof($state);
 
@@ -100,8 +101,8 @@ $dev = fn (string $name, string $text): array => (put($dir . '/' . $name, $text)
 @unlink($state . '/backoffice-smoke-report.json');
 [$code, $out] = $dev('nolines.md', $report);
 check('developer: a check without evidence and no not-run line fails', $code === 1 && str_contains($out, 'not-run: backoffice-crawl'));
-[$code] = $dev('ok-line.md', $report . "- not-run: backoffice-crawl — no browser in the container\n");
-check('developer: the not-run line of the missing check passes', $code === 0);
+[$code, $out] = $dev('ok-line.md', $report . "- not-run: backoffice-crawl — no browser in the container\n");
+check('developer: the not-run line of the missing check passes as an open item (exit 3, listed)', $code === 3 && str_contains($out, 'Open items: 1') && str_contains($out, 'not run: backoffice-crawl'));
 [$code, $out] = $dev('extra.md', $report . "- not-run: backoffice-crawl — no browser\n- not-run: publish-check — x\n");
 check('developer: a not-run line for a check that ran fails', $code === 1 && str_contains($out, 'publish-check'));
 [$code, $out] = $dev('unknown.md', $report . "- not-run: backoffice-crawl — x\n- not-run: crawl — x\n");
@@ -123,7 +124,7 @@ foreach ([
 [$code, $out] = run_script('check-upgrade-report.php', ['unproven'], $dir);
 preg_match_all('/^- not-run: .*$/m', $out, $printed);
 [$code] = $dev('pasted.md', $report . implode("\n", $printed[0]) . "\n");
-check('unproven prints lines that pass when pasted', count($printed[0]) === 1 && $code === 0);
+check('unproven prints lines that pass when pasted (open items: exit 3)', count($printed[0]) === 1 && $code === 3);
 put($state . '/backoffice-smoke-report.json', '[]');
 
 // near misses
@@ -256,5 +257,83 @@ check('verified: a difference named in release-steps.md passes', $code === 0);
 unlink($rs . '/state-compare-report.json');
 [$code, $out] = run_script('check-upgrade-report.php', ['unproven'], $rp);
 check('unproven: no comparison result lists the release-step proof', str_contains($out, 'not-run: release-step-proof'));
+
+// --- open items: release steps that the run could not prove ---
+$op = project();
+$os = $op . '/.spryker-upgrade/state';
+put($op . '/h.md', "Release steps not verified: vendor/bin/console queue:setup (needs production data).\n");
+put($os . '/release-steps.md', "| vendor/bin/console queue:setup | new queue | to verify: needs production data |\n");
+[$code, $out] = run_script('check-upgrade-report.php', ['handover', $op . '/h.md'], $op);
+check('handover: "to verify: <reason>" named in the report -> exit 3, listed as an open item', $code === 3 && str_contains($out, 'Open items: 1') && str_contains($out, 'release step to verify: vendor/bin/console queue:setup — needs production data'));
+put($os . '/release-steps.md', "| vendor/bin/console queue:setup | new queue | not proven: needs a third reset |\n");
+[$code] = run_script('check-upgrade-report.php', ['handover', $op . '/h.md'], $op);
+check('handover: "not proven: <reason>" -> exit 3', $code === 3);
+put($op . '/h-none.md', "nothing\n");
+[$code, $out] = run_script('check-upgrade-report.php', ['handover', $op . '/h-none.md'], $op);
+check('handover: an open release step missing in the report -> exit 1', $code === 1 && str_contains($out, 'not in the report'));
+put($os . '/release-steps.md', "| vendor/bin/console queue:setup | new queue | to verify: |\n");
+[$code, $out] = run_script('check-upgrade-report.php', ['handover', $op . '/h.md'], $op);
+check('handover: an open release step without a reason -> exit 1', $code === 1 && str_contains($out, 'without a reason'));
+proof($os);
+put($os . '/release-steps.md', "| vendor/bin/console queue:setup | new queue | verified (state comparison equal) |\n| x | y | not needed — the data has no such rows |\n");
+[$code] = run_script('check-upgrade-report.php', ['handover', $op . '/h-none.md'], $op);
+check('handover: a note after "verified" or "not needed" passes', $code === 0);
+put($os . '/release-steps.md', "| vendor/bin/console queue:setup | new queue | verifiedx |\n");
+[$code] = run_script('check-upgrade-report.php', ['handover', $op . '/h-none.md'], $op);
+check('handover: a state word that only starts like "verified" fails', $code === 1);
+[$code, $out] = run_script('check-upgrade-report.php', ['--help'], $op);
+check('--help names the exit codes, exit 0', $code === 0 && str_contains($out, '3 no problem, open items'));
+
+// --- developer: aborted final run, suites without signal, PHPStan above the Phase 0 baseline ---
+$dp = project();
+$ds = $dp . '/.spryker-upgrade/state';
+put($ds . '/lock-diff-report.json', json_encode(['major' => [['package' => 'spryker/a']]]));
+put($ds . '/failing-tests-baseline.txt', "FooTest::testBar\n");
+foreach (['backoffice-smoke-report.json', 'storage-search-counts-report.json', 'verifier-report.md', 'tool-runs-final.json', 'security-fixes.md'] as $f) {
+    put($ds . '/' . $f, '[]');
+}
+put($ds . '/performance-fixes.json', '{"pages":{}}');
+proof($ds);
+$devIn = fn (string $name, string $text): array => (put($dp . '/' . $name, $text) ?? true) ? run_script('check-upgrade-report.php', ['developer', $dp . '/' . $name], $dp) : [];
+put($ds . '/codecept-final.txt', "Business Tests (40) ----\n✔ FooTest: A (0.01s)\nFATAL ERROR. TESTS NOT FINISHED.\nAllowed memory size of 1073741824 bytes exhausted (tried to allocate 294912 bytes)\nexit 255\n");
+[$code, $out] = run_script('check-upgrade-report.php', ['unproven'], $dp);
+check('unproven: a final test run that aborted at the memory limit is no evidence', $code === 1 && str_contains($out, 'not-run: final-tests') && str_contains($out, 'memory limit of 1024M exhausted'));
+[$code, $out] = $devIn('aborted.md', $report);
+check('developer: an aborted final run without its not-run line -> exit 1', $code === 1 && str_contains($out, 'not-run: final-tests'));
+put($ds . '/codecept-final.txt', "OK (1 test, 1 assertion)\nexit 0\n");
+$suiteRun = static fn (int $red, int $green): string => "Codeception PHP Testing Framework v5.1.2\n[PyzTest\\Zed\\Foo]: tests from /data/tests\n\nBusiness Tests ($red) ----\n"
+    . str_repeat("✖ FooTest: Red (0.01s)\n", $red) . str_repeat("✔ FooTest: Green (0.01s)\n", $green)
+    . "----\nTime: 00:01.000, Memory: 40.00 MB\n\nFAILURES!\nTests: " . ($red + $green) . ", Assertions: 1, Failures: $red.\nexit 0\n";
+put($ds . '/codecept-baseline.txt', $suiteRun(1, 9));
+[$code] = $devIn('signal.md', $report);
+check('developer: a suite with 10 % red tests gives a signal, no line needed', $code === 0);
+put($ds . '/codecept-baseline.txt', $suiteRun(3, 7));
+[$code, $out] = run_script('check-upgrade-report.php', ['unproven'], $dp);
+check('unproven: a suite with more than 10 % red tests -> a not-proven line', $code === 1 && str_contains($out, '- not-proven: PyzTest\\Zed\\Foo Business — 3 of 10 tests red in codecept-baseline.txt'));
+[$code, $out] = $devIn('nosignal.md', $report);
+check('developer: a suite without signal and no not-proven line -> exit 1', $code === 1 && str_contains($out, 'not-proven line missing'));
+$notProven = "- not-proven: `PyzTest\\Zed\\Foo Business` — 3 of 10 tests red before the upgrade\n- not-proven: order detail expanders — no order in the data\n";
+[$code, $out] = $devIn('nosignal-ok.md', $report . $notProven);
+check('developer: not-proven lines with a reason -> exit 3, each listed', $code === 3 && str_contains($out, 'not proven: PyzTest\\Zed\\Foo Business') && str_contains($out, 'not proven: order detail expanders — no order in the data'));
+[$code, $out] = $devIn('nosignal-verified.md', str_replace('## Deprecations', "## Deprecations\n- order detail expanders: replaced, verified in the browser\n", $report) . $notProven);
+check('developer: a not-proven subject called verified outside section 12 -> exit 1', $code === 1 && str_contains($out, 'called verified: order detail expanders'));
+[$code] = $devIn('nosignal-notverified.md', str_replace('## Deprecations', "## Deprecations\n- order detail expanders: replaced, not verified (no order)\n", $report) . $notProven);
+check('developer: "not verified" next to a not-proven subject passes', $code === 3);
+[$code, $out] = $devIn('noreason.md', $report . "- not-proven: `PyzTest\\Zed\\Foo Business`\n");
+check('developer: a not-proven line without a reason -> exit 1', $code === 1 && str_contains($out, 'without a subject or a reason'));
+unlink($ds . '/codecept-baseline.txt');
+$stan = static fn (int $n): string => $n === 0 ? " [OK] No errors\nexit 0\n" : " ------ ----\n  Line   src/Pyz/Zed/Foo/FooConfig.php\n ------ ----\n" . str_repeat("  12     PHPDoc tag @return has invalid value (): Unexpected token\n         🪪  phpDoc.parseError\n", $n) . " ------ ----\n\n [ERROR] Found $n errors\nexit 1\n";
+put($ds . '/phpstan-baseline-run.txt', $stan(0));
+put($ds . '/phpstan-final.txt', $stan(0));
+[$code] = $devIn('stan-same.md', $report);
+check('developer: PHPStan not above the Phase 0 baseline -> no open line needed', $code === 0);
+put($ds . '/phpstan-final.txt', $stan(2));
+[$code, $out] = $devIn('stan-up.md', $report);
+check('developer: PHPStan above the Phase 0 baseline without an open line -> exit 1', $code === 1 && str_contains($out, 'open: phpstan — 2 errors in phpstan-final.txt, 0 in the Phase 0 baseline'));
+[$code, $out] = $devIn('stan-open.md', $report . "- open: phpstan — 2 phpDoc.parseError in FooConfig.php, docblocks to fix\n");
+check('developer: the open phpstan line -> exit 3, listed', $code === 3 && str_contains($out, 'open: phpstan'));
+put($ds . '/phpstan-final.txt', " [ERROR] Found 1 error\n⚠️  Result is incomplete because of severe errors. ⚠️\nexit 1\n");
+[$code, $out] = run_script('check-upgrade-report.php', ['unproven'], $dp);
+check('unproven: an incomplete final PHPStan run -> open line', str_contains($out, '- open: phpstan — phpstan-final.txt holds no complete result: the PHPStan result is incomplete'));
 
 exit($failures === 0 ? 0 : 1);

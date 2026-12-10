@@ -53,6 +53,37 @@ Keep them characterization tests: assert what the code does today, including qui
 fails on first run, assume the assumption was wrong before assuming the code is — an absent
 array-typed transfer field yields `[]`, not `null`, and that is the behaviour to pin.
 
+## Zed requests and mocks
+
+One rule for Zed, Client, Glue and Yves tests:
+
+- **Never replace a Zed request.** Do not mock or stub a `*Stub` class, the `ZedRequest` client, or a Client that
+  only forwards to Zed. `coverage-gaps.php` follows a Zed request into the Zed gateway controller, so a stub cuts
+  the path that the report counts.
+- **Replace only a boundary to an outside system**: a mail provider, a payment provider, an outside HTTP API. A mock
+  of a mail facade bridge that only counts the sent mails is such a boundary.
+- **A Client or Glue test runs the real Zed request** in the booted testing environment. This applies to "test via
+  directly" on a Client method and to the Glue and Yves "unit test of …, create it with …" advice: create the object
+  with the real factory method that the line names, and keep the real Client behind it.
+- **When the suite cannot run the path** (it needs a storefront session or an HTTP request), split the test: the Zed
+  behaviour through its Facade, the Glue or Yves behaviour through an API or acceptance test of the endpoint.
+  `coverage-gaps.php` does not see the endpoint test, so the class stays `✗`. Record the endpoint test for that
+  class in the handover report.
+
+## Data-import tests
+
+A data-import test leaves its rows in the shared test database. The step broker
+(`DataSetStepBrokerTransactionAware`) commits after each data set or bulk. When a transaction is already open, it does
+not open its own, so it commits the transaction that `TransactionHelper` opened for the test. The rollback after the
+test then has nothing to roll back.
+
+- Give every row that the test imports a key that only this test uses.
+- Do one of these:
+  - Import through the Facade, and delete the imported rows after the test (in `_after()`, or in a cleanup callback
+    that the test registers before the import).
+  - Call the writer step `execute()` with a `DataSet` that the test builds, without the step broker. Nothing commits,
+    and `TransactionHelper` rolls the rows back.
+
 ## Order and commit
 
 1. Core-extended classes without any test (`✗` lines of `coverage-gaps.php`), then those with
@@ -80,8 +111,7 @@ a change.
 
 ## Phase 0.5 — the rules
 
-Read [references/testing.md](references/testing.md) before writing the first test, and hand the
-writing to `codecept-functional`. The rules:
+Hand the writing to `codecept-functional`. The rules, in detail in the sections above:
 
 - Business behaviour is tested through the **Facade** (Zed) or the public **Client/Service**, as
   functional tests run in the booted Docker environment.
@@ -89,3 +119,5 @@ writing to `codecept-functional`. The rules:
 - **Never** a test for a `*Factory`, `*Config` or `*DependencyProvider` class, and no getter or wiring
   test (which class or value a method returns). They stay green whatever the upgrade does.
 - No mocked host-PHP unit tests of models as the default.
+- No mocked Zed request; mock only a boundary to an outside system ([Zed requests and mocks](#zed-requests-and-mocks)).
+- A data-import test removes the rows it imports, or does not commit them ([Data-import tests](#data-import-tests)).

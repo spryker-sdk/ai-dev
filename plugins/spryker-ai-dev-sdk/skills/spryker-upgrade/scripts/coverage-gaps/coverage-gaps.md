@@ -77,7 +77,7 @@ All flags are optional and can be combined. An unknown flag, a flag without its 
 | `--skip-ui-definitions` | Also skip form definitions, form expander plugins and table definitions |
 | `--skip-layer=Yves,Glue` | Ignore layers that the project does not use. Comma-separated or repeated, any case. Classes of those layers are not reported or counted, are not production callers for unused code, and are not entry points |
 | `--show-skipped` | List the skipped methods. By default the summary gives only their count |
-| `--why=FQCN` | Print to stderr the call paths from entry points to the untested methods of a class. Write `/` instead of `\`, because `docker/sdk` removes backslashes: `--why=Pyz/Zed/Cart/Business/Model/Foo`. A class that is not in the scope of the run stops the run with exit code 2 |
+| `--why=FQCN` | Print the call paths from entry points to the untested methods of a class, after the summary. With `--json`, print them to stderr. Write `/` instead of `\`, because `docker/sdk` removes backslashes: `--why=Pyz/Zed/Cart/Business/Model/Foo`. A class that is not in the scope of the run stops the run with exit code 2 |
 | `--root=DIR` | Analyse another project directory. Its `src/<Org>` directories are autoloaded; `vendor/` stays the one of the project root |
 | `--limit=N` | Findings per section in the summary. Default 8; 0 prints the counts only |
 | `--section=NAME` | Print only the listed sections of the summary, comma-separated: `not-analysed`, `core-extended`, `project`, `entry-points`, `unused` or `skipped` (with `--show-skipped`). Another name stops the run with exit code 2 and lists the names |
@@ -125,7 +125,10 @@ Unused code: 7 methods in 4 classes
   [Limits](#limits)). The method counts as untested.
 - "test via" names the entry point to write a test through. "directly" = the class is itself an entry point. "unit test
   of …" (Glue and Yves) = the class is reached only from controller actions: test the named method with a unit test
-  and create its object with the named factory method.
+  and create its object with the named factory method. When the path makes a Zed request, the test rules of
+  `references/testing.md` § "Zed requests and mocks" apply.
+- "no entry point found" = only core code or a dynamic call runs the methods. It does not mean dead code: `[unused]`
+  marks dead code. Test the class through the core caller.
 - A section "Could not analyse: N classes" comes before the other sections when classes or files could not be
   analysed: a class that does not load (fatal error, missing parent), a parse error in a source or test file, or a file
   whose class name does not match its path. Fix these first: the counts leave them out. The line names the file only
@@ -161,10 +164,14 @@ The report file and `--json` contain one object:
   controllers look untested even when an HTTP test covers them. For Glue and Yves the report suggests a unit test of
   the class that the controller calls.
 - **Mocks and skips.** A path through a factory replaced with `setFactory()`, a factory method replaced with
-  `mockFactoryMethod()` or a project class replaced with `createMock()` (and similar calls) does not count. A test
+  `mockFactoryMethod()` or a project class replaced with `createMock()` (and similar calls) does not count. A factory
+  set with `setFactory(new XFactory())` is real and counts. A partial mock (`createPartialMock()`, `getMockBuilder()`
+  with `onlyMethods()`) keeps the real code of the methods it does not replace; these methods count. A test
   method counts only up to a `markTestSkipped()` or `markTestIncomplete()` statement. A test method with a
   conditional skip, or with `setDependency()` and a value that is not `new X()`, makes what it reaches "reachable, not
   proven". The analyser does not see mocks that a test helper outside the test class creates.
+- **Test helpers are not followed.** Calls into the helpers and testers of `_support/` are not followed. A class that
+  only a helper runs counts as untested.
 - **Traits are not reported.** Their methods count neither in the trait nor in the class that uses it.
 - **Analysis is approximate.** Argument types are merged over all call sites, so "test via" can list more entry
   points than necessary. Dispatch on runtime data, such as `switch ($type)` in a factory, counts every branch as

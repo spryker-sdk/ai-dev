@@ -24,7 +24,15 @@
  * Standard output: one verdict line per tool, then at most --limit (default 10) new findings per
  * tool. The full lists go to tool-comparison-<run>.json in the state directory (not printed).
  *
- * A log of the run whose last line is not `exit <code>` (a run that was stopped) is NO RESULT.
+ * A log of the run whose last line is not `exit <code>` (a run that was stopped) is NO RESULT. So is
+ * a run that aborted (a test run at the memory limit) or a PHPStan run that says "Result is incomplete
+ * because of severe errors": its errors are not all errors of the code. An incomplete baseline is a
+ * baseline without a result (exit 2): re-take it after the fix, or compare with --baseline phase0.
+ *
+ * New failing tests are grouped by their failure message: the first line after the `Test` and `Step`
+ * lines of the failure list, with UUIDs, e-mail addresses and long numbers replaced. Each group line
+ * `  <n>x <message>` is followed by its tests. A test that is skipped or absent now is grouped by that
+ * reason. Different messages are different causes until a fix shows otherwise.
  *
  * Exit codes: 0 no regression; 1 a regression, or a tool of the run without a result; 2 usage error,
  * a missing log of the run, or a missing baseline or a baseline without a result.
@@ -123,24 +131,47 @@ function ct_measure(string $tool, string $text): array
 
 /**
  * The failing tests per suite, as "<suite>: <test>"; the failure list when the output has no result
- * lines.
+ * lines. "testOf" maps each entry to its test name in the failure list.
  *
- * @return array{failing: list<string>, suites: list<string>}
+ * @return array{failing: list<string>, suites: list<string>, testOf: array<string, string>}
  */
 function ct_failing_tests(string $text): array
 {
     $suites = to_codecept_suites($text);
     if ($suites === []) {
-        return ['failing' => to_codecept_summary($text)['failing'], 'suites' => []];
+        $failing = to_codecept_summary($text)['failing'];
+
+        return ['failing' => $failing, 'suites' => [], 'testOf' => array_combine($failing, $failing)];
     }
     $failing = [];
+    $testOf = [];
     foreach ($suites as $name => $suite) {
         foreach ($suite['failed'] as $test) {
             $failing[] = $name . ': ' . $test;
+            $testOf[$name . ': ' . $test] = $test;
         }
     }
 
-    return ['failing' => $failing, 'suites' => array_keys($suites)];
+    return ['failing' => $failing, 'suites' => array_keys($suites), 'testOf' => $testOf];
+}
+
+/**
+ * The new test entries grouped by failure message, the largest group first.
+ *
+ * @param list<string> $new
+ * @param array<string, string> $reasons entry => message or reason
+ *
+ * @return list<array{message: string, entries: list<string>}>
+ */
+function ct_group_by_message(array $new, array $reasons): array
+{
+    $groups = [];
+    foreach ($new as $entry) {
+        $groups[$reasons[$entry] ?? '(no failure message in the output)'][] = $entry;
+    }
+    uasort($groups, static fn (array $a, array $b): int => count($b) <=> count($a));
+
+    return array_map(static fn (string $message, array $entries): array => ['message' => $message, 'entries' => $entries], array_keys($groups), $groups);
 }
 
 /**
@@ -169,9 +200,15 @@ function ct_compare_tool(string $tool, string $baselineFile, string $baselineCon
         $old = ct_failing_tests($before);
         $now = ct_failing_tests($after);
         $new = ct_new_entries($old['failing'], $now['failing']);
+        $messages = to_codecept_failure_messages($after);
+        $reasons = [];
+        foreach ($new as $entry) {
+            $reasons[$entry] = $messages[$now['testOf'][$entry] ?? $entry] ?? '(no failure message in the output)';
+        }
         $missingSuites = $now['suites'] === [] ? [] : array_values(array_diff($old['suites'], $now['suites']));
         foreach ($missingSuites as $suite) {
             $new[] = "$suite: suite has no result in this run";
+            $reasons["$suite: suite has no result in this run"] = 'suite has no result in this run';
         }
         $nowSuites = to_codecept_suites($after);
         foreach (to_codecept_suites($before) as $suite => $tests) {
@@ -182,7 +219,9 @@ function ct_compare_tool(string $tool, string $baselineFile, string $baselineCon
                 if (in_array($test, $nowSuites[$suite]['failed'], true)) {
                     continue;
                 }
-                $new[] = "$suite: $test: " . (in_array($test, $nowSuites[$suite]['skipped'], true) ? 'skipped now' : 'not in this run') . ', passed in the baseline';
+                $reason = (in_array($test, $nowSuites[$suite]['skipped'], true) ? 'skipped now' : 'not in this run') . ', passed in the baseline';
+                $new[] = "$suite: $test: $reason";
+                $reasons["$suite: $test: $reason"] = $reason;
             }
         }
         $oldSummary = to_codecept_summary($before);
@@ -206,7 +245,9 @@ function ct_compare_tool(string $tool, string $baselineFile, string $baselineCon
             $new[] = sprintf('passed tests dropped from %d to %d (no test names in the output)', $oldCounts['passed'], $counts['passed']);
         }
 
-        return ['verdict' => $new === [] ? 'ok' : 'REGRESSION', 'line' => $line . ($new === [] ? '' : sprintf('; %d new', count($new))), 'new' => $new] + $base;
+        $groups = ct_group_by_message($new, $reasons);
+
+        return ['verdict' => $new === [] ? 'ok' : 'REGRESSION', 'line' => $line . ($new === [] ? '' : sprintf('; %d new in %d message group(s)', count($new), count($groups))), 'new' => $new, 'groups' => $groups] + $base;
     }
 
     $old = ct_measure($tool, $before);
@@ -307,7 +348,8 @@ function ct_main(array $argv): int
         }
         $problem = to_result_problem(['sniffer' => 'sniff', 'tests' => 'codecept'][$tool] ?? $tool, to_strip_exit($baselineContents), to_log_exit_code($baselineContents));
         if ($problem !== null) {
-            $usage[] = "$tool: the baseline $baselineName holds no result ($problem)";
+            $usage[] = "$tool: the baseline $baselineName holds no result ($problem)"
+                . (str_contains($baselineName, 'post-tooling') ? '; re-take it after the fix of the error it names, or compare with --baseline phase0' : '');
             continue;
         }
         $results[$tool] = ct_compare_tool($tool, $baselineName, $baselineContents, $logName, (string)file_get_contents($stateDir . '/' . $logName));
@@ -325,8 +367,20 @@ function ct_main(array $argv): int
     foreach ($results as $tool => $result) {
         $failing += $result['verdict'] === 'ok' ? 0 : 1;
         fwrite(STDOUT, sprintf("%-10s %-10s %s\n", $tool, $result['verdict'], $result['line']));
-        foreach (array_slice($result['new'], 0, $limit) as $entry) {
-            fwrite(STDOUT, "  + $entry\n");
+        if (isset($result['groups'])) {
+            // Every message group is printed; the tests under them count against --limit.
+            $shown = 0;
+            foreach ($result['groups'] as $group) {
+                fwrite(STDOUT, sprintf("  %dx %s\n", count($group['entries']), $group['message']));
+                foreach (array_slice($group['entries'], 0, max(0, $limit - $shown)) as $entry) {
+                    fwrite(STDOUT, "    + $entry\n");
+                    $shown++;
+                }
+            }
+        } else {
+            foreach (array_slice($result['new'], 0, $limit) as $entry) {
+                fwrite(STDOUT, "  + $entry\n");
+            }
         }
         if (count($result['new']) > $limit) {
             fwrite(STDOUT, sprintf(

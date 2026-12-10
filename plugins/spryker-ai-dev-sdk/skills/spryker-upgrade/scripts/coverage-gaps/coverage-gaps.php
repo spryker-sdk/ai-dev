@@ -36,8 +36,8 @@
  * --section=<name> and --limit=<total>. --section prints the sections it lists, comma-separated: not-analysed,
  * core-extended, project, entry-points, unused, skipped. A finding line holds at most 3 method, class or registration names, then
  * "+N more", and at most 300 characters; a core parent that differs only in its namespace root prints as
- * "<Root>\…". --why=FQCN prints the full detail of one class. The full JSON report is written to
- * <state dir>/coverage-gaps-report.json and not printed; --json prints it to stdout instead.
+ * "<Root>\…". --why=FQCN prints the call paths of one class after the summary (on stderr with --json). The full
+ * JSON report is written to <state dir>/coverage-gaps-report.json and not printed; --json prints it to stdout instead.
  * Progress goes to stderr.
  *
  * Exit codes: 0 no core-extended class without a test and every class analysed; 1 core-extended classes without any
@@ -736,7 +736,8 @@ final class Analyzer
 
     private const TEST_GETTERS = ['getFacade', 'getClient', 'getService', 'getFactory', 'getBusinessFactory', 'getRepository', 'getEntityManager'];
 
-    private const FORM_FACTORY_METHODS = ['create', 'createNamed', 'createBuilder', 'createNamedBuilder', 'createForm'];
+    /** Calls that take a form type as the first or second argument: form factory calls and `$builder->add('field', XForm::class)`. */
+    private const FORM_FACTORY_METHODS = ['create', 'createNamed', 'createBuilder', 'createNamedBuilder', 'createForm', 'add'];
 
     private const FORM_METHODS = ['buildForm', 'configureOptions', 'buildView', 'finishView', 'getBlockPrefix', 'getName'];
 
@@ -877,17 +878,20 @@ final class Analyzer
     /**
      * What a test seed replaces or skips, read from its own body, from the test helpers it calls and from the
      * set-up methods of its class:
-     *   - blockFactories: setFactory() was called; no factory method counts as tested;
+     *   - blockFactories: setFactory() was called with a value that is not a real factory (`new XFactory()`); no
+     *     factory method counts as tested;
      *   - blockFactoryMethods: factory methods replaced by mockFactoryMethod('name', ...);
-     *   - blockClasses: project classes replaced by createMock(X::class) and similar calls;
+     *   - blockClasses: project classes replaced by createMock(X::class) and similar calls, and the objects that a
+     *     kernel getter replaced in a partial mock returns;
+     *   - blockMethods: "Class::method" of the methods that a partial mock replaces;
      *   - notProven: reasons why the seed proves nothing (a conditional skip, setDependency() with a value that is
      *     not a `new` expression, mockFactoryMethod() with a name that is not a string literal).
      *
-     * @return array{blockFactories: bool, blockFactoryMethods: list<string>, blockClasses: list<string>, notProven: list<string>}
+     * @return array{blockFactories: bool, blockFactoryMethods: list<string>, blockClasses: list<string>, blockMethods: list<string>, notProven: list<string>}
      */
     public function testSeedMarkers(string $seed): array
     {
-        $markers = ['blockFactories' => false, 'blockFactoryMethods' => [], 'blockClasses' => [], 'notProven' => []];
+        $markers = ['blockFactories' => false, 'blockFactoryMethods' => [], 'blockClasses' => [], 'blockMethods' => [], 'notProven' => []];
         [$runtime, , $name] = $this->nodes[$seed];
         $fqcn = substr($runtime, strlen(self::TEST_PREFIX));
         $methods = [];
@@ -919,13 +923,27 @@ final class Analyzer
         foreach ($methods as $method) {
             $calls = $this->finder->find($method->stmts ?? [], static fn (Node $n): bool => ($n instanceof Expr\MethodCall || $n instanceof Expr\StaticCall)
                 && $n->name instanceof Identifier);
+            $partialBuilders = [];
+            foreach ($calls as $call) {
+                $partial = $call instanceof Expr\MethodCall ? $this->partialMock($call) : null;
+                if ($partial === null) {
+                    continue;
+                }
+                $partialBuilders[spl_object_id($partial['builder'])] = true;
+                $this->addPartialMockMarkers($markers, $partial['class'], $partial['methods']);
+            }
             foreach ($calls as $call) {
                 $callName = $call->name->toString();
                 $args = array_values(array_filter($call->args, static fn ($arg): bool => $arg instanceof Node\Arg));
+                if (isset($partialBuilders[spl_object_id($call)])) {
+                    continue;
+                }
                 if (in_array($callName, self::SKIP_METHODS, true)) {
                     $markers['notProven'][] = 'conditional ' . $callName . '()';
                 } elseif ($callName === 'setFactory') {
-                    $markers['blockFactories'] = true;
+                    if (!isset($args[0]) || !$this->isRealInstance($args[0]->value, $method)) {
+                        $markers['blockFactories'] = true;
+                    }
                 } elseif ($callName === 'mockFactoryMethod') {
                     if (isset($args[0]) && $args[0]->value instanceof String_) {
                         $markers['blockFactoryMethods'][] = $args[0]->value->value;
@@ -954,20 +972,136 @@ final class Analyzer
             array_push($markers['blockClasses'], ...$this->factoryProducts($markers['blockFactories'] ? null : $markers['blockFactoryMethods'], $testModule[1] ?? null));
         }
         $markers['blockClasses'] = array_values(array_unique($markers['blockClasses']));
+        $markers['blockMethods'] = array_values(array_unique($markers['blockMethods']));
         $markers['notProven'] = array_values(array_unique($markers['notProven']));
 
         return $markers;
     }
 
     /**
+     * A partial mock: `createPartialMock(X::class, ['a'])` or `getMockBuilder(X::class)->onlyMethods(['a'])->getMock()`
+     * (also `setMethods()`). The methods not in the list keep their real code. Null for a full mock and for a list
+     * that is not literal.
+     *
+     * @return array{class: string, methods: list<string>, builder: Expr\MethodCall}|null
+     */
+    private function partialMock(Expr\MethodCall $call): ?array
+    {
+        if (!$call->name instanceof Identifier) {
+            return null;
+        }
+        $name = $call->name->toString();
+        if ($name === 'createPartialMock') {
+            $args = array_values(array_filter($call->args, static fn ($arg): bool => $arg instanceof Node\Arg));
+            $class = isset($args[0]) ? $this->classConstant($args[0]->value) : null;
+            $methods = isset($args[1]) ? $this->literalNames($args[1]->value) : null;
+
+            return $class === null || $methods === null ? null : ['class' => $class, 'methods' => $methods, 'builder' => $call];
+        }
+        if ($name !== 'getMock') {
+            return null;
+        }
+        $methods = null;
+        for ($link = $call->var; $link instanceof Expr\MethodCall && $link->name instanceof Identifier; $link = $link->var) {
+            $linkName = $link->name->toString();
+            $arg = $link->args[0] ?? null;
+            if (in_array($linkName, ['onlyMethods', 'setMethods'], true) && $arg instanceof Node\Arg) {
+                $methods = $arg->value instanceof Expr\ConstFetch && $arg->value->name->toLowerString() === 'null' ? [] : $this->literalNames($arg->value);
+                if ($methods === null) {
+                    return null;
+                }
+            }
+            if ($linkName === 'getMockBuilder') {
+                $class = $arg instanceof Node\Arg ? $this->classConstant($arg->value) : null;
+
+                return $class === null || $methods === null ? null : ['class' => $class, 'methods' => $methods, 'builder' => $link];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<string>|null the strings of an array literal of string literals; null for anything else
+     */
+    private function literalNames(Node $expr): ?array
+    {
+        if (!$expr instanceof Expr\Array_) {
+            return null;
+        }
+        $names = [];
+        foreach ($expr->items as $item) {
+            if ($item === null || !$item->value instanceof String_) {
+                return null;
+            }
+            $names[] = $item->value->value;
+        }
+
+        return $names;
+    }
+
+    /**
+     * A partial mock of X runs the real code of X except the replaced methods. A replaced kernel getter (getFactory(),
+     * getFacade(), ...) returns an object of the test: the object the real getter returns and, for a factory, what it
+     * creates count as not reached.
+     *
+     * @param array{blockFactories: bool, blockFactoryMethods: list<string>, blockClasses: list<string>, blockMethods: list<string>, notProven: list<string>} $markers
+     * @param list<string> $methods
+     */
+    private function addPartialMockMarkers(array &$markers, string $class, array $methods): void
+    {
+        foreach ($methods as $method) {
+            $markers['blockMethods'][] = $class . '::' . $method;
+            if (!$this->kernel->isKernelCall($class, $method)) {
+                continue;
+            }
+            foreach ($this->kernel->kernelTypes($class, $method) as $target) {
+                $markers['blockClasses'][] = $target;
+                if (str_ends_with($target, 'Factory')) {
+                    array_push($markers['blockClasses'], ...$this->factoryProducts(null, null, $target));
+                }
+            }
+        }
+    }
+
+    /**
+     * A real object for setFactory(): `new X()` of a project or core class, a local variable that is only assigned such
+     * an object, or the factory of the tester (`$this->tester->getFactory()`).
+     */
+    private function isRealInstance(Node $expr, Stmt\ClassMethod $method): bool
+    {
+        if ($expr instanceof Expr\New_) {
+            return $expr->class instanceof Name && !$expr->class->isSpecialClassName() && $this->kernel->isTracked($expr->class->toString());
+        }
+        if ($expr instanceof Expr\MethodCall && $expr->name instanceof Identifier && in_array($expr->name->toString(), self::TEST_GETTERS, true)
+            && $expr->var instanceof Expr\PropertyFetch && $this->isThisProperty($expr->var) && $expr->var->name->toString() === 'tester') {
+            return true;
+        }
+        if (!$expr instanceof Expr\Variable || !is_string($expr->name)) {
+            return false;
+        }
+        $variable = $expr->name;
+        $assigns = $this->finder->find($method->stmts ?? [], static fn (Node $n): bool => $n instanceof Expr\Assign
+            && $n->var instanceof Expr\Variable && $n->var->name === $variable);
+        foreach ($assigns as $assign) {
+            if ($assign->expr instanceof Expr\Variable || !$this->isRealInstance($assign->expr, $method)) {
+                return false;
+            }
+        }
+
+        return $assigns !== [];
+    }
+
+    /**
      * Classes that factory methods of the graph return: the objects a replaced factory or factory method no longer
-     * creates. $methods null = every method of the factories of $module (every factory when the module is unknown).
+     * creates. $methods null = every method of the factories of $module (every factory when the module is unknown),
+     * or of $factoryClass alone when it is given.
      *
      * @param list<string>|null $methods
      *
      * @return list<string>
      */
-    private function factoryProducts(?array $methods, ?string $module): array
+    private function factoryProducts(?array $methods, ?string $module, ?string $factoryClass = null): array
     {
         $products = [];
         foreach ($this->nodes as [$runtime, , $method]) {
@@ -975,9 +1109,11 @@ final class Analyzer
             if (str_starts_with($runtime, self::TEST_PREFIX) || !str_ends_with($factory, 'Factory')) {
                 continue;
             }
-            $matches = $methods === null
-                ? $module === null || ($this->kernel->moduleOf($factory)['module'] ?? null) === $module
-                : in_array($method, $methods, true);
+            $matches = match (true) {
+                $factoryClass !== null => $factory === $factoryClass,
+                $methods === null => $module === null || ($this->kernel->moduleOf($factory)['module'] ?? null) === $module,
+                default => in_array($method, $methods, true),
+            };
             if (!$matches) {
                 continue;
             }
@@ -1225,7 +1361,8 @@ final class Analyzer
     }
 
     /**
-     * Symfony form types passed as `X::class` to a form factory call are executed by Symfony.
+     * Symfony form types passed as `X::class` or as a class name string to a form factory call or to
+     * `FormBuilderInterface::add()` are executed by Symfony.
      *
      * @return list<string>
      */
@@ -1236,12 +1373,13 @@ final class Analyzer
         }
         $types = [];
         foreach (array_slice($args, 0, 2) as $arg) {
-            if ($arg instanceof Node\Arg && $arg->value instanceof Expr\ClassConstFetch && $arg->value->class instanceof Name
-                && $arg->value->name instanceof Identifier && $arg->value->name->toLowerString() === 'class') {
-                $class = $arg->value->class->toString();
-                if ($this->kernel->isTracked($class) && interface_exists('Symfony\\Component\\Form\\FormTypeInterface') && $this->kernel->refl($class)?->implementsInterface('Symfony\\Component\\Form\\FormTypeInterface') === true) {
-                    $types[] = $class;
-                }
+            if (!$arg instanceof Node\Arg) {
+                continue;
+            }
+            $class = $arg->value instanceof String_ ? ltrim($arg->value->value, '\\') : $this->classConstant($arg->value);
+            if ($class !== null && $this->kernel->isTracked($class) && interface_exists('Symfony\\Component\\Form\\FormTypeInterface')
+                && $this->kernel->refl($class)?->implementsInterface('Symfony\\Component\\Form\\FormTypeInterface') === true) {
+                $types[] = $class;
             }
         }
 
@@ -1328,6 +1466,11 @@ final class Analyzer
         $locator = $this->locatorType($expr, $name);
         if ($locator !== null) {
             return $locator;
+        }
+
+        $partial = $expr instanceof Expr\MethodCall && str_starts_with($scope->runtime, self::TEST_PREFIX) ? $this->partialMock($expr) : null;
+        if ($partial !== null) {
+            return $this->kernel->isTracked($partial['class']) && $this->kernel->isConcrete($partial['class']) ? [$partial['class']] : [];
         }
 
         $types = [];
@@ -2390,7 +2533,8 @@ final class Report
     }
 
     /**
-     * Classes referenced in production code (`new X`, `X::m()`, `X::class`, `instanceof X`, `catch (X)`, `extends X`) outside their own file.
+     * Classes referenced in production code (`new X`, `X::m()`, `X::class`, `instanceof X`, `catch (X)`, `extends X`, a
+     * string that is a fully qualified class name) outside their own file.
      * Scans project dirs plus config/ and public/ (bootstraps, application config).
      *
      * @param array<string, string> $projectFiles
@@ -2416,8 +2560,16 @@ final class Report
             $own = $projectFiles[$path] ?? null;
             $nodes = $finder->find($this->ast->file($path), static fn (Node $n): bool => $n instanceof Expr\New_
                 || $n instanceof Expr\StaticCall || $n instanceof Expr\ClassConstFetch || $n instanceof Expr\Instanceof_ || $n instanceof Stmt\Catch_
-                || ($n instanceof Stmt\Class_ && $n->extends !== null));
+                || ($n instanceof Stmt\Class_ && $n->extends !== null) || $n instanceof String_);
             foreach ($nodes as $node) {
+                if ($node instanceof String_) {
+                    $class = ltrim($node->value, '\\');
+                    if ($class !== $own && preg_match('/^[A-Za-z_]\w*(\\\\[A-Za-z_]\w*)+$/', $class) === 1) {
+                        $references[$class] = true;
+                    }
+
+                    continue;
+                }
                 $names = match (true) {
                     $node instanceof Stmt\Catch_ => $node->types,
                     $node instanceof Stmt\Class_ => [$node->extends],
@@ -2586,7 +2738,7 @@ if (isset($options['help'])) {
         . "  --hide-unused    detect unused code and drop it from the lists and counts (wins over --no-unused)\n"
         . "  --skip-ui-definitions  also skip form field definitions (buildForm, add*Field without logic), form expander plugins and Table::configure()\n"
         . "  --show-skipped   list the skipped methods (by default only the counts are printed)\n"
-        . "  --why=FQCN       print the call paths from entry points to the untested methods of FQCN to stderr (use / instead of \\ when running via docker/sdk)\n"
+        . "  --why=FQCN       print the call paths from entry points to the untested methods of FQCN after the summary, on stderr with --json (use / instead of \\ when running via docker/sdk)\n"
         . "  --root=DIR       analyse another project dir (its src/<Org> dirs are autoloaded, vendor/ stays this project's)\n"
         . "  --limit=N        findings per section in the summary (default " . COVERAGE_GAPS_DEFAULT_LIMIT . ", 0 prints the counts only)\n"
         . "  --section=NAME   print only these sections (comma-separated): " . implode(', ', COVERAGE_GAPS_SECTIONS) . "\n"
@@ -2701,20 +2853,22 @@ $testedKeys = [];
 $notProvenKeys = [];
 foreach ($seeds as $seed) {
     $markers = $analyzer->testSeedMarkers($seed);
-    if (!$markers['blockFactories'] && $markers['blockFactoryMethods'] === [] && $markers['blockClasses'] === [] && $markers['notProven'] === []) {
+    if (!$markers['blockFactories'] && $markers['blockFactoryMethods'] === [] && $markers['blockClasses'] === [] && $markers['blockMethods'] === [] && $markers['notProven'] === []) {
         $cleanSeeds[] = $seed;
 
         continue;
     }
     $blockedClasses = array_flip($markers['blockClasses']);
     $blockedFactoryMethods = array_flip($markers['blockFactoryMethods']);
-    $reached = $analyzer->reachable([$seed], static function (array $node) use ($markers, $blockedClasses, $blockedFactoryMethods): bool {
+    $blockedMethods = array_flip($markers['blockMethods']);
+    $reached = $analyzer->reachable([$seed], static function (array $node) use ($markers, $blockedClasses, $blockedFactoryMethods, $blockedMethods): bool {
         [$runtime, $declaring, $method] = $node;
         $runtime = Kernel::base($runtime);
         $isFactory = str_ends_with($runtime, 'Factory');
 
         return ($isFactory && ($markers['blockFactories'] || isset($blockedFactoryMethods[$method])))
-            || isset($blockedClasses[$runtime]) || isset($blockedClasses[$declaring]);
+            || isset($blockedClasses[$runtime]) || isset($blockedClasses[$declaring])
+            || isset($blockedMethods["$runtime::$method"]) || isset($blockedMethods["$declaring::$method"]);
     });
     if ($markers['notProven'] === []) {
         $testedKeys += $reached;
@@ -2932,6 +3086,8 @@ if (isset($options['why']) && !isset(array_column($classes, null, 'class')[$opti
 }
 
 // Entry points: build a module-restricted graph from Facade/Client/Service/Plugin/Controller/Console entries.
+// --why text: printed after the summary on stdout, or on stderr with --json (stdout holds only the JSON report).
+$whyText = '';
 $entriesByClass = [];
 $unitTestSuggestions = [];
 $entryKeys = [];
@@ -3053,19 +3209,19 @@ if (!isset($options['no-entries']) && $gaps !== []) {
         }
 
         if (($options['why'] ?? null) === $gap['class']) {
-            fwrite(STDERR, sprintf("\n--why %s: %d graph nodes of this class, %d entry points\n", $gap['class'], count(array_filter(array_keys($visited), static fn ($k) => $visited[$k] === null)), count($found)));
+            $whyText .= sprintf("\n--why %s: %d graph nodes of this class, %d entry points\n", $gap['class'], count(array_filter(array_keys($visited), static fn ($k) => $visited[$k] === null)), count($found));
             foreach (array_keys($found) as $entry) {
                 $path = [];
                 for ($key = $entry; $key !== null; $key = $visited[$key]) {
                     $path[] = $report->nodeLabel($key);
                 }
-                fwrite(STDERR, '  ' . implode("\n    → ", $path) . "\n");
+                $whyText .= '  ' . implode("\n    → ", $path) . "\n";
             }
         }
     }
 }
 if (isset($options['why']) && !in_array($options['why'], array_column($gaps, 'class'), true)) {
-    fwrite(STDERR, "\n--why {$options['why']}: every counted method of this class is reached by a test or skipped\n");
+    $whyText .= "\n--why {$options['why']}: every counted method of this class is reached by a test or skipped\n";
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -3159,6 +3315,7 @@ file_put_contents($reportFile, json_encode($result, JSON_PRETTY_PRINT | JSON_UNE
 
 if (isset($options['json'])) {
     echo json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+    fwrite(STDERR, $whyText);
     exit($exitCode);
 }
 
@@ -3249,7 +3406,7 @@ $testVia = static function (array $gap) use ($report, $analyzer, $entriesByClass
     }
     $entries = $entriesByClass[$gap['class']] ?? [];
     if ($entries === []) {
-        return 'no entry point found (dead code or wired dynamically)';
+        return 'no entry point found: only core code or a dynamic call runs it; test it through that caller';
     }
     $labels = [];
     foreach ($entries as $entry) {
@@ -3359,4 +3516,5 @@ if (isset($options['show-skipped']) && $skipped !== []) {
     }
     $printSection('skipped', sprintf('Skipped methods: %d', array_sum(array_map('count', $skipped))), $lines);
 }
+echo $whyText;
 exit($exitCode);

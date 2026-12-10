@@ -134,7 +134,7 @@ If the capability tools are not available, read [references/capability-fallback.
    SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline php $UP/check-config-constants.php --baseline || true
    SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline php $UP/check-dead-overrides.php snapshot
    SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline php $UP/twig-shadow-map.php snapshot
-   SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline php $UP/run-tools.php baseline phpstan sniffer tests --tests-args=--no-exit
+   SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline php $UP/run-tools.php baseline codecept-build phpstan sniffer tests --tests-args=--no-exit
    SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline SPRYKER_BACKOFFICE_USER=<user> SPRYKER_BACKOFFICE_PASSWORD=<password> php $UP/backoffice-smoke.php --url <zed base url> --baseline
    ```
    Pass `--env NAME=VALUE` to `run-tools.php` for each environment variable the developer sets for

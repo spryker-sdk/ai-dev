@@ -49,7 +49,8 @@ To resolve calls, the analyser infers types:
 | Properties without a known value | Declared or `@var` type; `XInterface` resolves to `X` in the same module, project first |
 | `foreach`, `catch (X $e)`, local variables | Tracked within the method |
 | `$this->stub->call('/module/gateway/action')` | Resolved to `GatewayController::actionAction()` in Zed |
-| `create(XForm::class)` | Edges to the form's `buildForm()`, `configureOptions()`, … |
+| `create(XForm::class)`, `$builder->add('field', XForm::class)` | Edges to the form's `buildForm()`, `configureOptions()`, …; a class name string works like `XForm::class` |
+| `createPartialMock(X::class, [...])`, `getMockBuilder(X::class)->onlyMethods([...])->getMock()` (in a test) | `X`: the methods that the mock does not replace run their real code |
 | `parent::m()`, `self::m()`, `static::m()`, `$this->m()` | Resolved against the runtime class, so template methods in an abstract parent reach the subclass implementation |
 
 ## Mocks and skips
@@ -60,9 +61,10 @@ class. These calls change what the seed proves:
 | Call in the test | Effect |
 |---|---|
 | `markTestSkipped()` or `markTestIncomplete()` as a statement of the method body | The statements after it are ignored |
-| `setFactory(...)` | Factory methods of the test module and the classes they return count as not reached from this seed |
+| `setFactory(...)` with a value that is not a real factory | Factory methods of the test module and the classes they return count as not reached from this seed. A real factory is `new XFactory()` of a project or core class, a local variable that is only assigned one, or `$this->tester->getFactory()` |
 | `mockFactoryMethod('createX', ...)` | `createX()` of any factory and the classes it returns count as not reached from this seed |
-| `createMock(X::class)`, `createStub()`, `createPartialMock()`, `createConfiguredMock()`, `createTestProxy()`, `getMockBuilder()`, `getMockForAbstractClass()`, Codeception `Stub::make*()` / `construct*()`, for a project class `X` | `X` (for `XInterface`: also `X`) counts as not reached from this seed |
+| `createMock(X::class)`, `createStub()`, `createConfiguredMock()`, `createTestProxy()`, `getMockBuilder()`, `getMockForAbstractClass()`, Codeception `Stub::make*()` / `construct*()`, for a project class `X` | `X` (for `XInterface`: also `X`) counts as not reached from this seed |
+| A partial mock of `X`: `createPartialMock(X::class, ['a'])` or `getMockBuilder(X::class)` with `onlyMethods(['a'])` or `setMethods(['a'])`, with a literal list | Only `X::a()` counts as not reached. When `a` is a kernel getter (`getFactory()`, `getFacade()`, ...), the object the real getter returns and, for a factory, the classes it creates count as not reached |
 | `markTestSkipped()` or `markTestIncomplete()` inside a condition | The seed proves nothing: what it reaches is "reachable, not proven" |
 | `setDependency(KEY, value)` where the value is not `new X()` or an array of `new X()` | The seed proves nothing: what it reaches is "reachable, not proven" |
 | `mockFactoryMethod($name, ...)` with a name that is not a string literal | The seed proves nothing: what it reaches is "reachable, not proven" |
@@ -175,6 +177,6 @@ A method is **live** when it is reachable from one of these roots:
   `hasName`).
 
 A class is unused as a whole when nothing in production code references it. References are `new X`, `X::m()`,
-`X::class`, `instanceof X`, `catch (X)` and `extends X`, searched in the project dirs, `config/` and `public/`. Classes
+`X::class`, `instanceof X`, `catch (X)`, `extends X` and a string that is the fully qualified class name, searched in the project dirs, `config/` and `public/`. Classes
 the kernel resolves by naming convention are never reported as unreferenced: `<Module>Facade`, `Client`, `Service`,
 `Repository`, `EntityManager`, `QueryContainer`, `Config` and controllers.

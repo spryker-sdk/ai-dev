@@ -39,7 +39,7 @@ detector re-run that reopens a lane reopens its task. `TaskList` survives compac
 `Base directory for this skill:` when this skill loaded — that line is correct for every install. `$UP` below stands for
 whichever resolves — substitute it inline as a literal path; never set a shell variable and never
 `cd`, both prompt on every call. Run them from the project root: they write every snapshot and report
-into `<project>/.spryker-upgrade/state/`, created self-gitignoring. The twenty-three scripts are listed in
+into `<project>/.spryker-upgrade/state/`, created self-gitignoring. The scripts are listed in
 `README.md` next to this skill; your job is to run the phases in order, do the semantic resolution
 work, and stop at the gates that belong to the developer.
 
@@ -47,7 +47,7 @@ work, and stop at the gates that belong to the developer.
 the code does. Allowed: the license header, docblock tags, `{@inheritDoc}`, Spryker `Specification:`
 blocks, and an `upgrade-debt:` docblock on a temporary shim. `check-added-comments.php` — which also
 reports added `phpcs:ignore`, `@phpstan-ignore` and similar as `suppression` — must exit 0 at the end
-of every lane and in Phase 7. Vendor comments copied into a project override count as added (Lane 2).
+of every lane and in Phase 7.
 
 ## Scope: an upgrade updates only what the project already has
 
@@ -70,9 +70,9 @@ When a vendor change breaks existing behaviour and the only visible fix adopts s
 (phpcs/phpstan per lane), `spryker-runtime` / `boot-and-verify` (booting and exercising the app), and
 the `spryker-verifier` agent (Phase 6.5 visual and login-gated checks).
 
-**Environment.** In most Spryker projects `docker/` is a git submodule, and an uninitialised one
-looks exactly like an absent one: never call the environment unavailable before `git submodule
-status`, `git submodule update --init --depth 1 docker` and `docker info`. Run composer, PHPStan, the
+**Environment.** `docker/` is a clone pinned by `.git.docker` or a git submodule; a missing one is not
+an unavailable environment: run `php $UP/check-tooling-alignment.php --docker-checkout` and `docker
+info` first. Run composer, PHPStan, the
 sniffer and the tests in the container (`script -q /dev/null docker/sdk cli <cmd>`); the detector
 scripts run on host PHP, `coverage-gaps.php` (Phase 0.5) in the container. Never modify `vendor/`. Read
 [references/environment.md](references/environment.md) before the first boot in Phase 0, in Phase
@@ -101,12 +101,12 @@ When something turns up, read the section for its area (the headings name the ar
 
 1. `git status` must be clean; create branch `upgrade/<target-release>`.
 2. Before any edit, record the diff base: `php $UP/check-added-comments.php --record-base`.
-3. **Boot the pre-upgrade environment** with `docker/sdk up -t --build --assets --data`
-   ([references/environment.md](references/environment.md)); every baseline below and the Phase 0.5
+3. **Boot the pre-upgrade environment** with `docker/sdk up -t --build --assets --data`, after § Before
+   the Phase 0 boot of [references/environment.md](references/environment.md); every baseline below and the Phase 0.5
    tests run in it. The boot runs `composer install` in the container when `vendor/` is absent;
    otherwise run `script -q /dev/null docker/sdk cli composer install`.
-4. Confirm `vendor/autoload.php` resolves a core class — snapshots taken against an incomplete vendor
-   tree silently under-record. Then the detector baselines:
+4. `php $UP/check-platform-alignment.php --vendor` exits 0 (else `composer install` in the container):
+   snapshots taken against a stale `vendor/` are wrong. Then the detector baselines:
    ```bash
    php $UP/run-detectors.php phase0             # exit 1 = findings: the Phase 0 baseline, not a stop
    php $YI/yves-integration-scan.php snapshot  # storefront widgets the project already does not render (Phase 6.1)
@@ -123,7 +123,7 @@ When something turns up, read the section for its area (the headings name the ar
    each VENDOR_CLASS_REPLACED entry (`check-vendor-class-replacement.php`) gets a decision here.
 6. **Static baselines** (record, don't fix):
    ```bash
-   php $UP/run-tools.php baseline phpstan sniffer evaluator
+   php $UP/run-tools.php baseline codecept-build phpstan sniffer evaluator
    ```
    When the printed sniffer entry point is wrong, run it again with `--sniffer "<command>" --force`.
 7. **Baseline test run** — projects routinely start with red tests, often because of their own
@@ -169,10 +169,8 @@ script -q /dev/null docker/sdk cli php .spryker-upgrade/coverage-gaps/coverage-g
 The first line is the verdict with the counts, then at most 8 lines per section. In a `more` line,
 `php $UP/coverage-gaps/coverage-gaps.php` stands for the container command above. Flags: `--help`.
 Exit 0: each core-extended class has a tested method. Exit 1: core-extended classes have no test.
-Exit 3 has priority over exit 1: the verdict line and the core-extended section still count and list
-the core-extended classes without a test; handle them as for exit 1. Exit 3: the classes under "Could
-not analyse" did not load; they are pre-existing breaks (Phase 0 step 5) and the counts leave them
-out. Exit 2 or another code: it did not run; stderr names the cause (`nikic/php-parser` ^5:
+Exit 3: the classes under "Could not analyse" did not load; they are pre-existing breaks (Phase 0
+step 5). Exit 3 wins over exit 1: handle the core-extended classes it still lists as for exit 1. Exit 2 or another code: it did not run; stderr names the cause (`nikic/php-parser` ^5:
 `scripts/coverage-gaps/coverage-gaps.md`); fix it, run it again.
 
 The end of each finding line says what to do ([scripts/coverage-gaps/coverage-gaps.md](scripts/coverage-gaps/coverage-gaps.md) § Output); log `delete instead of testing` methods as dead code in `findings.md`.
@@ -205,7 +203,7 @@ every later phase — Phase 0's red tests, the Back Office crawl baseline, the v
 state; `composer.json` records the intent. The two diverge routinely: loose constraints, modules bumped since the feature was pinned.
 
 ```bash
-php -r '$l=json_decode(file_get_contents("composer.lock"),true); foreach($l["packages"] as $p) { if (str_starts_with($p["name"],"spryker-feature/")) { echo $p["name"]," ",$p["version"],PHP_EOL; } }'
+php -r '$l=json_decode(file_get_contents("composer.lock"),true); foreach(array_merge($l["packages"],$l["packages-dev"]??[]) as $p) { if (str_starts_with($p["name"],"spryker-feature/")) { echo $p["name"]," ",$p["version"],PHP_EOL; } }'
 grep '"spryker-feature/' composer.json    # the intent, for comparison only
 ```
 
@@ -214,14 +212,12 @@ grep '"spryker-feature/' composer.json    # the intent, for comparison only
    `dev-*` — a divergence to state, never a version to infer from) and every feature present in one
    file only (matrix row 38: a lock too stale to trust). *Failure signature:* a target chosen from a
    `^x.y` constraint, so the report's "current" release is not the one the lock installed.
-2. Find newer releases (`composer show -a spryker-feature/spryker-core | grep versions`) and ask with
+2. A target the developer already named is the target: do not ask. Otherwise find newer releases
+   (`composer show -a spryker-feature/spryker-core | grep versions`) and ask with
    a structured question — never pick silently: **next release group (recommended)** — the smallest
    reviewable step, repeating the skill per release — or **latest release**, one big jump.
-3. **Read the security release notes** that Spryker published after the starting release
-   (https://docs.spryker.com/docs/about/all/releases/security-releases/). Per issue, add one row to
-   `.spryker-upgrade/state/security-fixes.md`: `| <issue> | <affected modules: fixed version> |
-   <extra steps> | <status> |`. Extra steps are all actions in the note's fix section other than the
-   module update. Offline: say so, and the reports say that the security fixes are not checked.
+3. **Record the security releases** after the installed release up to the target, and save the old
+   vendor packages: [references/security-fixes.md](references/security-fixes.md) § Phase 1.
 
 ## Phase 1.2 — Tooling, Docker SDK and deploy files
 
@@ -235,8 +231,8 @@ the target release**, each as its own commit, following
 
 Its § Phase 1.2 — the steps in order lists the four steps; its numbered sections hold the detail.
 
-If the new tools cannot resolve against the pre-upgrade modules, the tooling step and the image tag
-defer until right after Phase 2 (the reference's § When the new tools cannot resolve against the old code).
+If the new tools cannot resolve or run against the pre-upgrade modules, or move a runtime package
+across a major, the tooling step (and an image tag the old lock cannot install on) defers until right after Phase 2 (the reference's § When the new tools cannot resolve against the old code).
 
 ## Phase 1.5 — Constraint style (before the release-group update)
 
@@ -254,10 +250,9 @@ php $UP/unpin-feature-driven-modules.php --match=<substr,substr>
 php $UP/resolve-constraints.php --max-rounds=8
 ```
 
-`resolve-constraints.php` runs composer on the host with `--ignore-platform-reqs` only to discover
-constraints. When it is done, keep its `composer.json` edits and discard the rest: restore
-`composer.lock` (`git checkout -- composer.lock`), then `vendor/` (`script -q /dev/null docker/sdk
-cli composer install`). Phase 2's full update in the container is the authoritative resolution. The
+`resolve-constraints.php` runs `composer update --dry-run` on the host only to discover constraints;
+it changes `composer.json` alone. After another composer run, restore `composer.lock` and `vendor/`
+as [references/constraints.md](references/constraints.md) § Restore says. Phase 2's full update in the container is the authoritative resolution. The
 resolver's major-crossing list is the Lane 0 worklist. UNRESOLVED entries — an eco package pinning
 an old core major, a security advisory — go to the developer, never around them: never disable
 advisory blocking, and never drop a package to make the tree resolve (Lane 5).
@@ -271,8 +266,8 @@ advisory blocking, and never drop a package to make the tree resolve (Lane 5).
    (matrix #35), and it leaves the tooling behind. Phase 1.2's constraints say where tooling may move.
 3. On resolution failure read `composer why-not`, adjust the blocking constraint, retry. Never
    `--ignore-platform-reqs`. Record every constraint the resolver changed — the diff is reviewed.
-4. A tooling step Phase 1.2 deferred runs now, as its own commit, re-baselined before Phase 3.
-5. When `security-fixes.md` has rows, do [references/security-fixes.md](references/security-fixes.md) § Phase 2 — check against composer.lock.
+4. A tooling step Phase 1.2 deferred runs now, as its own commit, re-baselined before Phase 3. Fix a fatal that stops a re-take first (verification.md § Phase 5 — the rules).
+5. Do [references/security-fixes.md](references/security-fixes.md) § Phase 2 — check against composer.lock.
 
 ## Phase 3 — Detection (run all, collect before resolving)
 
@@ -319,12 +314,13 @@ unilaterally. The analysis and the drop procedure are in [references/lanes.md](r
 
 ## Phase 4.9 — Boot the upgraded environment (always attempted)
 
+Before the boot, do [references/lanes.md](references/lanes.md) § Application containers and the install recipe.
 Boot the upgraded code as in [references/environment.md](references/environment.md)
 (`docker/sdk boot deploy.dev.yml`, then `docker/sdk up -t --build --assets --data`), with the Docker SDK
 on the Phase 1.2 version and the same topology as the Phase 0 baseline. As soon as the stack is up,
 run the Back Office crawl (Phase 6.5 command): a vendor-to-vendor conflict breaks many pages at once,
 and this is the cheapest point to find it. "Could not boot" is only acceptable
-after `git submodule status` and `docker info` have been shown; then record which checks it costs.
+after `check-tooling-alignment.php --docker-checkout` and `docker info` have been shown; then record which checks it costs.
 **Publish check:** re-run the Phase 0 counts command with `--snapshot after`, then `--compare before after`.
 `--snapshot` exits 1 (`REFUSED`) while a queue holds messages (a `*.error` queue only gets a NOTE; never purge a queue),
 `--compare` when the `data/import` or store inputs changed: let the workers finish or fix, repeat. Compare exit 1 is upgrade damage (a lost publisher, plugin or subscriber): trace each table per
@@ -340,7 +336,7 @@ script -q /dev/null docker/sdk cli vendor/bin/console navigation:build-cache
 php $UP/run-tools.php verify evaluator phpstan sniffer
 php $UP/run-tools.php verify codecept-build tests --tests-args="-x Acceptance"
 php $UP/compare-tool-runs.php verify   # exit 1 = new findings or failing tests against the baselines
-script -q /dev/null docker/sdk cli npm run yves
+script -q /dev/null docker/sdk cli npm run yves   # only when the project runs Yves
 php $UP/check-tooling-alignment.php --reference .spryker-upgrade/state/reference
 ```
 
@@ -397,7 +393,7 @@ Read [references/performance.md](references/performance.md) on entry: § Phase 6
 
 ## Phase 6.5 — Back Office crawl and browser verification gate
 
-Read [references/verification.md](references/verification.md) § Phase 6.5 — the two parts on entry, and do both parts in order: the crawl of the whole Back Office, then the `spryker-verifier` agent.
+Read [references/verification.md](references/verification.md) § Phase 6.5 — the two parts on entry, and do both parts in order: the crawl of the whole Back Office, then the `spryker-verifier` agent with the report path that part names.
 
 ## Phase 6.8 — Release steps verification
 
@@ -420,7 +416,7 @@ write two reports:
 
 Write both reports by the writing rules in
 [references/handover-report.md](references/handover-report.md) § Writing rules. Then
-`php $UP/check-upgrade-report.php developer|handover <file>` must exit 0.
+`php $UP/check-upgrade-report.php developer|handover <file>` must exit 0, or 3: then tell the developer each open item it lists.
 
 Deliver two pull requests: the tests pull request first, the upgrade pull request built on it — or the
 upgrade pull request alone when there were no new tests. One upgrade pull request per release group.

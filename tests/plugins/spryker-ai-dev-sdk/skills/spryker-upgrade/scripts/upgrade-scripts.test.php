@@ -247,6 +247,67 @@ check('comments CLI: --base HEAD with nothing added -> exit 0', $cleanCode === 0
 [$badBaseCode] = run_script('check-added-comments.php', ['--base', 'no-such-ref'], $project, $projectState);
 check('comments CLI: unknown base ref -> exit 2', $badBaseCode === 2);
 
+// --- check-added-comments: tests/ in scope, pre-existing comments on changed lines ---
+check('comments scope: tests php in scope, generated test code skipped', ac_in_scope('tests/PyzTest/Zed/Foo/Business/FooFacadeTest.php') === 'php'
+    && ac_in_scope('tests/PyzTest/Zed/Foo/_support/_generated/FooTesterActions.php') === null && ac_in_scope('tests/_output/x.php') === null);
+check('comments diff: base path of a renamed file parsed', ac_parse_base_paths("diff --git a/src/Old.php b/src/New.php\n--- a/src/Old.php\n+++ b/src/New.php\n@@ -1 +1 @@\n-a\n+b\n") === ['src/New.php' => 'src/Old.php']);
+$acCurrent = [3 => ['text' => 'phpcs:ignore', 'kind' => 'suppression'], 7 => ['text' => 'phpcs:ignore', 'kind' => 'suppression'], 9 => ['text' => 'old note', 'kind' => 'line']];
+check('comments: a comment text the base holds once excuses one added line only', array_keys(ac_added_comment_lines($acCurrent, [3, 7], [5 => ['text' => 'phpcs:ignore', 'kind' => 'suppression']])) === [7]);
+check('comments: a base comment that an unchanged line keeps excuses no added line', array_keys(ac_added_comment_lines($acCurrent, [3], [5 => ['text' => 'phpcs:ignore', 'kind' => 'suppression']])) === [3]);
+$acProject = $tmp . '/project-comments-base';
+$acState = $acProject . '/.spryker-upgrade/state';
+write_file($acProject . '/composer.json', "{}\n");
+write_file($acProject . '/.gitignore', ".spryker-upgrade/\n");
+write_file($acProject . '/src/Pyz/Zed/Search/SearchDependencyProvider.php', "<?php\n\nclass SearchDependencyProvider\n{\n    protected function getPlugins(\$container): array // phpcs:ignore\n    {\n        return [];\n    }\n}\n");
+write_file($acProject . '/tests/PyzTest/Zed/Foo/Business/FooFacadeTest.php', "<?php\n\nclass FooFacadeTest\n{\n}\n");
+git($acProject, 'init', '-q');
+git($acProject, 'add', '-A');
+git($acProject, 'commit', '-q', '-m', 'base');
+run_script('check-added-comments.php', ['--record-base'], $acProject, $acState);
+write_file($acProject . '/src/Pyz/Zed/Search/SearchDependencyProvider.php', "<?php\n\nclass SearchDependencyProvider\n{\n    protected function getPlugins(\$container): iterable // phpcs:ignore\n    {\n        return [];\n    }\n\n    protected function getOther(\$container): array // phpcs:ignore\n    {\n        return [];\n    }\n}\n");
+write_file($acProject . '/tests/PyzTest/Zed/Foo/Business/FooFacadeTest.php', "<?php\n\nclass FooFacadeTest\n{\n    public function testRead(): void\n    {\n        // arrange the data\n    }\n}\n");
+write_file($acProject . '/tests/PyzTest/Zed/Foo/_support/_generated/FooTesterActions.php', "<?php\n// generated note\n");
+[$acCode] = run_script('check-added-comments.php', [], $acProject, $acState);
+$acFound = array_map(static fn(array $f): string => $f['file'] . ':' . $f['line'], read_json($acState . '/added-comments-report.json')['findings'] ?? []);
+check('comments CLI: a pre-existing suppression on a changed line is not reported', !in_array('src/Pyz/Zed/Search/SearchDependencyProvider.php:5', $acFound, true));
+check('comments CLI: a new suppression with the same text is reported', in_array('src/Pyz/Zed/Search/SearchDependencyProvider.php:10', $acFound, true));
+check('comments CLI: a comment added to a test is reported, generated test code is not', in_array('tests/PyzTest/Zed/Foo/Business/FooFacadeTest.php:7', $acFound, true) && count($acFound) === 2 && $acCode === 1);
+
+// --- twig-shadow-map: ported, resolved and skipped files ---
+$tsm = $tmp . '/twig-shadow';
+$tsmState = $tsm . '/.state';
+$tsmYvesVendor = $tsm . '/vendor/spryker-shop/shop-ui/src/SprykerShop/Yves/ShopUi/Theme/default/components/molecules';
+$tsmYvesProject = $tsm . '/src/Pyz/Yves/ShopUi/Theme/default/components/molecules';
+$tsmZedVendor = $tsm . '/vendor/spryker/gui/src/Spryker/Zed/Gui/Presentation/Layout/layout.twig';
+$tsmZedProject = $tsm . '/src/Pyz/Zed/Gui/Presentation/Layout/layout.twig';
+write_file($tsm . '/composer.json', "{}\n");
+write_file($tsmYvesVendor . '/a/a.twig', "<div class=\"a\">\n    <span>\n    {{ title }}\n</div>\n");
+write_file($tsmYvesProject . '/a/a.twig', "<div class=\"a project\">\n    <span>\n    {{ title }}\n</div>\n");
+write_file($tsmYvesVendor . '/b/b.twig', "<div class=\"b\">\n    {{ title }}\n</div>\n");
+write_file($tsmYvesProject . '/b/b.twig', "<div class=\"b project\">\n    {{ title }}\n</div>\n");
+write_file($tsmZedVendor, "<main>\n    {% block content %}{% endblock %}\n</main>\n");
+write_file($tsmZedProject, "<main class=\"project\">\n    {% block content %}{% endblock %}\n</main>\n");
+[$tsmSnapCode] = run_script('twig-shadow-map.php', ['snapshot'], $tsm, $tsmState);
+write_file($tsmYvesVendor . '/a/a.twig', "<div class=\"a\">\n    <span>\n    {{ title | trans }}\n</div>\n");
+write_file($tsmYvesProject . '/a/a.twig', "<div class=\"a project\">\n    <span>\n    {{ title | trans }}\n</div>\n");
+write_file($tsmYvesVendor . '/b/b.twig', "<div class=\"b\">\n    {{ title | trans }}\n</div>\n");
+write_file($tsmZedVendor, "<main>\n    {% block content %}{% endblock %}\n    {% block footer %}{% endblock %}\n</main>\n");
+[$tsmCode, $tsmOut] = run_script('twig-shadow-map.php', ['diff'], $tsm, $tsmState);
+check('twig-shadow-map: a project file that holds the vendor change is PORTED, the others stay conflicts', $tsmSnapCode === 0 && $tsmCode === 1
+    && str_contains($tsmOut, 'VENDOR_FILE_CHANGED 2') && str_contains($tsmOut, 'PORTED 1') && !str_contains($tsmOut, 'molecules/a/a.twig vendor'));
+[$tsmUnknownCode] = run_script('twig-shadow-map.php', ['resolve', 'src/Pyz/Zed/Gui/Presentation/Layout/none.twig', '--reason', 'x'], $tsm, $tsmState);
+[$tsmNoReasonCode] = run_script('twig-shadow-map.php', ['resolve', 'src/Pyz/Zed/Gui/Presentation/Layout/layout.twig'], $tsm, $tsmState);
+check('twig-shadow-map: resolve of a file not in the snapshot or without a reason -> exit 2', $tsmUnknownCode === 2 && $tsmNoReasonCode === 2);
+run_script('twig-shadow-map.php', ['resolve', 'src/Pyz/Zed/Gui/Presentation/Layout/layout.twig', '--reason', 'footer block added by hand'], $tsm, $tsmState);
+[$tsmBadAppCode] = run_script('twig-shadow-map.php', ['skip-app', 'Glue', '--reason', 'x'], $tsm, $tsmState);
+run_script('twig-shadow-map.php', ['skip-app', 'Yves', '--reason', 'the project runs no storefront'], $tsm, $tsmState);
+[$tsmSettledCode, $tsmSettledOut] = run_script('twig-shadow-map.php', ['diff'], $tsm, $tsmState);
+check('twig-shadow-map: a resolved file and a skipped application leave no conflict -> exit 0', $tsmBadAppCode === 2 && $tsmSettledCode === 0
+    && str_contains($tsmSettledOut, 'RESOLVED 1') && str_contains($tsmSettledOut, 'SKIPPED 2') && str_contains($tsmSettledOut, 'Skipped applications (skip-app): Yves'));
+write_file($tsmZedVendor, "<main>\n    {% block content %}{% endblock %}\n    {% block footer %}{% endblock %}\n    {% block scripts %}{% endblock %}\n</main>\n");
+[$tsmReopenCode] = run_script('twig-shadow-map.php', ['diff'], $tsm, $tsmState);
+check('twig-shadow-map: a resolved file whose vendor file changed again is a conflict again', $tsmReopenCode === 1);
+
 // --- check-tooling-alignment ---
 $yaml = "version: '0.1'\nimage:\n    tag: spryker/php:8.3 # pinned\n    environment:\n        SPRYKER_X: 1\nservices:\n    database:\n        engine: postgres\n        version: '17'\n    search:\n        engine: opensearch\n        version: 2.x\n";
 $scalars = ta_yaml_scalars($yaml);
@@ -302,6 +363,89 @@ copy($reference . '/deploy.dev.yml', $tooling . '/deploy.dev.yml');
 check('tooling: exit 0 when aligned (project-only and missing-in-project packages allowed)', $alignedCode === 0);
 [$noRefCode] = run_script('check-tooling-alignment.php', [], $tooling, $toolingState);
 check('tooling: missing --reference -> exit 2', $noRefCode === 2);
+
+// --- check-tooling-alignment: Docker SDK pins, deploy files, frontend, moved packages ---
+$sdkOrigin = $tmp . '/docker-sdk-origin';
+write_file($sdkOrigin . '/sdk', "1\n");
+git($sdkOrigin, 'init', '-q');
+git($sdkOrigin, 'add', '-A');
+git($sdkOrigin, 'commit', '-q', '-m', 'one');
+git($sdkOrigin, 'tag', '-a', '1.66.0', '-m', 'release');
+$sdkHashA = git($sdkOrigin, 'rev-parse', 'HEAD');
+write_file($sdkOrigin . '/sdk', "2\n");
+git($sdkOrigin, 'commit', '-q', '-am', 'two');
+git($sdkOrigin, 'tag', '1.70.0');
+$sdkHashB = git($sdkOrigin, 'rev-parse', 'HEAD');
+$pins = $tmp . '/pins';
+write_file($pins . '/composer.json', "{}\n");
+mkdir($pins . '/src/Pyz', 0777, true);
+git($tmp, 'clone', '-q', $sdkOrigin, $pins . '/docker');
+git($pins . '/docker', 'checkout', '-q', $sdkHashA);
+check('tooling pins: a commit hash and the tag of that commit are the same (docker/ checkout)', ta_pin_status($pins, $sdkHashA, '1.66.0') === 'same');
+check('tooling pins: a short hash of another commit differs from the tag', ta_pin_status($pins, substr($sdkHashB, 0, 7), '1.66.0') === 'differs');
+git($pins . '/docker', 'tag', '-d', '1.70.0');
+check('tooling pins: a tag missing in docker/ resolves with git ls-remote on its origin', ta_pin_status($pins, $sdkHashB, '1.70.0') === 'same');
+git($pins . '/docker', 'remote', 'set-url', 'origin', $tmp . '/no-such-remote');
+check('tooling pins: a tag that resolves nowhere -> unknown, and unknown fails', ta_pin_status($pins, $sdkHashB, '1.70.0') === 'unknown' && ta_is_failing(['group' => 'docker-sdk', 'item' => '.git.docker', 'project' => $sdkHashB, 'reference' => '1.70.0', 'status' => 'unknown']));
+git($pins . '/docker', 'remote', 'set-url', 'origin', $sdkOrigin);
+check('tooling pins: a hash and its prefix are the same, two tag names differ', ta_pin_status($pins, $sdkHashA, substr($sdkHashA, 0, 7)) === 'same' && ta_pin_status($pins, '1.66.0', '1.70.0') === 'differs');
+
+[$noPinCode, $noPinOut] = run_script('check-tooling-alignment.php', ['--docker-checkout'], $pins, $pins . '/.state');
+check('tooling --docker-checkout: nothing pinned -> OK, exit 0', $noPinCode === 0 && str_contains($noPinOut, 'nothing is pinned'));
+write_file($pins . '/.git.docker', "1.66.0\n");
+[$atPinCode, $atPinOut] = run_script('check-tooling-alignment.php', ['--docker-checkout'], $pins, $pins . '/.state');
+check('tooling --docker-checkout: docker/ at the pinned tag -> OK, exit 0', $atPinCode === 0 && str_contains($atPinOut, '--docker-checkout: OK docker/ is at'));
+git($pins . '/docker', 'checkout', '-q', $sdkHashB);
+[$offPinCode, $offPinOut] = run_script('check-tooling-alignment.php', ['--docker-checkout'], $pins, $pins . '/.state');
+check('tooling --docker-checkout: docker/ at another commit -> FOUND with the checkout command, exit 1', $offPinCode === 1 && str_contains($offPinOut, '--docker-checkout: FOUND docker/ is at') && str_contains($offPinOut, 'git -C docker checkout 1.66.0'));
+$noDocker = $tmp . '/no-docker';
+write_file($noDocker . '/composer.json', "{}\n");
+write_file($noDocker . '/.git.docker', "1.66.0\n");
+mkdir($noDocker . '/src/Pyz', 0777, true);
+[$noDockerCode, $noDockerOut] = run_script('check-tooling-alignment.php', ['--docker-checkout'], $noDocker, $noDocker . '/.state');
+check('tooling --docker-checkout: no docker/ checkout -> FOUND with the clone command, exit 1', $noDockerCode === 1 && str_contains($noDockerOut, 'docker/ is not checked out') && str_contains($noDockerOut, 'git clone '));
+
+$deployRef = $tmp . '/deploy-reference';
+write_file($deployRef . '/composer.json', "{}\n");
+write_file($deployRef . '/package.json', json_encode(['engines' => ['node' => '>=24.0.0', 'npm' => '>=10.0.0']]));
+write_file($deployRef . '/deploy.dev.yml', "image:\n    tag: spryker/php:8.5\n    node:\n        version: 24\n        npm: 10\nservices:\n    database:\n        engine: mysql\n");
+write_file($deployRef . '/deploy.prod.yml', "image:\n    tag: spryker/php:8.5\nservices:\n    database:\n        engine: postgres\n");
+$deploys = $tmp . '/deploys';
+write_file($deploys . '/composer.json', "{}\n");
+mkdir($deploys . '/src/Pyz', 0777, true);
+write_file($deploys . '/package.json', json_encode(['engines' => ['node' => '>=18.0.0', 'npm' => '>=10.0.0']]));
+copy($deployRef . '/deploy.dev.yml', $deploys . '/deploy.dev.yml');
+write_file($deploys . '/deploy.ci.yml', "image:\n    tag: spryker/php:8.4\n    node:\n        version: 18\nservices:\n    database:\n        engine: mysql\n");
+write_file($deploys . '/deploy.local.yml', "image:\n    tag: spryker/php:8.3\n");
+write_file($deploys . '/.gitignore', "/deploy.local.yml\n");
+git($deploys, 'init', '-q');
+[$deploysCode, $deploysOut] = run_script('check-tooling-alignment.php', ['--reference', $deployRef], $deploys, $deploys . '/.state');
+$deployRows = [];
+foreach (read_json($deploys . '/.state/tooling-alignment-report.json')['rows'] ?? [] as $r) {
+    $deployRows[$r['item']] = $r['status'];
+}
+check('tooling deploy: a deploy file the reference lacks is compared with the shared reference values', $deploysCode === 1 && ($deployRows['deploy.ci.yml image.tag *'] ?? '') === 'differs' && ($deployRows['deploy.ci.yml image.node.version *'] ?? '') === 'differs');
+check('tooling deploy: a key the reference deploy files disagree on -> not-compared, informational', ($deployRows['deploy.ci.yml services.database.engine'] ?? '') === 'not-compared' && !ta_is_failing(['group' => 'deploy', 'item' => 'x', 'project' => 'mysql', 'reference' => null, 'status' => 'not-compared']) && str_contains($deploysOut, 'NOT-COMPARED'));
+check('tooling deploy: a gitignored deploy file is not compared and is named', array_filter(array_keys($deployRows), static fn(string $item): bool => str_starts_with($item, 'deploy.local.yml')) === [] && str_contains($deploysOut, 'ignored by git: deploy.local.yml'));
+check('tooling deploy: Node in the deploy file and package.json engines are compared', ($deployRows['deploy.dev.yml image.node.version'] ?? '') === 'same' && ($deployRows['package.json engines.node'] ?? '') === 'differs' && ($deployRows['package.json engines.npm'] ?? '') === 'same');
+check('tooling deploy: ok rows are counted, not listed', str_contains($deploysOut, 'row(s) ok, not listed') && !str_contains($deploysOut, 'deploy.dev.yml image.tag'));
+check('tooling: behat/gherkin and spryker/testify belong to the tooling set', array_keys(ta_tooling_packages(['require-dev' => ['behat/gherkin' => '^4.18', 'spryker/testify' => '^3.67', 'spryker/kernel' => '^3.0']])) === ['behat/gherkin', 'spryker/testify']);
+
+$lockOfMoved = static fn(array $packages): string => json_encode(['packages' => array_map(
+    static fn(string $name, array $p): array => ['name' => $name, 'version' => $p[0], 'require' => array_fill_keys($p[1], '*')],
+    array_keys($packages),
+    array_values($packages)
+)]);
+$moved = $tmp . '/moved';
+write_file($moved . '/composer.json', json_encode(['require' => ['php' => '>=8.3', 'spryker/kernel' => '^3.0'], 'require-dev' => ['phpunit/phpunit' => '^12.0']]));
+mkdir($moved . '/src/Pyz', 0777, true);
+write_file($moved . '/before.lock', $lockOfMoved(['spryker/kernel' => ['3.80.0', ['symfony/uid', 'psr/log']], 'symfony/uid' => ['v6.4.0', []], 'psr/log' => ['3.0.0', []], 'phpunit/phpunit' => ['11.5.0', ['sebastian/diff']], 'sebastian/diff' => ['6.0.0', []]]));
+write_file($moved . '/composer.lock', $lockOfMoved(['spryker/kernel' => ['3.80.0', ['symfony/uid', 'psr/log']], 'symfony/uid' => ['v7.4.0', []], 'psr/log' => ['3.0.2', []], 'phpunit/phpunit' => ['12.5.0', ['sebastian/diff']], 'sebastian/diff' => ['7.0.0', []]]));
+[$movedCode, $movedOut] = run_script('check-tooling-alignment.php', ['--moved-since', $moved . '/before.lock'], $moved, $moved . '/.state');
+check('tooling --moved-since: a runtime package across a major -> FOUND, exit 1; a tool dependency is not a runtime major', $movedCode === 1 && str_contains($movedOut, 'FOUND runtime majors 1, runtime minor/patch 1, tool dependencies 1') && str_contains($movedOut, 'MAJOR symfony/uid v6.4.0 -> v7.4.0') && !str_contains($movedOut, 'MAJOR sebastian/diff'));
+write_file($moved . '/composer.lock', $lockOfMoved(['spryker/kernel' => ['3.80.0', ['symfony/uid', 'psr/log']], 'symfony/uid' => ['v6.4.0', []], 'psr/log' => ['3.0.0', []], 'phpunit/phpunit' => ['12.5.0', ['sebastian/diff']], 'sebastian/diff' => ['7.0.0', []]]));
+[$toolsOnlyCode, $toolsOnlyOut] = run_script('check-tooling-alignment.php', ['--moved-since', $moved . '/before.lock'], $moved, $moved . '/.state');
+check('tooling --moved-since: only the tools and their own dependencies moved -> OK, exit 0', $toolsOnlyCode === 0 && str_contains($toolsOnlyOut, 'OK runtime majors 0, runtime minor/patch 0, tool dependencies 1'));
 
 // --- check-baselines ---
 $baselineState = $tmp . '/baseline-state';
@@ -501,6 +645,25 @@ if (is_resource($server)) {
     proc_close($server);
 }
 
+// --- backoffice-smoke: a new table endpoint that answers 404 ---
+require_once SCRIPT_DIR . '/bootstrap.php';
+$boBaselineFile = $tmp . '/smoke-404/backoffice-smoke-baseline.json';
+$boRow = static fn(string $path, string $kind, int $status): array => ['url' => 'http://bo.local' . $path, 'status' => $status, 'kind' => $kind, 'problem' => $status === 200 ? null : 'HTTP ' . $status];
+write_file($boBaselineFile, json_encode(['results' => [$boRow('/cms-slot-gui/template-list', 'page', 200), $boRow('/cms-slot-gui/template-list/table', 'table', 200)]]));
+$boFinish = static function (array $results) use ($tmp, $boBaselineFile): array {
+    ob_start();
+    $exit = bo_finish($results, $tmp . '/smoke-404/backoffice-smoke-report.json', 'http://bo.local', false, $tmp . '/smoke-404', $boBaselineFile);
+
+    return [$exit, (string)ob_get_clean(), read_json($tmp . '/smoke-404/backoffice-smoke-report.json')];
+};
+[$bo404Exit, $bo404Out, $bo404Report] = $boFinish([$boRow('/cms-slot-gui/template-list', 'page', 200), $boRow('/cms-slot-gui/template-list/table', 'table', 200), $boRow('/cms-slot-gui/slot-list/table', 'table', 404)]);
+check('smoke: a 404 on a table endpoint not in the baseline is listed apart, not a failure', $bo404Exit === 0 && ($bo404Report['problems'] ?? -1) === 0
+    && ($bo404Report['newTableEndpointsNotFound'] ?? []) === ['http://bo.local/cms-slot-gui/slot-list/table']
+    && str_contains($bo404Out, 'new table endpoints with HTTP 404 (not counted) 1') && str_contains($bo404Out, 'route parameter'));
+[$boKnown404Exit] = $boFinish([$boRow('/cms-slot-gui/template-list', 'page', 200), $boRow('/cms-slot-gui/template-list/table', 'table', 404)]);
+[$boNew500Exit] = $boFinish([$boRow('/cms-slot-gui/template-list', 'page', 200), $boRow('/cms-slot-gui/slot-list/table', 'table', 500)]);
+check('smoke: a 404 on a baseline table endpoint and a 500 on a new one stay failures', $boKnown404Exit === 1 && $boNew500Exit === 1);
+
 // --- check-constant-overrides ---
 $constants = $tmp . '/constants';
 $constantsState = $constants . '/.state';
@@ -634,6 +797,16 @@ check('constants: interface value change reported for the implementing class and
     && ($ifChanges['Pyz\Zed\Baz\Business\BazWriter::PAGE_SIZE']['coreValueNow'] ?? '') === '30'
     && ($ifChanges['Pyz\Zed\Baz\Dependency\BazOptionsInterface::PAGE_SIZE']['coreValueBefore'] ?? '') === '20'
     && ($ifChanges['Pyz\Zed\Baz\Dependency\BazOptionsInterface::PAGE_SIZE']['sourceKind'] ?? '') === 'interface');
+
+// --- check-constant-overrides: a new overlap with the same value ---
+$vendorFooConstants = "<?php\nnamespace Spryker\\Shared\\Foo;\n\ninterface FooConstants\n{\n    public const FOO_HOST = 'FOO_HOST';\n    public const PROJECT_KEY = '%s';\n}\n";
+write_file($ifacesVendor . '/Shared/Foo/FooConstants.php', sprintf($vendorFooConstants, 'PROJECT_KEY'));
+[, $ifSameOverlapOut] = run_script('check-constant-overrides.php', [], $ifaces, $ifacesState);
+check('constants: a new overlap with the project value is reported as NEW_OVERLAP_SAME_VALUE', str_contains($ifSameOverlapOut, 'new overlaps 0, new overlaps with the same value 1')
+    && str_contains($ifSameOverlapOut, "NEW_OVERLAP_SAME_VALUE Pyz\\Shared\\Foo\\FooConstants::PROJECT_KEY: core now declares the same value 'PROJECT_KEY', no behaviour change"));
+write_file($ifacesVendor . '/Shared/Foo/FooConstants.php', sprintf($vendorFooConstants, 'CORE_KEY'));
+[, $ifOverlapOut] = run_script('check-constant-overrides.php', [], $ifaces, $ifacesState);
+check('constants: a new overlap with another value stays NEW_OVERLAP', str_contains($ifOverlapOut, 'new overlaps 1, new overlaps with the same value 0') && str_contains($ifOverlapOut, 'NEW_OVERLAP Pyz\\Shared\\Foo\\FooConstants::PROJECT_KEY'));
 
 // --- storage-search-counts ---
 $compareRows = array_column(ssc_compare(
@@ -775,8 +948,9 @@ check('counts CLI: changed store list -> compare refuses with exit 1', $cmpInDif
 check('counts CLI: --snapshot without a label -> exit 2', $snapNoLabel === 2);
 [$snapNoEnv] = $runCounts(['--snapshot', 'x'], ['SPRYKER_DB_HOST' => '', 'SPRYKER_DB_DATABASE' => '']);
 check('counts CLI: no Docker SDK variables and no --dsn -> exit 2', $snapNoEnv === 2);
-[$cmpMissing] = $runCounts(['--compare', 'before', 'nope']);
+[$cmpMissing, $cmpMissingOut] = $runCounts(['--compare', 'before', 'nope']);
 check('counts CLI: a missing snapshot -> exit 2', $cmpMissing === 2);
+check('counts CLI: a missing snapshot names the file sync flush and the compare in the container', str_contains($cmpMissingOut, 'mutagen sync flush --all') && str_contains($cmpMissingOut, '--compare in the container'));
 [$noMode] = $runCounts([]);
 check('counts CLI: no mode -> exit 2', $noMode === 2);
 proc_terminate($brokerServer);
@@ -1056,9 +1230,11 @@ $stubEnv = ['STUB_DIR' => $stub];
 [$rtCode, $rtOut] = run_script('run-tools.php', ['baseline', 'phpstan', 'sniffer', 'evaluator', 'codecept-build', 'tests', '--tests-args=--no-exit', '--env', 'SPRYKER_TESTING_ENABLED=1'], $runner, $runnerState, $stubEnv);
 $rtLines = explode("\n", trim($rtOut));
 check('run-tools: exit 1 when a tool did not run', $rtCode === 1);
-check('run-tools: a passing tool -> one line with exit code, result and log file', str_contains($rtLines[0] ?? '', 'phpstan') && str_contains($rtLines[0], 'exit 0') && str_contains($rtLines[0], '0 error(s)') && str_contains($rtLines[0], '.state/phpstan-baseline-run.txt'));
-check('run-tools: a failing tool -> its finding count', str_contains($rtLines[1] ?? '', 'exit 1') && str_contains($rtLines[1], '1 violation(s)') && str_contains($rtLines[1], 'sniff-baseline.txt'));
-check('run-tools: a tool that did not start -> "did not run" with the reason, no result', str_contains($rtLines[2] ?? '', 'did not run: Error response from daemon') && !str_contains($rtLines[2], 'finding'));
+check('run-tools: codecept-build runs first, the other tools in the order given', str_starts_with($rtLines[0] ?? '', 'codecept-build') && str_starts_with($rtLines[1] ?? '', 'phpstan') && str_starts_with($rtLines[4] ?? '', 'tests'));
+check('run-tools: a passing tool -> one line with exit code, result and log file', str_contains($rtLines[1] ?? '', 'phpstan') && str_contains($rtLines[1], 'exit 0') && str_contains($rtLines[1], '0 error(s)') && str_contains($rtLines[1], '.state/phpstan-baseline-run.txt'));
+check('run-tools: a failing tool -> its finding count', str_contains($rtLines[2] ?? '', 'exit 1') && str_contains($rtLines[2], '1 violation(s)') && str_contains($rtLines[2], 'sniff-baseline.txt'));
+check('run-tools: a tool that did not start -> "did not run" with the reason, no result', str_contains($rtLines[3] ?? '', 'did not run: Error response from daemon') && !str_contains($rtLines[3], 'finding'));
+check('run-tools: a baseline suite with more than 10 % red tests -> a "no signal" line after the tests', str_starts_with($rtLines[5] ?? '', 'no signal') && str_contains($rtLines[5], 'PyzTest\\Zed\\Foo Business (1 of 2 red)') && !str_contains($rtLines[5], 'Bar Business'));
 check('run-tools: red tests -> passed, failed and skipped, failing suite named', str_contains($rtLines[4] ?? '', '4 tests in 2 suite(s): 2 passed, 1 failed, 1 skipped') && str_contains($rtLines[4], 'PyzTest\\Zed\\Foo Business (1)'));
 check('run-tools: no raw tool output on stdout', !str_contains($rtOut, 'Expected 1 space') && !str_contains($rtOut, 'Rounds tax'));
 check('run-tools: full output in the log, ending with the exit code', str_contains((string)file_get_contents($runnerState . '/sniff-baseline.txt'), 'Expected 1 space') && preg_match('/exit 1\n$/', (string)file_get_contents($runnerState . '/sniff-baseline.txt')) === 1);
@@ -1234,6 +1410,74 @@ check('compare: the red test of the baseline stays out of the list', !str_contai
 [$ctNoRun] = run_script('compare-tool-runs.php', ['nothing'], $cmp, $cmpState);
 [$ctMissingLog] = run_script('compare-tool-runs.php', ['detect', 'sniffer'], $cmp, $cmpState);
 check('compare: no log of the run, or of a named tool -> exit 2', $ctNoRun === 2 && $ctMissingLog === 2);
+
+// --- tools-report: aborted and incomplete runs, memory limit, actor classes, message groups, no-signal suites ---
+$aborted = "Business Tests (2) ----\n✔ FooTest: A (0.01s)\n\nFATAL ERROR. TESTS NOT FINISHED.\nAllowed memory size of 1073741824 bytes exhausted (tried to allocate 294912 bytes)\nin /data/vendor/composer/ClassLoader.php:576\n";
+check('tool output: the stop reason of an aborted run names the exhausted memory limit', to_stop_reason($aborted) === 'memory limit of 1024M exhausted' && to_stop_reason("FATAL ERROR. TESTS NOT FINISHED.\n\nCall to undefined method X::y()\n") === 'Call to undefined method X::y()');
+$stubOutput('tests', $aborted, 255);
+[$rtAbort, $rtAbortOut] = run_script('run-tools.php', ['final', 'tests'], $runner, $runnerState, $stubEnv);
+check('run-tools: a test run that stopped at the memory limit -> aborted, with the --memory-limit to use, exit 1', $rtAbort === 1 && str_contains($rtAbortOut, 'aborted: the memory limit of 1024M was exhausted') && str_contains($rtAbortOut, '--memory-limit 2048M') && !is_file($runnerState . '/failing-tests-final.txt'));
+$stubOutput('tests', $codeceptBase, 0);
+[$rtMem] = run_script('run-tools.php', ['final', 'tests', '--memory-limit', '2048M'], $runner, $runnerState, $stubEnv);
+check('run-tools: --memory-limit adds Codeception\'s settings override, quoted for the shell in the container', $rtMem === 0 && str_contains((string)file_get_contents($stub . '/calls.log'), 'codecept run -o "settings: memory_limit: 2048M"'));
+[$rtMemBad] = run_script('run-tools.php', ['final', 'tests', '--memory-limit', 'lots'], $runner, $runnerState, $stubEnv);
+check('run-tools: a --memory-limit that is not a memory size -> exit 2', $rtMemBad === 2);
+$incomplete = " [ERROR] Found 1 error\n\n⚠️  Result is incomplete because of severe errors. ⚠️\n   Fix these errors first and then re-run PHPStan to get all reported errors.\n";
+$stubOutput('phpstan', $incomplete, 1);
+[$rtInc, $rtIncOut] = run_script('run-tools.php', ['final', 'phpstan'], $runner, $runnerState, $stubEnv);
+check('run-tools: a PHPStan run that a severe error stopped -> incomplete, exit 1', $rtInc === 1 && str_contains($rtIncOut, 'incomplete: the PHPStan result is incomplete') && to_phpstan_count($incomplete) === null);
+$stubOutput('phpstan', " [OK] No errors\n", 0);
+$actors = $tmp . '/actors';
+write_file($actors . '/composer.json', "{}\n");
+write_file($actors . '/docker/sdk', (string)file_get_contents($runner . '/docker/sdk'));
+chmod($actors . '/docker/sdk', 0755);
+write_file($actors . '/tests/PyzTest/Zed/Foo/_support/FooBusinessTester.php', "<?php\nnamespace PyzTest\\Zed\\Foo;\nclass FooBusinessTester extends \\Codeception\\Actor\n{\n    use _generated\\FooBusinessTesterActions;\n}\n");
+check('run-tools: a tester class without its generated actions trait is found', rt_missing_actor_traits($actors) === ['tests/PyzTest/Zed/Foo/_support/FooBusinessTester.php']);
+[$rtActors, $rtActorsOut] = run_script('run-tools.php', ['final', 'sniffer', '--pin-dir', $runnerState], $actors, $actors . '/.state', $stubEnv);
+check('run-tools: the sniffer without codecept-build while actor classes are missing -> exit 2, names the command', $rtActors === 2 && str_contains($rtActorsOut, 'run-tools.php final codecept-build sniffer'));
+[$rtActorsBuilt] = run_script('run-tools.php', ['final', 'sniffer', 'codecept-build', '--pin-dir', $runnerState], $actors, $actors . '/.state', $stubEnv);
+check('run-tools: with codecept-build in the call the sniffer runs', $rtActorsBuilt !== 2 && is_file($actors . '/.state/sniff-final.txt'));
+write_file($actors . '/tests/PyzTest/Zed/Foo/_support/_generated/FooBusinessTesterActions.php', "<?php\n");
+check('run-tools: a generated actions trait on disk -> nothing missing', rt_missing_actor_traits($actors) === []);
+
+$writeRun('incomplete', ['phpstan' => $incomplete]);
+[$ctInc, $ctIncOut] = run_script('compare-tool-runs.php', ['incomplete', 'phpstan', '--baseline', 'phase0'], $cmp, $cmpState);
+check('compare: an incomplete PHPStan run -> NO RESULT, never ok, exit 1', $ctInc === 1 && preg_match('/^phpstan\s+NO RESULT .*incomplete/m', $ctIncOut) === 1);
+write_file($cmpState . '/phpstan-post-tooling.txt', $incomplete . "exit 1\n");
+$writeRun('both', ['phpstan' => $incomplete]);
+[$ctIncBase, $ctIncBaseOut] = run_script('compare-tool-runs.php', ['both', 'phpstan'], $cmp, $cmpState);
+check('compare: an incomplete post-tooling baseline -> exit 2, says to re-take it or use --baseline phase0', $ctIncBase === 2 && str_contains($ctIncBaseOut, 'phpstan-post-tooling.txt holds no result') && str_contains($ctIncBaseOut, '--baseline phase0'));
+unlink($cmpState . '/phpstan-post-tooling.txt');
+$failureList = "There were 3 failures:\n1) FooFacadeTest: Rounds tax\n Test  tests/Foo.php:testRoundsTax\n Step  See response code is 201\n Fail  Expected HTTP Status Code: 201 (Created). Actual Status Code: 404 (Not Found)\n\nScenario Steps:\n 1. \$I->sendPost()\n"
+    . "2) BarFacadeTest: Reads bar\n Test  tests/Bar.php:testReadsBar\n\n  [TypeError] Return value must be of type QuoteTransfer, null returned for customer a.b@example.com id 123456  \n\n"
+    . "3) BazFacadeTest: Reads baz\n Test  tests/Baz.php:testReadsBaz\n\n  [TypeError] Return value must be of type QuoteTransfer, null returned for customer c.d@example.com id 654321  \n\nFAILURES!\n";
+check('tool output: the failure message per test, first line, generated values replaced', to_codecept_failure_messages($failureList) === [
+    'FooFacadeTest: Rounds tax' => 'Expected HTTP Status Code: 201 (Created). Actual Status Code: 404 (Not Found)',
+    'BarFacadeTest: Reads bar' => '[TypeError] Return value must be of type QuoteTransfer, null returned for customer <email> id <n>',
+    'BazFacadeTest: Reads baz' => '[TypeError] Return value must be of type QuoteTransfer, null returned for customer <email> id <n>',
+]);
+$groupsAfter = "Codeception PHP Testing Framework v5.1.2\nBusiness Tests (4) ----\n✖ FooFacadeTest: Rounds tax (0.01s)\n✖ BarFacadeTest: Reads bar (0.01s)\n✖ BazFacadeTest: Reads baz (0.01s)\n✔ QuxFacadeTest: Reads qux (0.01s)\n----\nTime: 00:01.000, Memory: 40.00 MB\n\n" . $failureList . "Tests: 4, Assertions: 4, Failures: 3.\n";
+$groupsBase = "Codeception PHP Testing Framework v5.1.2\nBusiness Tests (4) ----\n✔ FooFacadeTest: Rounds tax (0.01s)\n✔ BarFacadeTest: Reads bar (0.01s)\n✔ BazFacadeTest: Reads baz (0.01s)\n✔ QuxFacadeTest: Reads qux (0.01s)\n----\nTime: 00:01.000, Memory: 40.00 MB\n\nOK (4 tests, 4 assertions)\n";
+$grp = $tmp . '/groups';
+write_file($grp . '/composer.json', "{}\n");
+write_file($grp . '/.state/codecept-baseline.txt', $groupsBase . "exit 0\n");
+write_file($grp . '/.state/codecept-final.txt', $groupsAfter . "exit 1\n");
+[$ctGrp, $ctGrpOut] = run_script('compare-tool-runs.php', ['final', 'tests'], $grp, $grp . '/.state');
+check('compare: new failures grouped by message, the largest group first, each test under its group', $ctGrp === 1 && str_contains($ctGrpOut, '3 new in 2 message group(s)')
+    && preg_match('/\n  2x \[TypeError\] Return value must be of type QuoteTransfer[^\n]*\n    \+ Business: BarFacadeTest: Reads bar\n    \+ Business: BazFacadeTest: Reads baz\n  1x Expected HTTP Status Code: 201[^\n]*\n    \+ Business: FooFacadeTest: Rounds tax\n/', $ctGrpOut) === 1);
+check('compare: the report holds the message groups', count(read_json($grp . '/.state/tool-comparison-final.json')['tools']['tests']['groups'] ?? []) === 2);
+[$ctGrpLimit, $ctGrpLimitOut] = run_script('compare-tool-runs.php', ['final', 'tests', '--limit', '0'], $grp, $grp . '/.state');
+check('compare: --limit 0 still prints every message group, no test', str_contains($ctGrpLimitOut, '  2x [TypeError]') && str_contains($ctGrpLimitOut, '  1x Expected') && !str_contains($ctGrpLimitOut, '    + '));
+
+$sig = $tmp . '/signal';
+write_file($sig . '/composer.json', "{}\n");
+write_file($sig . '/.state/codecept-baseline.txt', $codeceptBase . "exit 0\n");
+[, $sigOut] = run_script('check-baselines.php', [], $sig, $sig . '/.state');
+check('baselines: a NOTE names each suite with more than 10 % red tests', str_contains($sigOut, 'NOTE: 1 test suite(s) with more than 10 % red tests') && str_contains($sigOut, 'PyzTest\\Zed\\Foo Business: 1 of 2 red (codecept-baseline.txt)') && !str_contains($sigOut, 'Bar Business:'));
+write_file($sig . '/.state/phpstan-post-tooling.txt', $incomplete . "exit 1\n");
+write_file($sig . '/.state/codecept-post-tooling.txt', "PHP Fatal error:  Type of Pyz\\Zed\\Foo\\FooConfig::NAME must be string\nexit 255\n");
+[, $sigPostOut] = run_script('check-baselines.php', [], $sig, $sig . '/.state');
+check('baselines: a post-tooling re-take that the upgraded code stopped -> fix that error first, then re-take', preg_match('/NO RESULT\s+phpstan-post-tooling\.txt .*fix that error first/', $sigPostOut) === 1 && preg_match('/NO RESULT\s+codecept-post-tooling\.txt .*check-typed-members\.php/', $sigPostOut) === 1);
 
 // --- detector summaries, Phase 0 results and run-detectors ---
 $det = $tmp . '/detectors';
@@ -1435,14 +1679,43 @@ write_file($bumps . '/composer.lock', $lockOf(['spryker/foo-bar' => '1.4.0', 'sp
 [$minorCode, $minorOut] = run_script('list-major-bumps.php', [], $bumps, $bumpsState);
 check('list-major-bumps: minor/patch only -> OK, exit 0', $minorCode === 0 && str_starts_with($minorOut, 'list-major-bumps: OK major 0, new 0, removed 0, minor/patch 1'));
 
+// --- check-platform-alignment ---
 $platform = $tmp . '/platform';
-write_file($platform . '/composer.json', json_encode(['require' => ['php' => '>=8.1'], 'config' => ['platform' => ['php' => '8.1.0']]]) . "\n");
+write_file($platform . '/composer.json', json_encode(['require' => ['php' => '>=8.1'], 'config' => ['platform' => ['php' => '8.4.0']]]) . "\n");
 write_file($platform . '/deploy.yml', "image:\n  tag: spryker/php:8.3\n");
 [$platformCode, $platformOut] = run_script('check-platform-alignment.php', [], $platform, $platform . '/.state');
-check('platform-alignment: a config.platform.php -> FOUND, the problem on one line, exit 1', $platformCode === 1 && str_contains($platformOut, 'target 8.3.0): FOUND problems 1') && str_contains($platformOut, '  PROBLEM composer.json sets config.platform.php to 8.1.0'));
+check('platform-alignment: a config.platform.php newer than the deployment PHP -> FOUND, one problem with one fix, exit 1', $platformCode === 1 && str_contains($platformOut, 'target 8.3.0): FOUND problems 1') && str_contains($platformOut, '  PROBLEM composer.json sets config.platform.php to 8.4.0, newer than the deployment PHP') && str_contains($platformOut, 'not newer than the deployment PHP 8.3') && !str_contains($platformOut, 'Remove'));
+foreach (['8.3.0', '8.3.13', '8.1.0'] as $platformPhp) {
+    write_file($platform . '/composer.json', json_encode(['require' => ['php' => '>=8.1'], 'config' => ['platform' => ['php' => $platformPhp]]]) . "\n");
+    [$setPlatform, $setPlatformOut] = run_script('check-platform-alignment.php', [], $platform, $platform . '/.state');
+    check("platform-alignment: config.platform.php {$platformPhp} on image 8.3 (the deployed minor or lower) -> OK, exit 0", $setPlatform === 0 && str_contains($setPlatformOut, '): OK problems 0'));
+}
 write_file($platform . '/composer.json', json_encode(['require' => ['php' => '>=8.1']]) . "\n");
 [$alignedPlatform, $alignedPlatformOut] = run_script('check-platform-alignment.php', [], $platform, $platform . '/.state');
 check('platform-alignment: aligned -> OK, exit 0', $alignedPlatform === 0 && str_contains($alignedPlatformOut, '): OK problems 0'));
+
+git($platform, 'init', '-q');
+write_file($platform . '/.gitignore', "/deploy.local.yml\n");
+write_file($platform . '/deploy.local.yml', "image:\n  tag: spryker/php:8.5\n");
+[$ignoredPlatform, $ignoredPlatformOut] = run_script('check-platform-alignment.php', [], $platform, $platform . '/.state');
+check('platform-alignment: a gitignored deploy file is not a deployment -> OK, named in a note', $ignoredPlatform === 0 && str_contains($ignoredPlatformOut, 'target 8.3.0): OK') && str_contains($ignoredPlatformOut, 'ignored by git: deploy.local.yml'));
+write_file($platform . '/deploy.ci.yml', "image:\n  tag: spryker/php:8.5\n");
+[$disagreePlatform, $disagreePlatformOut] = run_script('check-platform-alignment.php', [], $platform, $platform . '/.state');
+check('platform-alignment: tracked deploy files that disagree -> FOUND', $disagreePlatform === 1 && str_contains($disagreePlatformOut, 'deploy files disagree on the PHP image tag'));
+unlink($platform . '/deploy.ci.yml');
+
+$lockPackage = static fn(string $name, string $version, string $reference): array => ['name' => $name, 'version' => $version, 'dist' => ['type' => 'zip', 'reference' => $reference]];
+write_file($platform . '/composer.lock', json_encode(['packages' => [$lockPackage('spryker/kernel', '3.80.0', 'aaa'), $lockPackage('spryker/log', '3.1.0', 'bbb')], 'packages-dev' => [$lockPackage('phpunit/phpunit', '12.5.0', 'ccc')]]));
+[$noVendorCode, $noVendorOut] = run_script('check-platform-alignment.php', ['--vendor'], $platform, $platform . '/.state');
+check('platform-alignment --vendor: no vendor/ -> FOUND, exit 1', $noVendorCode === 1 && str_contains($noVendorOut, 'check-platform-alignment --vendor: FOUND vendor packages not matching composer.lock 1'));
+write_file($platform . '/vendor/composer/installed.json', json_encode(['packages' => [$lockPackage('spryker/kernel', '3.79.0', 'zzz'), $lockPackage('phpunit/phpunit', '12.5.0', 'ccc'), $lockPackage('spryker/old', '1.0.0', 'ddd')], 'dev' => true]));
+[$staleCode, $staleOut] = run_script('check-platform-alignment.php', ['--vendor'], $platform, $platform . '/.state');
+check('platform-alignment --vendor: a stale, a missing and an extra package -> 3 VENDOR findings and the fix, exit 1', $staleCode === 1 && str_contains($staleOut, 'not matching composer.lock 3') && str_contains($staleOut, 'VENDOR spryker/kernel lock 3.80.0#aaa vendor 3.79.0#zzz') && str_contains($staleOut, 'VENDOR spryker/log lock 3.1.0#bbb vendor missing') && str_contains($staleOut, 'VENDOR spryker/old lock missing vendor 1.0.0#ddd') && str_contains($staleOut, 'composer install'));
+[$staleFullCode, $staleFullOut] = run_script('check-platform-alignment.php', [], $platform, $platform . '/.state');
+check('platform-alignment: the full run reports the stale vendor/ too, exit 1', $staleFullCode === 1 && str_contains($staleFullOut, 'vendor packages not matching composer.lock 3'));
+write_file($platform . '/vendor/composer/installed.json', json_encode(['packages' => [$lockPackage('spryker/kernel', '3.80.0', 'aaa'), $lockPackage('spryker/log', '3.1.0', 'bbb')], 'dev' => false]));
+[$freshCode, $freshOut] = run_script('check-platform-alignment.php', ['--vendor'], $platform, $platform . '/.state');
+check('platform-alignment --vendor: vendor/ installed without dev from the lock -> OK, exit 0', $freshCode === 0 && str_contains($freshOut, 'check-platform-alignment --vendor: OK'));
 
 $resolve = $tmp . '/resolve';
 $resolveBin = $resolve . '/bin';
@@ -1451,6 +1724,89 @@ write_file($resolveBin . '/composer', "#!/bin/sh\nif [ -f \"\$STUB_DIR/round\" ]
 chmod($resolveBin . '/composer', 0755);
 [$resolveCode, $resolveOut] = run_script('resolve-constraints.php', [], $resolve, $resolve . '/.state', ['PATH' => $resolveBin . ':' . getenv('PATH'), 'STUB_DIR' => $resolveBin]);
 check('resolve-constraints: resolved after a major bump -> OK, the bump listed, exit 0 (composer stubbed, fixture only)', $resolveCode === 0 && str_contains($resolveOut, 'resolve-constraints (resolved): OK major bumps applied 1, unresolved 0') && str_contains($resolveOut, '  MAJOR spryker/foo ^1.0.0 -> ^2.0.0') && str_contains((string)file_get_contents($resolve . '/composer.json'), '"spryker/foo": "^2.0.0"'));
+
+// --- resolve-constraints, unpin-feature-driven-modules, list-major-bumps: problem shapes (agent "resolve") ---
+// A PHP composer stub: `show` prints show/<vendor__name>[@<version>].json; `update` prints update-<round>.txt
+// and exits with update-<round>.exit (default 2), or exits 0 when no file is left.
+$stubComposer = static function (string $bin, array $updates, array $shows): void {
+    write_file($bin . '/composer', '#!' . PHP_BINARY . "\n<?php\n"
+        . '$a = array_slice($argv, 1); $d = getenv("STUB_DIR"); file_put_contents("$d/calls.log", implode(" ", $a) . "\n", FILE_APPEND);' . "\n"
+        . 'if ($a[0] === "show") { $f = "$d/show/" . str_replace("/", "__", $a[1]) . (isset($a[2]) && $a[2][0] !== "-" ? "@" . $a[2] : "") . ".json"; if (!is_file($f)) { exit(1); } echo file_get_contents($f); exit(0); }' . "\n"
+        . '$r = (int)@file_get_contents("$d/round") + 1; file_put_contents("$d/round", (string)$r); if (!is_file("$d/update-$r.txt")) { exit(0); }' . "\n"
+        . 'echo file_get_contents("$d/update-$r.txt"); exit(is_file("$d/update-$r.exit") ? (int)file_get_contents("$d/update-$r.exit") : 2);' . "\n");
+    chmod($bin . '/composer', 0755);
+    foreach ($updates as $round => [$text, $exit]) {
+        write_file($bin . '/update-' . $round . '.txt', $text);
+        write_file($bin . '/update-' . $round . '.exit', (string)$exit);
+    }
+    foreach ($shows as $name => $data) {
+        write_file($bin . '/show/' . str_replace('/', '__', $name) . '.json', json_encode($data));
+    }
+};
+$shapes = $tmp . '/resolve-shapes';
+$shapesBin = $shapes . '/bin';
+write_file($shapes . '/composer.json', json_encode(['require' => [
+    'spryker-feature/example' => '202610.0',
+    'spryker/api-example' => '^0.1.0',
+    'spryker/example-gui' => '^1.3.0',
+    'example/lib' => '^4.2.0',
+    'example/pinned' => '4.12.0',
+    'example/framework' => '^6.4.0',
+    'example/major' => '^2.0.0',
+]], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+$shapesProblems = "Loading composer repositories with package information\nUpdating dependencies\nYour requirements could not be resolved to an installable set of packages.\n\n"
+    . "  Problem 1\n    - spryker-feature/example 202610.0 conflicts with spryker/api-example 0.1.0.\n    - Root composer.json requires spryker/api-example ^0.1.0 -> satisfiable by spryker/api-example[0.1.0].\n"
+    . "  Problem 2\n    - Root composer.json requires spryker/example-gui ^1.3.0 -> satisfiable by spryker/example-gui[1.3.0, 1.4.0].\n"
+    . "    - spryker/example-gui[1.3.0, 1.4.0] require spryker/zed-ui ^3.0.0 -> satisfiable by spryker/zed-ui[3.0.0, 3.5.0].\n"
+    . "    - spryker-feature/example 202610.0 requires spryker/zed-ui ^4.0.0 -> satisfiable by spryker/zed-ui[4.0.0].\n"
+    . "    - You can only install one version of a package, so only one of these can be installed: spryker/zed-ui[3.0.0, 3.5.0, 4.0.0].\n"
+    . "  Problem 3\n    - spryker/zed-ui 4.0.0 requires example/lib ^4.4.6 -> found example/lib[4.4.6] but it conflicts with your root composer.json require (^4.2.0).\n"
+    . "  Problem 4\n    - spryker/zed-ui 4.0.0 requires example/pinned ^4.13.0 -> found example/pinned[4.13.0] but it conflicts with your root composer.json require (4.12.0).\n"
+    . "  Problem 5\n    - spryker/zed-ui 4.0.0 requires example/framework ^6.4.44 || ^7.4.21 -> found example/framework[v6.4.44, v7.4.21] but these conflict with your root composer.json require (^6.4.0).\n"
+    . "  Problem 6\n    - spryker/zed-ui 4.0.0 requires example/major ^3.0.0 -> found example/major[3.0.0] but it conflicts with your root composer.json require (^2.0.0).\n\n"
+    . str_repeat("Hint: a long tail of composer output that is no problem line.\n", 300);
+$stubComposer($shapesBin, [
+    1 => [$shapesProblems, 2],
+    2 => ["Lock file operations: 0 installs, 6 updates, 0 removals\nIn GitDownloader.php line 155:\n  The .git directory is missing from vendor/example/suite\n", 1],
+], [
+    'spryker-feature/example@202610.0' => ['conflicts' => ['spryker/api-example' => '<1.23.0']],
+    'spryker/example-gui' => ['versions' => ['2.1.0', '2.0.0', '1.4.0', '1.3.0']],
+    'spryker/example-gui@2.0.0' => ['requires' => ['spryker/zed-ui' => '^4.0.0']],
+    'spryker/example-gui@2.1.0' => ['requires' => ['spryker/zed-ui' => '^4.0.0']],
+]);
+[$shapesCode, $shapesOut] = run_script('resolve-constraints.php', [], $shapes, $shapes . '/.state', ['PATH' => $shapesBin . ':' . getenv('PATH'), 'STUB_DIR' => $shapesBin]);
+$shapesJson = json_decode((string)file_get_contents($shapes . '/composer.json'), true)['require'] ?? [];
+$shapesLog = json_decode((string)file_get_contents($shapes . '/.state/constraint-resolution-log.json'), true);
+$shapesNotes = implode("\n", array_column($shapesLog['rounds'][0]['bumps'] ?? [], 'note'));
+check('resolve-constraints: "X conflicts with Y" raises Y past the range X declares (composer show), flagged MAJOR', ($shapesJson['spryker/api-example'] ?? '') === '^1.23.0' && isset($shapesLog['majorBumps']['spryker/api-example']));
+check('resolve-constraints: a cohort raises the root-pinned holder of the old major to its first release that accepts the new major', ($shapesJson['spryker/example-gui'] ?? '') === '^2.0.0' && isset($shapesLog['majorBumps']['spryker/example-gui']));
+check('resolve-constraints: a third-party root pin is raised within its major; a disjunction keeps the current major', ($shapesJson['example/lib'] ?? '') === '^4.4.6' && ($shapesJson['example/framework'] ?? '') === '^6.4.44');
+check('resolve-constraints: an exact third-party pin and a third-party major stay for the developer', ($shapesJson['example/pinned'] ?? '') === '4.12.0' && ($shapesJson['example/major'] ?? '') === '^2.0.0' && str_contains($shapesNotes, 'exact third-party pin') && str_contains($shapesNotes, 'third-party major'));
+check('resolve-constraints: every problem line is kept in the log, the full output in a state file', count($shapesLog['rounds'][0]['problems'] ?? []) === 16 && str_contains((string)@file_get_contents($shapes . '/.state/resolve-constraints-composer.txt'), 'GitDownloader'));
+check('resolve-constraints: composer runs with --dry-run (composer.lock and vendor/ unchanged)', substr_count((string)file_get_contents($shapesBin . '/calls.log'), 'update --dry-run ') === 2);
+check('resolve-constraints: a failure after the lock operations is a resolution, with a note, exit 0', $shapesCode === 0 && str_contains($shapesOut, 'resolve-constraints (resolved): OK') && str_contains($shapesOut, 'composer exited 1 after the resolution'));
+
+$unparsed = $tmp . '/resolve-unparsed';
+$unparsedBin = $unparsed . '/bin';
+write_file($unparsed . '/composer.json', json_encode(['require' => ['example/missing' => '^9.0']]) . "\n");
+$stubComposer($unparsedBin, [1 => ["Your requirements could not be resolved to an installable set of packages.\n\n  Problem 1\n    - Root composer.json requires example/missing ^9.0, found example/missing[9.0.0] but these were not loaded, likely because it conflicts with another require.\n\n" . str_repeat("noise\n", 400), 2]], []);
+[$unparsedCode, $unparsedOut] = run_script('resolve-constraints.php', [], $unparsed, $unparsed . '/.state', ['PATH' => $unparsedBin . ':' . getenv('PATH'), 'STUB_DIR' => $unparsedBin]);
+check('resolve-constraints: an unparsed problem prints its composer line in full, exit 1', $unparsedCode === 1 && str_contains($unparsedOut, '  PROBLEM Root composer.json requires example/missing ^9.0, found example/missing[9.0.0] but these were not loaded'));
+
+$unpin = $tmp . '/unpin';
+write_file($unpin . '/composer.lock', json_encode(['packages' => [['name' => 'spryker-feature/example', 'version' => '202610.0', 'require' => ['spryker/governed-gui' => '^2.0.0']]], 'packages-dev' => []]) . "\n");
+write_file($unpin . '/composer.json', json_encode(['require' => ['spryker/governed-gui' => '^1.0.0', 'spryker/example-gui' => '^1.3.0']], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+[$unpinCode, $unpinOut] = run_script('unpin-feature-driven-modules.php', ['--match=gui', '--dry-run'], $unpin, $unpin . '/.state');
+check('unpin-feature-driven-modules: a matching root pin no feature governs is listed apart and stays', $unpinCode === 0 && str_contains($unpinOut, '1 feature-governed module pin(s) matched') && str_contains($unpinOut, '1 matching root pin(s) no spryker-feature package governs') && str_contains($unpinOut, 'spryker/example-gui'));
+
+$featureBumps = $tmp . '/feature-bumps';
+$featureLock = static fn (array $versions): string => json_encode(['packages' => array_map(static fn (string $n, string $v): array => ['name' => $n, 'version' => $v, 'type' => str_starts_with($n, 'spryker-feature/') ? 'metapackage' : 'library'], array_keys($versions), array_values($versions))]) . "\n";
+write_file($featureBumps . '/composer.json', "{}\n");
+write_file($featureBumps . '/.state/composer.lock.before', $featureLock(['spryker-feature/example' => '202512.0', 'spryker/foo-bar' => '1.4.0']));
+write_file($featureBumps . '/composer.lock', $featureLock(['spryker-feature/example' => '202610.0', 'spryker/foo-bar' => '2.0.0']));
+[$featureCode, $featureOut] = run_script('list-major-bumps.php', [], $featureBumps, $featureBumps . '/.state');
+$featureReport = json_decode((string)file_get_contents($featureBumps . '/.state/lock-diff-report.json'), true);
+check('list-major-bumps: a spryker-feature release step is a feature release, not a MAJOR', $featureCode === 1 && str_contains($featureOut, 'FOUND major 1,') && str_contains($featureOut, 'feature releases 1') && !str_contains($featureOut, 'MAJOR spryker-feature/') && array_column($featureReport['featureReleases'] ?? [], 'package') === ['spryker-feature/example'] && array_column($featureReport['major'] ?? [], 'package') === ['spryker/foo-bar']);
 
 // The Phase 0.5 recipe copies every file coverage-gaps.php needs: run exactly its mkdir and cp lines.
 foreach (['SKILL.md', 'README.md'] as $doc) {
