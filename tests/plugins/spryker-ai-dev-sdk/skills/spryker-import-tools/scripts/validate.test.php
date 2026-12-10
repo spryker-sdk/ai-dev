@@ -1246,7 +1246,7 @@ $empty = validate_boot_log($bootFixtures . '/empty.log', false);
 check('boot-log empty log (control sequences only): environment limit', $empty['verdict'] === 'environment limit' && $empty['lines'] === 0);
 $bootCli = static function (string $args): array {
     $out = [];
-    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/validate.php') . ' ' . $args . ' 2>&1', $out, $code);
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(SCRIPT_DIR . '/validate.php') . ' ' . $args . ' 2>&1', $out, $code);
 
     return [json_decode(implode("\n", $out), true), $code, implode("\n", $out)];
 };
