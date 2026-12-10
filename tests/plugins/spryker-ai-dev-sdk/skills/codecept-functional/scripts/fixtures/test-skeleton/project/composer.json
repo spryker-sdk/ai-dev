@@ -1,0 +1,10 @@
+{
+    "name": "fixture/test-skeleton-project",
+    "autoload-dev": {
+        "psr-4": {
+            "PyzTest\\": "tests/PyzTest/",
+            "AcmeTest\\": "tests/AcmeTest/",
+            "SprykerTest\\": "vendor/spryker/spryker/Bundles/*/tests/SprykerTest/"
+        }
+    }
+}

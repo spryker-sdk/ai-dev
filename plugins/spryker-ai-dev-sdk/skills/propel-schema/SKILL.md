@@ -49,87 +49,19 @@ Create Propel schema definitions following Spryker conventions.
 - Always add `idMethod="native"` and `<id-method-parameter>` on tables with primary keys
 - Only add indexes and behaviors that are explicitly requested or clearly needed
 
-## XML Header
+## Create a table
 
-```xml
-<?xml version="1.0"?>
-<database xmlns="spryker:schema-01"
-          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-          xsi:schemaLocation="spryker:schema-01 https://static.spryker.com/schema-01.xsd"
-          name="zed"
-          namespace="Orm\Zed\{Module}\Persistence"
-          package="src.Orm.Zed.{Module}.Persistence">
+**Locations.** `<SCHEMA>` is `<skill-dir>/scripts/schema.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the project root. `php <SCHEMA> --help` gives the column spec, the flags, the output and the exit codes (0 written, 1 refused, 2 could not run). It writes the schema file, and its detail to `.ai-dev/propel-schema/schema.md`; it runs no console command.
+
+Write a new table with the generator. It renders `templates/schema.xml.tpl` and `templates/table.xml.tpl` with the conventions above: the primary key, the sequence and `idMethod="native"`, a `<foreign-key>` and an `<index>` for each `--fk`, the unique and index names, and the parameters of the `uuid` and `event` behaviors. Quote a column spec that has parentheses.
+
+```bash
+php <SCHEMA> --module CompanyCatalog --table pyz_company_catalog \
+  --column fk_company:INTEGER:required --column 'name:VARCHAR(255):required' \
+  --column is_active:BOOLEAN:required:default=false \
+  --fk fk_company=spy_company.id_company --behavior timestampable
 ```
 
----
-
-## Example Usage
-
-Create a Propel schema for a Company Catalog feature. A catalog belongs to a company and has a name, is_active flag, and timestamps. Use timestampable behavior. Do not add extra indexes or behaviors.
-
-## Example Output
-
-```xml
-<?xml version="1.0"?>
-<database xmlns="spryker:schema-01"
-          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-          xsi:schemaLocation="spryker:schema-01 https://static.spryker.com/schema-01.xsd"
-          name="zed"
-          namespace="Orm\Zed\CompanyCatalog\Persistence"
-          package="src.Orm.Zed.CompanyCatalog.Persistence">
-
-    <table name="pyz_company_catalog" idMethod="native" allowPkInsert="true">
-        <column name="id_company_catalog" required="true" type="INTEGER" autoIncrement="true" primaryKey="true"/>
-        <column name="fk_company" required="true" type="INTEGER"/>
-        <column name="name" required="true" type="VARCHAR" size="255"/>
-        <column name="is_active" required="true" type="BOOLEAN" default="false"/>
-
-        <behavior name="timestampable"/>
-
-        <foreign-key name="pyz_company_catalog-fk_company" foreignTable="spy_company">
-            <reference local="fk_company" foreign="id_company"/>
-        </foreign-key>
-
-        <index name="pyz_company_catalog-fk_company">
-            <index-column name="fk_company"/>
-        </index>
-
-        <id-method-parameter value="pyz_company_catalog_pk_seq"/>
-    </table>
-
-</database>
-```
-
----
-
-## Many-to-Many Example
-
-```xml
-<!-- Junction table: catalog ↔ category -->
-<table name="pyz_company_catalog_category" idMethod="native" allowPkInsert="true">
-    <column name="id_company_catalog_category" required="true" type="INTEGER" autoIncrement="true" primaryKey="true"/>
-    <column name="fk_company_catalog" required="true" type="INTEGER"/>
-    <column name="fk_category" required="true" type="INTEGER"/>
-
-    <foreign-key name="pyz_company_catalog_category-fk_company_catalog" foreignTable="pyz_company_catalog" onDelete="CASCADE">
-        <reference local="fk_company_catalog" foreign="id_company_catalog"/>
-    </foreign-key>
-    <foreign-key name="pyz_company_catalog_category-fk_category" foreignTable="spy_category">
-        <reference local="fk_category" foreign="id_category"/>
-    </foreign-key>
-
-    <unique name="pyz_company_catalog_category-unique-fk_company_catalog-fk_category">
-        <unique-column name="fk_company_catalog"/>
-        <unique-column name="fk_category"/>
-    </unique>
-
-    <index name="pyz_company_catalog_category-fk_company_catalog">
-        <index-column name="fk_company_catalog"/>
-    </index>
-    <index name="pyz_company_catalog_category-fk_category">
-        <index-column name="fk_category"/>
-    </index>
-
-    <id-method-parameter value="pyz_company_catalog_category_pk_seq"/>
-</table>
-```
+- The file is `src/<Ns>/Zed/<Module>/Persistence/Propel/Schema/<table>.schema.xml` (`<Ns>` is the first project namespace). An existing file is kept: `--append` adds the table to it, `--force` replaces it.
+- Many-to-many: add the junction table to the parent's file with `--append --file <the parent's schema file>`, both `--fk` (`:cascade` on the side whose rows go with the parent) and `--unique fk_a,fk_b`.
+- The `synchronization` behavior, other behaviors and changes to an existing table are hand edits that follow the same conventions; the XML header of a new file is `templates/schema.xml.tpl`.

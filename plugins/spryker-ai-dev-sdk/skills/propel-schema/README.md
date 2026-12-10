@@ -1,8 +1,8 @@
 # propel-schema
 
 The **Spryker Propel schema convention sheet** — naming rules, column types, behaviors, and
-architecture constraints for writing or reviewing a module's `*.schema.xml`, with worked single-table
-and many-to-many examples.
+architecture constraints for writing or reviewing a module's `*.schema.xml`, and a generator
+(`scripts/schema.php`) that writes a new table with those conventions.
 
 Propel schemas are where Spryker's persistence conventions are enforced by convention rather than by a
 compiler: get a primary-key name, a sequence parameter, or a foreign-key name wrong and the generated
@@ -20,7 +20,7 @@ A and B".
 ```mermaid
 flowchart TD
     A([Schema requested or handed over for review]) --> B["Pick the table prefix<br/>spy_ core/feature · pyz_ project"]
-    B --> C["Write the XML header<br/>spryker:schema-01 namespace<br/>Orm\\Zed\\{Module}\\Persistence"]
+    B --> C["schema.php writes the header<br/>templates/schema.xml.tpl<br/>Orm\\Zed\\{Module}\\Persistence"]
     C --> D["Define columns<br/>id_{table} PK INTEGER autoIncrement<br/>fk_{referenced_table} INTEGER<br/>snake_case names, typed per table"]
     D --> E{"Foreign keys present?"}
     E -- "yes" --> F["Add matching foreign-key element<br/>{table}-fk_{column}<br/>+ index {table}-{column}<br/>onDelete=CASCADE only if<br/>children die with the parent"]
@@ -93,7 +93,10 @@ flowchart TD
 
 | File | Role |
 |---|---|
-| [`SKILL.md`](SKILL.md) | The whole skill — conventions, type/behavior tables, architecture rules, XML header, plus a worked single-table example (`pyz_company_catalog`) and a many-to-many junction example. |
+| [`SKILL.md`](SKILL.md) | The skill — conventions, type/behavior tables, architecture rules, and the generator command with the `pyz_company_catalog` example and the many-to-many case. |
+| `scripts/schema.php` | The schema generator: one table per run (primary key, sequence, foreign keys with their indexes, uniques, indexes, `timestampable`, `uuid`, `event`); `--append` adds a table to an existing file, `--force` replaces it. The written XML is parsed before success. |
+| `templates/schema.xml.tpl`, `templates/table.xml.tpl` | The database header and the table element the generator fills in. |
+| Tests (in the repository, not shipped): `tests/plugins/spryker-ai-dev-sdk/skills/propel-schema/scripts/` | Tests on a fixture project: the skill's examples, each written file parsed with DOM. |
 
 ## Packaging note
 

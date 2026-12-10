@@ -175,69 +175,21 @@ protected function createFacadeWithMockedProvider(): FacadeInterface
 }
 ```
 
-## Test Class Structure
+## New test class, tester, suite and helper
 
-```php
-namespace SprykerTest\Zed\Checkout\Business;
+**Locations.** `<SKELETON>` is `<skill-dir>/scripts/test-skeleton.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the project root. `php <SKELETON> --help` gives the kinds, the flags, the output and the exit codes (0 written, 1 refused or a hand edit left, 2 could not run). It writes only under `tests/<Ns>Test/<Layer>/<Module>/`, its detail to `.ai-dev/codecept-functional/test-skeleton.md`, and runs no codecept or docker command.
 
-use Codeception\Test\Unit;
+Write every new test class with the generator, from the skill's templates (`templates/*.tpl`):
 
-/**
- * @group SprykerTest
- * @group Zed
- * @group Checkout
- * @group Business
- * @group Facade
- * @group CheckoutFacadeTest
- * Add your own group annotations below this line
- */
-class CheckoutFacadeTest extends Unit
-{
-    protected CheckoutBusinessTester $tester;
-}
+```bash
+php <SKELETON> --module Picker --kind facade --method testGivenValidPickerWhenSavingThenPickerIsStored --helper Picker
 ```
 
-## Module-Specific Tester
-
-**Location**: `tests/SprykerTest/[Layer]/[Module]/_support/[Module][Layer]Tester.php`
-
-```php
-namespace SprykerTest\Zed\ExampleModule;
-
-use Codeception\Actor;
-
-/**
- * @method void wantTo($text)
- * @method void execute($callable)
- * @method \Spryker\Zed\[Module]\Business\[Module]BusinessFactory getFactory()
- * @method \Spryker\Zed\[Module]\Business\[Module]FacadeInterface getFacade()
- * @SuppressWarnings(PHPMD)
- */
-class ExampleModuleBusinessTester extends Actor
-{
-    use _generated\ExampleModuleBusinessTesterActions;
-
-    public function haveEntityWithItems(string $id, array $items): void
-    {
-        foreach ($items as $item) {
-            $this->getFacade()->createEntity(
-                (new EntityTransfer())->setId($id)->setItem($item)
-            );
-        }
-    }
-
-    public function seeEntityExists(string $id): void
-    {
-        $collection = $this->getFacade()->getEntityCollection(
-            (new CriteriaTransfer())->setConditions(
-                (new ConditionsTransfer())->setIds([$id])
-            )
-        );
-
-        $this->assertGreaterThan(0, $collection->count());
-    }
-}
-```
+- `--kind`: `facade` (Zed `Business/Facade/`), `plugin` and `console` (Zed `Communication/Plugin/`, `Communication/Console/`), `publish` (Zed `Communication/Plugin/`, with the P&S helpers), `unit` (`Business/` of a Client, Service, Glue or Shared module, `--layer`).
+- The test class gets the group annotations, the typed `$tester`, and one method per `--method` with the Arrange/Act/Assert comments and `markTestIncomplete()` until the test is written.
+- When absent, it writes the module's `codeception.yml` (the suite with the kind's helpers, `projectNamespaces` first), the tester in `_support/` and, with `--helper <Entity>`, `_support/Helper/<Module>Helper.php` with `have<Entity>()`, enabled in the new suite. An existing `codeception.yml` is checked: the script names a missing helper and appends a missing suite only when `suites:` is its last key.
+- An existing test class or helper stops the run (`--force` replaces them).
+- Persistence tests (`Persistence/`) and Yves UI tests (`Presentation/`, page objects in `_support/PageObject/`) follow the same tree by hand.
 
 **Custom methods**: `have[Entity]()` for data, `see[Entity]()` for assertions
 
@@ -294,98 +246,17 @@ public function testPluginWithConfig(): void
 }
 ```
 
-## Codeception Configuration
+## Project Namespace
 
-**Location**: `tests/SprykerTest/[Layer]/[Module]/codeception.yml`
-
-```yaml
-namespace: SprykerTest\Zed\[Module]
-paths:
-    tests: .
-    data: ../../../_data
-    support: _support
-    output: ../../../_output
-
-coverage:
-    enabled: true
-    remote: false
-    whitelist: { include: ['../../../../src/*'] }
-
-suites:
-    Business:
-        path: Business
-        actor: [Module]BusinessTester
-        modules:
-            enabled:
-                - Asserts
-                - \SprykerTest\Shared\Testify\Helper\{Environment,ConfigHelper,LocatorHelper,DependencyHelper}
-                - \SprykerTest\Shared\Testify\Helper\DataCleanupHelper
-                - \SprykerTest\Zed\Testify\Helper\Business\BusinessHelper
-                - \SprykerTest\Shared\Propel\Helper\TransactionHelper
-```
-
-## Creating Custom Helpers
-
-**Location**: `tests/SprykerTest/[Layer]/[Module]/_support/Helper/[Module]Helper.php`
-
-```php
-namespace SprykerTest\Zed\[Module]\Helper;
-
-use Codeception\Module;
-use SprykerTest\Shared\Testify\Helper\LocatorHelperTrait;
-
-class [Module]Helper extends Module
-{
-    use LocatorHelperTrait;
-
-    public function have[Entity](array $seed = []): [Entity]Transfer
-    {
-        return $this->getLocator()->[module]()->facade()
-            ->create[Entity]((new [Entity]Builder($seed))->build());
-    }
-}
-```
-
-**Setup**: Add to `codeception.yml`, run `docker/sdk testing codecept build`, use `$this->tester->have[Entity]()`
-
-## Directory Structure
-
-```
-tests/{PyzTest,SprykerTest}/
-├── Zed/Module/
-│   ├── Business/
-│   │   └── Facade/          # Facade tests
-│   ├── Communication/        # Controller/Plugin tests
-│   ├── Persistence/          # Repository/EntityManager tests
-│   ├── _support/
-│   │   ├── Helper/           # Custom helpers
-│   │   └── PageObject/       # Page objects for UI tests
-│   └── codeception.yml
-├── Client/Module/
-│   ├── Business/             # Client method tests
-│   └── codeception.yml
-├── Service/Module/
-│   ├── Business/             # Stateless service tests (no DB needed)
-│   └── codeception.yml
-├── Glue/Module/
-│   ├── Business/             # API endpoint tests
-│   └── codeception.yml
-├── Shared/Module/
-│   ├── Business/             # Cross-layer utility tests
-│   └── codeception.yml
-└── Yves/Module/
-    ├── Presentation/         # UI/JavaScript tests
-    └── codeception.yml
-```
-
-**Project namespace — tests live in `tests/<Ns>Test/**`.** The tree above and every
-`tests/SprykerTest/…` path in this skill is the **core-package** layout. A project that registered a
+**Project namespace — tests live in `tests/<Ns>Test/**`.** Every `tests/SprykerTest/…` path in this
+skill is the **core-package** layout. A project that registered a
 custom namespace instead of `Pyz` (`KernelConstants::PROJECT_NAMESPACES = ['<Ns>', 'Pyz']` in
 `config/Shared/config_default.php`) has a third tree, and that is where the project's own tests
 belong. Read the real namespaces from `composer.json` `autoload-dev.psr-4` before choosing a path —
-never assume `PyzTest`.
+never assume `PyzTest`. The generator does this read, writes `projectNamespaces` into a new suite and the
+group annotations into each test class; the rules below hold for every suite and cest written by hand.
 
-- **Path + namespace:** `tests/<Ns>Test/<Layer>/<Module>/…`, mirroring the structure above, with
+- **Path + namespace:** `tests/<Ns>Test/<Layer>/<Module>/…`, mirroring the core layout, with
   `namespace: <Ns>Test\<Layer>\<Module>` in its `codeception.yml`.
 - **`projectNamespaces: ['<Ns>', 'Pyz']`** in every suite config — project namespace first = highest
   precedence. `LocatorHelper` **overwrites** the runtime `PROJECT_NAMESPACES` with the suite's own
@@ -400,10 +271,7 @@ never assume `PyzTest`.
 
 ## Testing Console Commands
 
-Enable `ConsoleHelper` in codeception.yml:
-```yaml
-- \SprykerTest\Zed\Console\Helper\ConsoleHelper
-```
+`--kind console` enables `\SprykerTest\Zed\Console\Helper\ConsoleHelper` in a new suite; an existing suite needs it in `modules.enabled`.
 
 **Test**:
 ```php
@@ -445,7 +313,7 @@ $this->assertStringContainsString('Expected output', $commandTester->getDisplay(
 
 ## P&S Testing (Storage/Search)
 
-**Enable helpers**: PublishAndSynchronizeHelper, EventBehaviorHelper, QueueHelper, StorageHelper, SearchHelper
+**Enable helpers**: PublishAndSynchronizeHelper, EventBehaviorHelper, QueueHelper, StorageHelper, SearchHelper (`--kind publish` enables them in a new suite)
 
 **Test flow**:
 ```php
@@ -471,15 +339,10 @@ $this->tester->assertStorageNotHasKey('storage:key');
 
 ## New Module Test Setup
 
-When adding tests to a new module, follow this checklist:
-
-1. Create the directory structure (see above)
-2. Create `codeception.yml` with suites and helpers
-3. Create the tester class in `_support/`
-4. Create helper classes in `_support/Helper/` if needed
-5. **Build** to generate tester actions: `docker/sdk testing codecept build -c tests/SprykerTest/Zed/YourModule`
-6. Write test classes following the AAA pattern
-7. Run tests to verify
+1. Run `php <SKELETON>` for the first test class: it writes the folder, `codeception.yml`, the tester and, with `--helper`, the helper
+2. **Build** to generate tester actions: `docker/sdk testing codecept build -c tests/<Ns>Test/<Layer>/<Module>`
+3. Write the test methods following the AAA pattern
+4. Run tests to verify
 
 **Always run `codecept build` after**: creating a new module, adding helpers, or changing `codeception.yml`.
 

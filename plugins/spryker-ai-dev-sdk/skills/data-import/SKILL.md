@@ -7,42 +7,24 @@ description: "Creates or fixes a Spryker data import module for an entity: DataI
 
 Boundary: this skill writes importer code. For filling, reshaping or reducing existing import CSVs use `project-data`.
 
-I need to create a data import for my new entity '{ENTITY_NAME}'.
-Main AC: Create a new Spryker module named {MODULE_NAME}.
+**Locations.** `<IMPORT>` is `<skill-dir>/scripts/data-import.php` and `<SCHEMA>` is `<skill-dir>/../propel-schema/scripts/schema.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute them inline as literal paths; never set a shell variable and never `cd`. Run them from the project root. `--help` gives the flags, the output and the exit codes (0 written, 1 refused or a hand edit left, 2 could not run). Each writes only inside the project, its detail to `.ai-dev/data-import/data-import.md` or `.ai-dev/propel-schema/schema.md`, and runs no console command.
 
-Create a new module {MODULE_NAME} in Zed Layer:
-1. Create the database schema:
-    - Table: {TABLE_NAME}
-    - Columns: {COLUMN_DEFINITIONS}.
-      Include timestampable behavior.
-2. Define Transfer objects in Shared layer (transfer.xml).
+## Build the importer for an entity
 
-Create a new module {MODULE_NAME}DataImport in Zed Layer:
-1. Create `{MODULE_NAME}DataImportConfig` extending `DataImportConfig`:
-    - Define `IMPORT_TYPE_{ENTITY_NAME_UPPER}` constant.
-    - Implement `get{ENTITY_NAME}DataImporterConfiguration(): DataImporterConfigurationTransfer`.
-2. Create `{ENTITY_NAME}DataSetInterface` with CSV column key constants.
-3. Implement the import step pipeline in Business layer:
-    - `{ENTITY_NAME}RequiredFieldValidatorStep` — validates required CSV fields.
-    - `{ENTITY_NAME}WriterStep` — reads DataSet, upserts entity via Propel query, saves.
-    - If foreign keys needed: add `{Reference}To{Id}Step` resolver steps with internal ID cache.
-4. Create `{MODULE_NAME}DataImportBusinessFactory` extending `DataImportBusinessFactory`:
-    - `get{ENTITY_NAME}DataImport(): DataImporterInterface` — wires CSV importer + transaction-aware step broker with all steps.
-5. Create `{MODULE_NAME}DataImportFacadeInterface` and `{MODULE_NAME}DataImportFacade`:
-    - Method: `import{ENTITY_NAME}s(?DataImporterConfigurationTransfer $dataImporterConfigurationTransfer = null): DataImporterReportTransfer`
-6. Create `{ENTITY_NAME}DataImportPlugin` in Communication/Plugin implementing `DataImportPluginInterface`:
-    - `getImportType()` returns the IMPORT_TYPE constant value.
-    - `import()` delegates to facade.
-7. Register the plugin in `DataImportDependencyProvider::getDataImporterPlugins()`.
-8. Add the import entry to the relevant `data/import/*.yml` file:
-    ```yaml
-    - data_entity: {import-type}
-      source: data/import/common/common/{entity_name}.csv
-    ```
-9. Create the sample CSV file with headers matching DataSetInterface constants.
+1. **The table.** An entity with no table gets its schema from the `propel-schema` generator, with the timestampable behavior (column spec and flags: `php <SCHEMA> --help`):
+   ```bash
+   php <SCHEMA> --module Picker --table pyz_picker --column 'picker_key:VARCHAR(64):required' \
+     --column 'first_name:VARCHAR(255):required' --column rating:INTEGER --column fk_company:INTEGER:required \
+     --fk fk_company=spy_company.id_company --unique picker_key --behavior timestampable
+   ```
+2. **The module.** The generator reads the table from its schema file and writes `{Module}DataImport` from `templates/module/`:
+   ```bash
+   php <IMPORT> --module Picker --table pyz_picker --lookup fk_company=key --yml data/import/common/minimal.yml
+   ```
+   It writes the config (`IMPORT_TYPE_{ENTITY}`, `get{Entity}DataImporterConfiguration()`), the DataSet interface, the required-field validator step, one `{Ref}{Column}ToId{Ref}Step` per `--lookup` (with an id cache), the writer step (upsert by `--key`, default the table's single-column unique constraint), the business factory (CSV importer and transaction-aware step broker), the facade and its interface (`import{Entity}s()`), the plugin, the entity transfer, the registration in `DataImportDependencyProvider::getDataImporterPlugins()`, the entry in the `--yml` file and the CSV file with its header row. A foreign key without `--lookup` is read from the CSV as an id. An existing module file stops the run (`--force` replaces the files).
+3. **The yml file and the rows.** `--yml` names the import config the entity belongs to; without it the script prints the entry to add. Add the rows to `data/import/common/common/{entity}.csv`.
 
-Use Spryker best practices. Use native PHP types. No extra DocBlocks. Use current branch.
-Do not run propel:install or transfer:generate — write code only.
+Hand edits to the generated files use native PHP types and add no extra DocBlocks. Use the current branch. Do not run `propel:install` or `transfer:generate` — write code only.
 
 ## Scope boundary: this skill does NOT own propagation (Publish & Synchronize)
 
@@ -61,66 +43,3 @@ a real run printed exactly that with zero rows written. Verify every import by t
 state the expected count, then `SELECT COUNT(*)` on the target table before/after (through the DB,
 not through the importer). A write path is proven by reading the written state through a different
 mechanism than the one that wrote it.
-
-## Example Usage
-
-I need to create a data import for my new entity 'picker'.
-Main AC: Create a new Spryker module named Picker.
-
-Create a new module Picker in Zed Layer:
-1. Create the database schema:
-    - Table: pyz_picker
-    - Columns:
-        - id_picker (PK, auto-increment integer)
-        - first_name (VARCHAR 255, required)
-        - last_name (VARCHAR 255, required)
-        - middle_name (VARCHAR 255, optional)
-        - rating (INTEGER, optional)
-        - date_of_birth (DATE, optional).
-          Include timestampable behavior.
-2. Define PickerTransfer in Shared/Transfer/picker.transfer.xml.
-
-Create a new module PickerDataImport in Zed Layer:
-1. `PickerDataImportConfig` with `IMPORT_TYPE_PICKER = 'picker'` and `getPickerDataImporterConfiguration()`.
-2. `PickerDataSetInterface` — constants: `FIRST_NAME = 'first_name'`, `LAST_NAME = 'last_name'`, etc.
-3. Step pipeline:
-    - `PickerRequiredFieldValidatorStep` — validates `first_name`, `last_name`.
-    - `PickerWriterStep` — upserts `SpyPickerQuery` using DataSet values.
-4. `PickerDataImportBusinessFactory::getPickerDataImport()` — CSV importer + transaction-aware broker with validator → writer steps.
-5. Facade method: `importPickers(?DataImporterConfigurationTransfer $dataImporterConfigurationTransfer = null): DataImporterReportTransfer`
-6. `PickerDataImportPlugin` implementing `DataImportPluginInterface`.
-7. Register plugin in `DataImportDependencyProvider`.
-8. Add to `data/import/common/minimal.yml`:
-    ```yaml
-    - data_entity: picker
-      source: data/import/common/common/picker.csv
-    ```
-9. Create `data/import/common/common/picker.csv`:
-    ```
-    first_name,last_name,middle_name,rating,date_of_birth
-    John,Doe,,5,1990-01-15
-    ```
-
-## Example Output
-
-```
-PickerDataImport/
-├── src/Pyz/Zed/PickerDataImport/
-│   ├── PickerDataImportConfig.php
-│   ├── PickerDataImportDependencyProvider.php
-│   ├── Business/
-│   │   ├── DataSet/
-│   │   │   └── PickerDataSetInterface.php
-│   │   ├── DataImport/
-│   │   │   └── PickerDataImportStep/
-│   │   │       ├── PickerRequiredFieldValidatorStep.php
-│   │   │       └── PickerWriterStep.php
-│   │   ├── PickerDataImportBusinessFactory.php
-│   │   ├── PickerDataImportFacadeInterface.php
-│   │   └── PickerDataImportFacade.php
-│   └── Communication/
-│       └── Plugin/
-│           └── PickerDataImportPlugin.php
-└── data/import/common/common/
-    └── picker.csv
-```

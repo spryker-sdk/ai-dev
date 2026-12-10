@@ -1,0 +1,11 @@
+version: 0
+
+actions:
+  - data_entity: store
+    source: data/import/common/common/store.csv
+    extra:
+      key: value
+
+  - data_entity: currency-store
+    source: data/import/common/common/currency_store.csv
+# end

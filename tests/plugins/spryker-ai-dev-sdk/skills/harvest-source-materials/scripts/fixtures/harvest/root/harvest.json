@@ -1,0 +1,13 @@
+{
+    "source": {"base_url": "https://shop.example.test", "storefront": "/de-de", "language": "de-DE", "currency": "EUR", "tax_basis": "gross, incl. 19% DE VAT"},
+    "heroes": {"J100": "beat 2 \"the hero jacket\"", "J900": "beat 4 \"the parka\""},
+    "hero_urls": {"J900": "/de-de/p/J900"},
+    "listings": [{"slug": "/c/jackets", "max_masters": 2, "why": "beat 3 catalogue browse"}],
+    "caps": {"max_pages_per_listing": 2, "hero_colours": 0, "supporting_colours": 2, "images_per_role": 6, "request_budget": 200},
+    "margin": "one spare supporting master",
+    "image_size_rewrite": [{"pattern": "/_400\\.jpg$/", "replacement": "_2000.jpg"}],
+    "editorial": {"pages": [{"url": "/", "why": "spec band 1 hero, 16:5"}], "max_per_page": 12, "min_width": 800},
+    "brand": [{"url": "/brand/logo.svg", "as": "logo.svg", "why": "logo"}],
+    "skipped": [{"what": "kids range", "why": "no demo beat"}],
+    "fetch": {"workers": 3, "delay_ms": 0, "retries": 2}
+}

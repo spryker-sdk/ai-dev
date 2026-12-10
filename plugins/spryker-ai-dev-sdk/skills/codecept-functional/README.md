@@ -20,11 +20,11 @@ flowchart TD
     A([Test work requested]) --> B{New module<br/>or existing?}
 
     B -- "existing" --> W1[Write test class<br/>test-prefixed given/when/then name<br/>AAA body, max 3 lines per section]
-    B -- "new module" --> N1["1 · Create directory structure<br/>tests/{PyzTest,SprykerTest}/Layer/Module"]
+    B -- "new module" --> N1["1 · test-skeleton.php<br/>folder tests/&lt;Ns&gt;Test/Layer/Module"]
 
-    N1 --> N2[2 · Create codeception.yml<br/>suites + enabled helpers]
-    N2 --> N3[3 · Create the Tester in _support/]
-    N3 --> N4[4 · Create Helpers in _support/Helper/<br/>only if needed]
+    N1 --> N2[2 · it writes codeception.yml<br/>suite + the kind's helpers]
+    N2 --> N3[3 · it writes the Tester in _support/]
+    N3 --> N4[4 · with --helper: the Helper in _support/Helper/]
     N4 --> BUILD
 
     W1 --> D{Needs a helper,<br/>new Tester method,<br/>or codeception.yml change?}
@@ -92,17 +92,19 @@ docker/sdk testing console transfer:databuilder:generate
 
 ## What the skill spells out
 
-- **Directory structure** for `tests/{PyzTest,SprykerTest}/` across Zed, Client, Service, Glue,
-  Shared, and Yves — including where `_support/Helper/` and `_support/PageObject/` go.
+- **Directory structure**: the generator places each kind; Persistence and Yves Presentation tests (and
+  `_support/PageObject/`) follow the same tree by hand.
 - **The project-namespace case**: on a project with a custom namespace the tests live in
   `tests/<Ns>Test/**`, every suite config carries `projectNamespaces: ['<Ns>', 'Pyz']` (project
   first = highest precedence, or the suite silently tests `src/Pyz`), and `<Ns>Test` cests need
   hand-written `@group` blocks — the upstream sniff only generates them for `SprykerTest|PyzTest`.
-- **Module tester** at `tests/SprykerTest/[Layer]/[Module]/_support/[Module][Layer]Tester.php`, with
-  the `have[Entity]()` / `see[Entity]()` method convention and the `@method` docblock that types
-  `getFacade()` / `getFactory()`.
-- **`codeception.yml`** skeleton: namespace, paths, coverage whitelist, and the `modules.enabled`
-  list of Testify helpers.
+- **The test skeleton generator** (`scripts/test-skeleton.php`, templates in `templates/`): the test
+  class with hand-written group annotations and AAA method stubs, and, when absent, the module tester
+  (the `@method` docblock that types `getFacade()` / `getFactory()`), the `codeception.yml` suite with
+  the helpers of the kind (facade, plugin, console, publish, unit) and a `have<Entity>()` helper. Tests:
+  `tests/plugins/spryker-ai-dev-sdk/skills/codecept-functional/scripts/` in the repository (not shipped); each written PHP file
+  passes `php -l`.
+- **The `have[Entity]()` / `see[Entity]()` method convention** for testers and helpers.
 - **Key helpers** and what each unlocks — `ConfigHelper`, `DependencyHelper`, `LocatorHelper`,
   `DataCleanupHelper`, `BusinessHelper`, `CommunicationHelper`, `ConsoleHelper`, `TransactionHelper`,
   plus the Publish & Synchronize set (`PublishAndSynchronizeHelper`, `EventBehaviorHelper`,
