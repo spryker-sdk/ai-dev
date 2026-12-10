@@ -53,5 +53,5 @@ Copy `guard-stop.php` and `lib.php` into the harness's project hooks folder unde
 ## Test
 
 ```bash
-php hooks/hooks.test.php
+php tests/plugins/spryker-ai-dev-sdk/hooks/hooks.test.php   # from the repository root
 ```

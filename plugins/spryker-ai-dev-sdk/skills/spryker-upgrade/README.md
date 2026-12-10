@@ -57,7 +57,7 @@ Phase 0 (`snapshot`) and Phase 6.1 (`diff`) also run `yves-integration-scan.php`
 
 `bootstrap.php` is the shared library the scripts load; `tool-output.php` parses the tool output
 for `check-baselines.php`, `run-tools.php`, `compare-tool-runs.php` and `spryker-feature-install`. `upgrade-scripts.test.php` is the
-maintainer test suite for the scripts (`php $UP/upgrade-scripts.test.php`); it is not part of an
+maintainer test suite for the scripts (`php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/upgrade-scripts.test.php` from the repository root); it is not part of an
 upgrade run.
 
 ## What these detectors typically find on an older project
