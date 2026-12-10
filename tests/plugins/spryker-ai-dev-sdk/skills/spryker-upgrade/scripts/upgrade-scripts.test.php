@@ -2,15 +2,18 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency tests for the spryker-upgrade scripts. Run: php scripts/upgrade-scripts.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts';
 
-require __DIR__ . '/check-added-comments.php';
-require __DIR__ . '/backoffice-smoke.php';
-require __DIR__ . '/check-tooling-alignment.php';
-require __DIR__ . '/check-baselines.php';
-require __DIR__ . '/check-constant-overrides.php';
-require __DIR__ . '/storage-search-counts.php';
-require __DIR__ . '/check-performance.php';
+/** Zero-dependency tests for the spryker-upgrade scripts. Run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/upgrade-scripts.test.php */
+
+require SCRIPT_DIR . '/check-added-comments.php';
+require SCRIPT_DIR . '/backoffice-smoke.php';
+require SCRIPT_DIR . '/check-tooling-alignment.php';
+require SCRIPT_DIR . '/check-baselines.php';
+require SCRIPT_DIR . '/check-constant-overrides.php';
+require SCRIPT_DIR . '/storage-search-counts.php';
+require SCRIPT_DIR . '/check-performance.php';
 
 $failures = 0;
 $count = 0;
@@ -31,7 +34,7 @@ function run_script(string $script, array $args, string $projectDir, string $sta
 {
     $environment = array_merge(getenv(), ['SPRYKER_PROJECT_ROOT' => $projectDir, 'SPRYKER_UPGRADE_STATE_DIR' => $stateDir], $env);
     $process = proc_open(
-        array_merge([PHP_BINARY, __DIR__ . '/' . $script], $args),
+        array_merge([PHP_BINARY, SCRIPT_DIR . '/' . $script], $args),
         [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
         $pipes,
         $projectDir,
@@ -687,7 +690,7 @@ $counts = $tmp . '/counts';
 $countsState = $counts . '/.spryker-upgrade/state';
 write_file($counts . '/composer.json', "{}\n");
 mkdir($countsState, 0777, true);
-copy(__DIR__ . '/storage-search-counts.php', $countsState . '/storage-search-counts.php');
+copy(SCRIPT_DIR . '/storage-search-counts.php', $countsState . '/storage-search-counts.php');
 $sqliteFile = $counts . '/db.sqlite';
 $countsScript = $countsState . '/storage-search-counts.php';
 $runCounts = static function (array $args, array $env = []) use ($countsScript, $counts): array {
