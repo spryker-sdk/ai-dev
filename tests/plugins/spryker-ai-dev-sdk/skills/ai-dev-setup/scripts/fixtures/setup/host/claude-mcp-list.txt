@@ -1,0 +1,6 @@
+Checking MCP server health…
+
+claude.ai Google Docs: https://mcp.example.com/docs?token=SECRET_QUERY_VALUE - ✔ Connected
+project: __ROOT__/docker/sdk console ai-dev:mcp-server -q - ✔ Connected
+spryker-project: __ROOT__/docker/sdk console ai-dev:mcp-server -q - ✘ Failed to connect
+other-shop: /elsewhere/other-shop/docker/sdk console ai-dev:mcp-server -q - ✔ Connected

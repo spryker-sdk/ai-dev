@@ -1,0 +1,11 @@
+{
+  "name": "b2b-demo-marketplace-e2e",
+  "description": "Project-owned Cypress end-to-end tests for the B2B Marketplace Demo Shop",
+  "scripts": {
+    "cy:open": "npx cypress open",
+    "cy:run": "npx cypress run",
+    "lint:check": "eslint . ",
+    "prettier:check": "prettier . --check",
+    "code:check": "eslint . ; prettier . --check"
+  }
+}

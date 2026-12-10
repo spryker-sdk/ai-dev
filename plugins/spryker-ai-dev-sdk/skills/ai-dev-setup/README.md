@@ -37,9 +37,10 @@ Step 0 runs before everything else, cheaply and in order — first match wins:
 | `TERM_PROGRAM=vscode` (and signal 1 did not match) | VS Code Copilot |
 | nothing matched | ask the user: Claude Code / GitHub Copilot CLI / VS Code Copilot / other |
 
-Detection is best-effort, so the skill states the result in one line and lets you correct it before
-acting — a wrong harness writes the right content to paths nothing reads. The decision goes into
-`run.log` alongside the mode decision.
+`scripts/setup.php detect` reads these signals, and in the same call the requirements, the preflight
+and the project state. Detection is best-effort, so the skill states the result in one line and lets
+you correct it before acting — a wrong harness writes the right content to paths nothing reads. The
+decision goes into `run.log` alongside the mode decision.
 
 ## Per-harness artifacts
 
@@ -61,6 +62,8 @@ Mirrors `TOOL_ARTIFACT_MAP` in `src/SprykerSdk/Zed/AiDev/AiDevConfig.php`.
 | VS Code | `.vscode/mcp.json` (**`servers`** key, not `mcpServers`) | VS Code only |
 | Copilot cloud agent | the repository's Copilot coding agent settings on GitHub | the cloud agent — the skill links, never automates |
 
+`scripts/setup.php mcp` prints the user-level command with the literal name and path, and never runs
+it (it writes outside the project); `--write project` and `--write vscode` write the two project files.
 The server name is the project folder basename in every branch, and the trailing `-q` is mandatory in
 every branch. `.vscode/mcp.json` is not read by Copilot CLI and `.mcp.json` is not read by VS Code, so
 a developer who uses both needs both files — the skill says so rather than letting you find out.
@@ -69,10 +72,10 @@ a developer who uses both needs both files — the skill says so rather than let
 
 ```mermaid
 flowchart TD
-    A([Invoked]) --> H0["Step 0 — detect the harness<br/>CLAUDECODE · COPILOT_HOME · TERM_PROGRAM<br/>ask if none matched"]
+    A([Invoked]) --> H0["Step 0 — setup.php detect<br/>CLAUDECODE · COPILOT_HOME · TERM_PROGRAM<br/>ask if none matched"]
     H0 --> HC["Confirm in one line, log it.<br/>Everything below branches on this"]
     HC --> SA["Signal A — read the user's invocation<br/>install-words vs refresh-words vs rules-only-words"]
-    SA --> SB["Signal B — read project state<br/>composer show · instructions file ·<br/>rules folder · mcp list · .mcp.json"]
+    SA --> SB["Signal B — setup.php detect<br/>package in composer.lock · instructions file ·<br/>rules folder · MCP entry · .mcp.json"]
     SB --> D{"Combine A + B"}
 
     D -- "A=rules only, or<br/>no Composer / no docker/sdk" --> RO
@@ -100,43 +103,43 @@ flowchart TD
     R0["Requirements — HARD preconditions"] --> RC{"composer on PATH<br/>AND docker/sdk help works?"}
     RC -- "either missing" --> HALT(["Tell the user what's missing, offer<br/>rules-only, stop. Never run docker/sdk up<br/>or install Composer for them"])
     HALT -.-> RO
-    RC -- "both OK" --> P{"Preflight —<br/>composer.json has spryker/* AND<br/>a ConsoleDependencyProvider exists?"}
+    RC -- "both OK" --> P{"Preflight (setup.php detect) —<br/>composer.json has spryker/* AND<br/>a ConsoleDependencyProvider exists?"}
     P -- "no" --> HALT
     P -- "yes" --> S1
 
-    S1{"Step 1 — composer show +<br/>composer outdated"}
-    S1 -- "not found" --> S1I["composer require spryker-sdk/ai-dev --dev<br/>or docker/sdk cli composer require"]
+    S1{"Step 1 — setup.php install<br/>composer.lock version · --outdated"}
+    S1 -- "not found" --> S1I["composer require spryker-sdk/ai-dev --dev<br/>or docker/sdk cli composer require<br/>(the script prints both)"]
     S1 -- "installed, up to date" --> S1T
     S1 -- "newer available" --> S1A{"Ask before<br/>composer update"} --> S1T
-    S1I --> S1T{"src/Generated/Shared/Transfer/AiDev*<br/>present?"}
+    S1I --> S1T{"AiDev*Transfer.php<br/>generated?"}
     S1T -- "no" --> S1G["docker/sdk cli console transfer:generate<br/>success = banner ONLY, nothing else"] --> S2
     S1T -- "yes" --> S2
 
-    S2["Step 2 — find every<br/>*/Zed/Console/ConsoleDependencyProvider.php"]
+    S2["Step 2 — setup.php install finds every<br/>src/*/Zed/Console/ConsoleDependencyProvider.php"]
     S2 --> S2L{"More than one?<br/>which is the LEAF?"}
     S2L -- "one file" --> S2W
-    S2L -- "chain calls parent::getConsoleCommands" --> S2W
-    S2L -- "a non-leaf skips parent::" --> S2Q{"Ask: wire the leaf directly,<br/>or add the parent:: call?"} --> S2W
-    S2W["Per-console pre-check, then add only<br/>the missing import / class_exists-guarded<br/>registration for McpServerConsole +<br/>AiToolSetupConsole. NOT GeneratePromptsConsole"]
+    S2L -- "every override calls parent::getConsoleCommands" --> S2W
+    S2L -- "an override skips parent::" --> S2Q{"Ask: wire the leaf directly (--file),<br/>or add the parent:: call?"} --> S2W
+    S2W["setup.php install --wire adds only<br/>the missing import / class_exists-guarded<br/>registration for McpServerConsole +<br/>AiToolSetupConsole. NOT GeneratePromptsConsole"]
 
-    S2W --> S3{"Step 3 — harness mcp list:<br/>entry named after the project basename?"}
+    S2W --> S3{"Step 3 — setup.php mcp:<br/>entry named after the project basename?"}
     S3 -- "connected" --> S4
     S3 -- "exists but FAILING" --> DEFER["Do NOT re-register.<br/>Defer the decision to Step 4"] --> S4
     S3 -- "absent" --> S3B{"Which scope?"}
-    S3B -- "user-level" --> S3A["claude mcp add / copilot mcp add<br/>$(basename $(pwd)) -- $(pwd)/docker/sdk<br/>console ai-dev:mcp-server -q<br/>the -q is mandatory: the banner<br/>would pollute stdio"] --> S4
-    S3B -- "shared repo" --> S3J[".mcp.json (both CLIs) and/or<br/>.vscode/mcp.json (servers key).<br/>Ask before writing into the team's diff"] --> S4
+    S3B -- "user-level" --> S3A["run the claude mcp add / copilot mcp add<br/>command the script prints:<br/>name -- project/docker/sdk<br/>console ai-dev:mcp-server -q<br/>the -q is mandatory: the banner<br/>would pollute stdio"] --> S4
+    S3B -- "shared repo" --> S3J["setup.php mcp --write project (.mcp.json, both CLIs)<br/>and/or --write vscode (.vscode/mcp.json).<br/>Ask before writing into the team's diff"] --> S4
 
-    S4{"Step 4 — Verify<br/>docker/sdk cli console | grep ai-dev:<br/>exactly two commands?<br/>mcp entry connected?"}
+    S4{"Step 4 — setup.php verify<br/>exactly two ai-dev:* commands?<br/>mcp entry connected?"}
     S4 -- "consoles missing" --> S2
     S4 -- "deferred entry recovered" --> S5
     S4 -- "entry STILL failing" --> ASK5{"Surface the exact error, ask about<br/>mcp remove + re-register"} --> S5
     S4 -- "all green" --> S5
 
     S5["Step 5 — artifacts, one consent each<br/>Auto mode does NOT bypass these prompts"]
-    S5 --> A1{"Artifact 1 — instructions file<br/>absent / bundled / custom?"}
-    A1 -- "absent" --> A1A["Ask, then cp AGENTS.example.md"]
-    A1 -- "matches bundled" --> A1B["Ask: overwrite or keep"]
-    A1 -- "custom" --> A1C["THREE choices:<br/>keep · overwrite · MERGE (recommended)<br/>append only whole missing sections"]
+    S5 --> A1{"Artifact 1 — setup.php instructions<br/>absent / bundled / custom?"}
+    A1 -- "absent" --> A1A["Ask, then --apply copy"]
+    A1 -- "matches bundled" --> A1B["Ask: overwrite (--apply overwrite) or keep"]
+    A1 -- "custom" --> A1C["THREE choices:<br/>keep · overwrite · MERGE (recommended)<br/>--apply merge appends whole missing sections"]
     A1A --> A2
     A1B --> A2
     A1C --> A2
@@ -207,8 +210,8 @@ flags an existing wiring for removal rather than deleting it silently.
   error and ask.
 - **The MCP name is the project's folder basename, never a generic one.** Developers with several
   Spryker checkouts on one machine would otherwise collide on a single shared entry in the harness's
-  user-level config. The state check greps `^<name>:` — anchored, colon-delimited — because a substring
-  match false-positives on an entry whose name merely contains the project basename.
+  user-level config. The script matches the entry by its exact name, so an entry whose name merely
+  contains the project basename is not taken for it.
 - **`-q` on the MCP command is mandatory.** MCP speaks over stdio, and the `docker/sdk console` banner
   would otherwise break the handshake. This holds in every registration branch, file-based ones included.
 - **Overwriting is always a separate, explicit consent.** Auto mode does not bypass Step 5's prompts —
@@ -221,6 +224,16 @@ flags an existing wiring for removal rather than deleting it silently.
   `composer update spryker-sdk/ai-dev` first, then re-run in update flow. The plugin's own install
   directory is not a substitute source: it points at whichever project loaded the plugin, possibly a
   different one on the same machine.
+
+## Script
+
+`scripts/setup.php` does the fixed checks and edits: `detect` (Step 0, Requirements, Preflight,
+Signal B), `install` (Steps 1–2, `--wire` for the console wiring), `mcp` (Step 3), `verify` (Step 4)
+and `instructions` (Step 5, Artifact 1). It writes only inside the project, prints at most 12 lines and
+writes the detail to `.ai-dev/ai-dev-setup/<mode>.md`. The choices stay with the person: the script
+prints the user-level `mcp add` command and the Composer commands, and writes a project file only on an
+explicit flag. `tests/plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/scripts/setup.test.php` covers it with fixtures, every host probe replaced
+(`SPRYKER_AI_DEV_SETUP_PROBES`).
 
 ## Run artifacts
 

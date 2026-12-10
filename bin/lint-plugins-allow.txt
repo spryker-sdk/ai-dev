@@ -15,7 +15,7 @@ plugins/README.md|Claude|8
 # Claude Code row above the Copilot rows; MCP branch A is paired with branch B (copilot mcp add).
 plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/SKILL.md|.claude/|1
 plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/SKILL.md|CLAUDE.md|2
-plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/SKILL.md|CLAUDE_PROJECT_DIR|3
+plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/SKILL.md|CLAUDE_PROJECT_DIR|1
 plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/SKILL.md|Claude|12
 plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/SKILL.md|claude mcp add|1
 plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/README.md|.claude/|1

@@ -1,0 +1,12 @@
+{
+    "name": "spryker-shop/b2b-demo-marketplace",
+    "require": {
+        "php": ">=8.3",
+        "spryker-feature/cart": "202512.0",
+        "spryker/kernel": "^3.80.0"
+    },
+    "require-dev": {
+        "spryker-sdk/ai-dev": "^0.6.0",
+        "spryker/code-sniffer": "^0.17.32"
+    }
+}
