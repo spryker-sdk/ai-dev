@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency tests for refresh.php. Run: php scripts/refresh.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/spryker-refresher/scripts';
 
-require __DIR__ . '/refresh.php';
+/** Zero-dependency tests for refresh.php. Run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-refresher/scripts/refresh.test.php */
+
+require SCRIPT_DIR . '/refresh.php';
 
 $failures = 0;
 $count = 0;
@@ -42,7 +45,7 @@ function git(string $dir, string ...$args): string
 function refresh(string $projectDir, array $args, array $env = []): array
 {
     $process = proc_open(
-        array_merge([PHP_BINARY, __DIR__ . '/refresh.php'], $args),
+        array_merge([PHP_BINARY, SCRIPT_DIR . '/refresh.php'], $args),
         [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
         $pipes,
         $projectDir,
