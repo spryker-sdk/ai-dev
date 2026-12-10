@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency tests for namespace.php: a fixture project per case. No Docker, no network, no real project. Run: php scripts/namespace.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/configure-codebase/scripts';
+
+/** Zero-dependency tests for namespace.php: a fixture project per case. No Docker, no network, no real project. Run: php tests/plugins/spryker-ai-dev-sdk/skills/configure-codebase/scripts/namespace.test.php */
 
 $failures = 0;
 $count = 0;
@@ -40,7 +43,7 @@ function project(string $name): string
 /** @return array{0: int, 1: string} */
 function run(string $project, array $args): array
 {
-    $process = proc_open(array_merge([PHP_BINARY, __DIR__ . '/namespace.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, ['PATH' => (string) getenv('PATH')]);
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/namespace.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, ['PATH' => (string) getenv('PATH')]);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
     fclose($pipes[2]);
@@ -171,7 +174,7 @@ file_put_contents($seed . '/Example/ExampleCest.php', "<?php\n// edited by the t
 check('an edited seed file is kept', file_get_contents($seed . '/Example/ExampleCest.php') === "<?php\n// edited by the team\n" && str_contains((string) file_get_contents($p . '/.ai-dev/configure-codebase/seed.md'), 'kept: tests/AcmeTest/Shared/Example/Example/ExampleCest.php'));
 
 $p = project('seed-no-module');
-$templates = __DIR__ . '/../templates/seed';
+$templates = SCRIPT_DIR . '/../templates/seed';
 check('the templates exist next to the script', is_file($templates . '/codeception.yml.tpl') && is_file($templates . '/ExampleCest.php.tpl') && is_file($templates . '/ProjectNamespaceCest.php.tpl'));
 mkdir($p . '/tests/AcmeTest/Shared', 0777, true);
 file_put_contents($p . '/tests/AcmeTest/Shared/Example', 'not a folder');

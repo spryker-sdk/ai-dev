@@ -232,7 +232,7 @@ Signal B), `install` (Steps 1–2, `--wire` for the console wiring), `mcp` (Step
 and `instructions` (Step 5, Artifact 1). It writes only inside the project, prints at most 12 lines and
 writes the detail to `.ai-dev/ai-dev-setup/<mode>.md`. The choices stay with the person: the script
 prints the user-level `mcp add` command and the Composer commands, and writes a project file only on an
-explicit flag. `scripts/setup.test.php` covers it with fixtures, every host probe replaced
+explicit flag. `tests/plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/scripts/setup.test.php` covers it with fixtures, every host probe replaced
 (`SPRYKER_AI_DEV_SETUP_PROBES`).
 
 ## Run artifacts

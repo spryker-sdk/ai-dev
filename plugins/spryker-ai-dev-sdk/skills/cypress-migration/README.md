@@ -100,7 +100,7 @@ flowchart TD
 It is PHP like the other plugin scripts: it edits `composer.json` as JSON, and the tests run on host PHP
 without Node. It writes only inside the project, never runs Composer or npm (it prints those commands),
 prints at most 12 lines and writes the detail to `.ai-dev/cypress-migration/<mode>.md`.
-`scripts/migrate.test.php` covers it with fixtures, every git call replaced
+`tests/plugins/spryker-ai-dev-sdk/skills/cypress-migration/scripts/migrate.test.php` covers it with fixtures, every git call replaced
 (`SPRYKER_CYPRESS_MIGRATION_PROBES`).
 
 ## Ownership split with `project-ci-generator`

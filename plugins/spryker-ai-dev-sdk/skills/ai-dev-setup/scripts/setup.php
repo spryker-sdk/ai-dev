@@ -19,7 +19,7 @@
  * the exact command. The network is used only by `install --outdated` (composer outdated).
  *
  * Test seam: SPRYKER_AI_DEV_SETUP_PROBES names a JSON file that replaces every host probe
- * (commands, environment, files outside the project); see setup.test.php.
+ * (commands, environment, files outside the project); see tests/plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/scripts/setup.test.php.
  *
  * Exit codes: 0 good (nothing to do or decide); 1 findings, or a decision for the person; 2 the script
  * could not run (usage, no composer.json in the working folder, a file it cannot parse).
