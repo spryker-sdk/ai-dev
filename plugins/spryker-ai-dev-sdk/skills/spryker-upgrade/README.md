@@ -54,7 +54,7 @@ SPRYKER_UPGRADE_STATE_DIR=/path/to/state     # move baselines/reports (e.g. a CI
 Phase 0 (`snapshot`) and Phase 6.1 (`diff`) also run `yves-integration-scan.php` from the sibling `yves-twig-integration` skill: which widgets the upgrade added that no template the project renders calls. Its findings are suggestions for the developer, not upgrade damage.
 
 `bootstrap.php` is the shared library the scripts load. `upgrade-scripts.test.php` is the
-maintainer test suite for the scripts (`php $UP/upgrade-scripts.test.php`); it is not part of an
+maintainer test suite for the scripts (`php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/upgrade-scripts.test.php` from the repository root); it is not part of an
 upgrade run.
 
 ## What these detectors typically find on an older project

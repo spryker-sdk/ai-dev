@@ -30,4 +30,4 @@ flowchart TD
 | Script | Use |
 |---|---|
 | `scripts/yves-integration-scan.php` | `scan` (default), `snapshot`, `diff`; `--package=`, `--module=`, `--json`. Writes `.ai-dev/yves-integration/report.json`. |
-| `scripts/yves-integration-scan.test.php` | Zero-dependency tests on a generated fixture project: `php scripts/yves-integration-scan.test.php`. |
+| `tests/plugins/spryker-ai-dev-sdk/skills/yves-twig-integration/scripts/yves-integration-scan.test.php` (repository, not shipped) | Zero-dependency tests on a generated fixture project; run it with `php` from the repository root. |

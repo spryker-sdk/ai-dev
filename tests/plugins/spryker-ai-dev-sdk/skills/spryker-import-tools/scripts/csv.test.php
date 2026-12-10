@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts';
+
 /**
- * Zero-dependency test for scripts/csv.php. Run: php scripts/csv.test.php
+ * Zero-dependency test for scripts/csv.php. Run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts/csv.test.php
  * Exits 0 if all pass, 1 otherwise. No phpunit (zero-dep rule).
  */
 
-require __DIR__ . '/csv.php';
+require SCRIPT_DIR . '/csv.php';
 
 $failures = 0;
 $count = 0;
@@ -92,7 +95,7 @@ check('match exact still default', csv_filter($blocks, ['block_key' => 'cms-bloc
 
 // --- CLI: columns / read / filter / delete via subprocess ---
 $php = PHP_BINARY;
-$lib = escapeshellarg(__DIR__ . '/csv.php');
+$lib = escapeshellarg(SCRIPT_DIR . '/csv.php');
 $f = escapeshellarg($fixture);
 
 $colsJson = shell_exec("{$php} {$lib} columns {$f}");
@@ -233,7 +236,7 @@ check('distinct: missing column throws', (function () use ($distData) { try { cs
 // CLI: --plain output for inspection commands (no JSON to parse), and clean
 // JSON error (not an uncaught throw) when a command hits a missing column.
 $php = PHP_BINARY;
-$lib = escapeshellarg(__DIR__ . '/csv.php');
+$lib = escapeshellarg(SCRIPT_DIR . '/csv.php');
 $distFile = $tmp . '/dist.csv';
 file_put_contents($distFile, "sku,currency\nA,EUR\nB,EUR\nC,USD\n");
 $plain = shell_exec("{$php} {$lib} distinct " . escapeshellarg($distFile) . ' --column currency --plain 2>&1');
@@ -552,6 +555,35 @@ $arBad = json_decode((string) shell_exec("{$php} {$lib} add-row " . escapeshella
 check('CLI add-row: unknown column is a hard error, file untouched', ($arBad['status'] ?? '') === 'error' && count(csv_read($ap)['rows']) === 4);
 $orderJson = json_decode((string) shell_exec("{$php} {$lib} columns --plain " . escapeshellarg($ap) . ' 2>/dev/null'), true);
 check('CLI: a flag before the file names the actual problem', ($orderJson['status'] ?? '') === 'error' && str_contains(json_encode($orderJson), 'did you put a --flag before the file'));
+
+// --- CLI: --help / --help <command> ---
+$helpRun = static function (string $args) use ($php, $lib): array {
+    $out = [];
+    $code = 0;
+    exec("{$php} {$lib} {$args} 2>&1", $out, $code);
+
+    return [implode("\n", $out), $code];
+};
+[$helpAll, $helpAllCode] = $helpRun('--help');
+check('CLI --help: exit 0, lists the commands and points to --help <command>', $helpAllCode === 0 && str_contains($helpAll, 'usage: csv.php') && str_contains($helpAll, '--help <command>'));
+check('CLI --help: prints the general rules (files before flags, atomic LF writes)', str_contains($helpAll, 'Files are positional and come before the flags') && str_contains($helpAll, 'LF-terminated'));
+[$helpFilter, $helpFilterCode] = $helpRun('--help filter');
+check('CLI --help filter: exit 0, full explanation and the worked example', $helpFilterCode === 0 && str_contains($helpFilter, 'keep matching rows') && str_contains($helpFilter, '--match prefix'));
+[$helpAfter, $helpAfterCode] = $helpRun('filter --help');
+[$helpAfterFile, $helpAfterFileCode] = $helpRun('filter some.csv --where a=b --help');
+check('CLI <command> --help: same text as --help <command>, also after files and flags', $helpAfterCode === 0 && $helpAfter === $helpFilter && $helpAfterFileCode === 0 && $helpAfterFile === $helpFilter);
+$usageCommands = [];
+foreach (csv_usage_lines() as $line) {
+    if (preg_match('/^  ([a-z-]+) /', $line, $m)) {
+        $usageCommands[] = $m[1];
+    }
+}
+$missingHelp = array_values(array_diff($usageCommands, array_keys(csv_help_texts())));
+check('CLI --help: every command in the usage list has a help text', $usageCommands !== [] && $missingHelp === []);
+[$helpBad, $helpBadCode] = $helpRun('--help nope');
+check('CLI --help <unknown>: exit 2 with a JSON error naming the known commands', $helpBadCode === 2 && str_contains((string) (json_decode($helpBad, true)['errors'][0] ?? ''), "unknown command 'nope'"));
+[, $noArgCode] = $helpRun('');
+check('CLI with no argument still prints the usage error, exit 2', $noArgCode === 2);
 
 // cleanup
 array_map('unlink', glob($tmp . '/*') ?: []);
