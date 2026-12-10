@@ -49,6 +49,12 @@ companion files in this directory:
   operating principles, the decision & question log, and the red-flags list. **Read it once at the
   start of every run, before Step 0.**
 
+**Locations.** `<RUN-LOG>` is `<skill-dir>/../spryker-customization/scripts/run-log.php`, where
+`<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded.
+Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the
+project root; `php <RUN-LOG> --help` gives the modes, output and exit codes. It writes every line of
+`run.log` and `decisions.md` (run `spryker-bugfix/<bugfix-id>`).
+
 ## Context discipline (summary)
 
 Heavy work (browser, XDebug, codecept, phpcs/phpstan, review, final verification, CI logs) runs in
@@ -87,7 +93,7 @@ structured multiple-choice questions, asked in two back-to-back batches of four)
 free-text description), base branch, env freshness, pre-push personal review, **PR delivery** (create a
 PR or not, and via which channel — auto / `gh` / a named forge MCP / push-only), **Cypress E2E
 coverage** (auto / always / skip — gates Step 9b), and extra expectations
-beyond the default scope. Then create `$BUGFIX_DIR` + `run.log` step logger, **probe `PR_CHANNEL`**,
+beyond the default scope. Then create `$BUGFIX_DIR` with `php <RUN-LOG> init` (the step logger), **probe `PR_CHANNEL`**,
 handle the env-reset decision, and — only if a ticket was given and its tracker is reachable — pull the
 ticket for extra context. Read [stages.md](stages.md) § Step 0 before executing this stage.
 

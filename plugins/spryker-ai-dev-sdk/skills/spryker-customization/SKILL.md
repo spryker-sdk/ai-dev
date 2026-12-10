@@ -22,7 +22,11 @@ Without this step, a sizing change can turn into a new Twig organism, PHP overri
 
 Every run keeps a written trail in `$BUILD_DIR` = `$(pwd)/.ai-dev/spryker-customization/<feature-slug>/`, so the commit gate is judged on evidence rather than memory and a resumed run can re-orient. Three files: `run.log` (append-only timeline, one line per step boundary), `decisions.md` (rationale per fork + an OPEN QUESTIONS / RISKS section that feeds the Step 8 Caveats), `<stage>-<n>.log` (bulk subagent/gate output — never into `run.log` or your context). Three fixed rules: **never log a step green that wasn't**, **log every self-correct iteration, not just the exit**, and **bulk output goes to a file**.
 
-**Hard gate — before creating `$BUILD_DIR` at the end of Step 0, read [references/run-logging.md](references/run-logging.md) now.** It carries the folder layout, the `run.log` line format, the full what-to-log list, and the `decisions.md` rules (including recording overruled warnings with their predicted failure). Do not log from memory of this summary.
+**Locations.** `<RUN-LOG>` is `<skill-dir>/scripts/run-log.php` and `<DEBUG-CLEANUP>` is `<skill-dir>/../ai-runtime-debugging/scripts/ai-debug-cleanup.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute both inline as literal paths; never set a shell variable and never `cd`. Run the scripts from the project root. Each script prints its flags, output and exit codes with `--help`.
+
+**Write `run.log` and `decisions.md` only with `php <RUN-LOG>`** (run `spryker-customization/<feature-slug>`): it creates the folder, adds the timestamp and keeps the line format. Read the files with the file read tool.
+
+**Hard gate — before creating `$BUILD_DIR` at the end of Step 0, read [references/run-logging.md](references/run-logging.md) now.** It carries the `run-log.php` call for each event, the full what-to-log list, and the `decisions.md` rules (including recording overruled warnings with their predicted failure). Do not log from memory of this summary.
 
 ## Step 0: Setup decisions (quality bar + phases)
 
@@ -96,7 +100,7 @@ The workflow has these phases. **Show the user the list, mark each on/off with s
 
 Present this as a checklist to the user. Confirm their choices before moving to Step 1. **Whatever phases are off, do not invoke their subagents** — skip those steps entirely in the workflow below.
 
-Once the quality bar and phase list are confirmed, **create `$BUILD_DIR` with `run.log` and `decisions.md`** — reading [references/run-logging.md](references/run-logging.md) first, per the hard gate in "Run logging" above — start `decisions.md` with its `title:` / `status:` header, and record the quality bar plus the on/off phase list as the first entries. Everything from here on appends to them.
+Once the quality bar and phase list are confirmed, **create `$BUILD_DIR` with `php <RUN-LOG> init spryker-customization/<feature-slug> --title "<title>"`** — reading [references/run-logging.md](references/run-logging.md) first, per the hard gate in "Run logging" above. It writes `run.log`, and `decisions.md` with its `title:` / `status: in-progress` header. Record the quality bar plus the on/off phase list as the first entries. Everything from here on appends to them.
 
 ## Step 0c: PRD source — confirm before intake
 
@@ -416,15 +420,9 @@ in `run.log` (a skip is logged as a decision):
 Once the self-correction loop has finished (and Step 7a, when its phase is on) — the code is now
 stable — run the final pre-commit pass. Run these on the **final** set of edited files, not an interim version. **This is the only step in the workflow where `static-validation` runs.** Steps 4, 5 and 7 hold it back (see their guards); it runs here.
 
-**Instrumentation cleanup (always, if `ai-runtime-debugging` was used at any point in Step 4 or Step 7).** Strip every trace of debug instrumentation **before** static validation starts — otherwise phpstan or the reviewer will flag it:
+**Instrumentation cleanup (always, if `ai-runtime-debugging` was used at any point in Step 4 or Step 7).** Strip every trace of debug instrumentation **before** static validation starts — otherwise phpstan or the reviewer will flag it. Run `php <DEBUG-CLEANUP>` (add `--base <the branch point>` when the branch has commits). It prints each `[AI-DEBUG]` line, `@group AITestCase` tag, `ai-debug.log` fallback write and debug-only `LoggerTrait` line in `src/` and `tests/` with `file:line`, then under TO CHECK each file with an added `LoggerTrait` that also logs without the tag, or `clean`; exit 0 clean, 1 hits or a file to check. It deletes nothing.
 
-```bash
-grep -rn '\[AI-DEBUG\]' src/ tests/        # any tagged log lines still in source?
-grep -rn '@group AITestCase' src/ tests/   # any temporary test-grouping tags?
-git diff -- src/ | grep -E '^\+.*(LoggerTrait|file_put_contents.*ai-debug)'  # `use LoggerTrait;` or fallback writes added during debugging?
-```
-
-Any match → remove that line (or `git checkout --` the file if every change in it was instrumentation). Re-run `spryker-refresher` if you removed code that affects autoload or DI.
+Any hit → remove that line (or `git checkout --` the file if every change in it was instrumentation), then run the check again until it prints `clean`. For each file under TO CHECK, check whether the trait and its log lines are part of the feature: if they were added for debugging, remove them and run the check again; if they are part of the feature, run it again with `--keep <file>`. Re-run `spryker-refresher` if you removed code that affects autoload or DI.
 
 **P&S consistency check (any feature touching search or key-value storage).** Two greps, each a red finding if it hits:
 
