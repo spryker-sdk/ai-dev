@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency tests for runtime.php and deploy-file.php. Run: php scripts/runtime.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/spryker-runtime/scripts';
 
-require __DIR__ . '/runtime.php';
+/** Zero-dependency tests for runtime.php and deploy-file.php. Run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-runtime/scripts/runtime.test.php */
+
+require SCRIPT_DIR . '/runtime.php';
 
 $failures = 0;
 $count = 0;
@@ -34,7 +37,7 @@ function runtime(string $projectDir, array $args, array $env = []): array
     $environment = array_merge(getenv(), $env);
     unset($environment[SR_PASSWORD_ENV]);
     $environment = array_merge($environment, $env);
-    $process = proc_open(array_merge([PHP_BINARY, __DIR__ . '/runtime.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $projectDir, $environment);
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/runtime.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $projectDir, $environment);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
     fclose($pipes[2]);

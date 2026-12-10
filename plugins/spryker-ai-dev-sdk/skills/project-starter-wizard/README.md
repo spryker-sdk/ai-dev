@@ -113,7 +113,7 @@ flowchart TD
 | [`scripts/preflight.php`](scripts/preflight.php) | The §0 checks, read-only: flavor, state file, this clone's containers, volume collision, ports, Composer token and GitHub rate limit, disk, platform, git remote, the SDK pin, `/etc/hosts`, inventory, the evidence for "already a project?", and the gate baseline (`baseline` mode captures it). Prints each finding in its bucket; the detail goes to `.ai-dev/preflight-report.md`. |
 | [`scripts/wizard-step.php`](scripts/wizard-step.php) | The step bookkeeping of both state files: `done` (gate, file checks, evidence file, row, the END line of `run.log`), `start`, `note`, `resume`. |
 | [`scripts/pitfalls.php`](scripts/pitfalls.php) | The Known-traps lookup: error text or a log file in, the matching `pitfalls.md` entries out; `--section`, `--sections`. |
-| `scripts/*.test.php`, `scripts/fixtures/` | The tests of the three scripts (fixtures, no Docker, no network); run in CI. |
+| `tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/` (repository, not shipped) | The tests of the three scripts and their fixtures (no Docker, no network); run in CI. |
 | [`references/preflight.md`](references/preflight.md) | How to act on the pre-flight findings — attribution, the volume collision and its ranked fixes, the SDK pin exception, the permission allowlist, `/etc/hosts`. |
 | [`references/steps.md`](references/steps.md) | Detail behind steps 1 and 7 — the robot/acceptance lane decision, a dropped suite's footprint, cypress-migration's ordering and gating. |
 | [`references/hard-stops.md`](references/hard-stops.md) | Detail behind hard-stop (b) and standing approval — the three recoverability preconditions, batching deletions into one gate, the proof a decision-log entry carries. |
