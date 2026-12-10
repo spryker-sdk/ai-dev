@@ -76,7 +76,7 @@ flowchart TD
 | [`logging.md`](logging.md) | The default technique. The two log destinations (cli → file on disk vs. FPM → `php://stderr`), `LoggerTrait` usage and where it does/doesn't work, the `file_put_contents` fallback, copy-paste read-back commands, and a logging pitfalls table. |
 | [`step-debug.md`](step-debug.md) | XDebug via a DBGp-MCP bridge — how to detect whether one is loaded, the four known bridge options, the human-side setup only the user can do, a worked breakpoint→inspect→cleanup example, how to trigger Xdebug from each entry point, and step-debug pitfalls. |
 | [`test-narrowing.md`](test-narrowing.md) | Running one class or one method with `docker/sdk testing`, the exact positional syntax and why `--filter`/`--grep` don't work, the `@depends` skip gotcha, and the `@group AITestCase` workaround. |
-| [`scripts/ai-debug-cleanup.php`](scripts/ai-debug-cleanup.php) | The cleanup check: lists the `[AI-DEBUG]` lines, `ai-debug.log` fallback writes, debug-only `LoggerTrait` lines and `@group AITestCase` tags with `file:line`, or prints `clean`. Read-only. `spryker-customization` Step 7b runs it too. Test: `scripts/ai-debug-cleanup.test.php`. |
+| [`scripts/ai-debug-cleanup.php`](scripts/ai-debug-cleanup.php) | The cleanup check: lists the `[AI-DEBUG]` lines, `ai-debug.log` fallback writes, debug-only `LoggerTrait` lines and `@group AITestCase` tags with `file:line`, or prints `clean`. Read-only. `spryker-customization` Step 7b runs it too. Test: `tests/plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/scripts/ai-debug-cleanup.test.php` (repository, not shipped). |
 
 ## Techniques at a glance
 

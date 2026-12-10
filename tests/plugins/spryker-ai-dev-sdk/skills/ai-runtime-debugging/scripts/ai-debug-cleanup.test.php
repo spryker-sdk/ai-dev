@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency tests for ai-debug-cleanup.php: a fixture project in a temporary git repository, no Docker. Run: php scripts/ai-debug-cleanup.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/scripts';
 
-require __DIR__ . '/ai-debug-cleanup.php';
+/** Zero-dependency tests for ai-debug-cleanup.php: a fixture project in a temporary git repository, no Docker. Run: php tests/plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/scripts/ai-debug-cleanup.test.php */
+
+require SCRIPT_DIR . '/ai-debug-cleanup.php';
 
 $failures = 0;
 $count = 0;
@@ -28,7 +31,7 @@ const FIXTURES = __DIR__ . '/fixtures/ai-debug-cleanup';
 function cleanup(string $project, array $args = []): array
 {
     $env = ['PATH' => (string) getenv('PATH'), 'HOME' => $project, 'TZ' => 'UTC', 'GIT_CONFIG_NOSYSTEM' => '1'];
-    $process = proc_open(array_merge([PHP_BINARY, __DIR__ . '/ai-debug-cleanup.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/ai-debug-cleanup.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
     fclose($pipes[2]);
@@ -215,7 +218,7 @@ check('--help: exit 0, the kinds and the exit codes', $code === 0 && str_contain
 // --- the script deletes nothing: no write call outside the detail file ---
 $calls = [];
 $strings = [];
-foreach (token_get_all((string) file_get_contents(__DIR__ . '/ai-debug-cleanup.php')) as $token) {
+foreach (token_get_all((string) file_get_contents(SCRIPT_DIR . '/ai-debug-cleanup.php')) as $token) {
     if (is_array($token) && $token[0] === T_STRING) {
         $calls[] = strtolower($token[1]);
     } elseif (is_array($token) && $token[0] === T_CONSTANT_ENCAPSED_STRING) {
@@ -223,7 +226,7 @@ foreach (token_get_all((string) file_get_contents(__DIR__ . '/ai-debug-cleanup.p
     }
 }
 $writes = array_intersect($calls, ['file_put_contents', 'fwrite', 'unlink', 'rename', 'rmdir', 'copy', 'touch', 'fopen']);
-$source = (string) file_get_contents(__DIR__ . '/ai-debug-cleanup.php');
+$source = (string) file_get_contents(SCRIPT_DIR . '/ai-debug-cleanup.php');
 check('read-only by construction: one file_put_contents (the detail), fwrite to STDERR only, no unlink or rename, no git checkout', ($writes === [] ? [] : array_keys(array_count_values($writes))) == ['file_put_contents', 'fwrite']
     && array_count_values($writes)['file_put_contents'] === 1 && substr_count($source, 'fwrite(') === substr_count($source, 'fwrite(STDERR,')
     && !in_array('checkout', $strings, true) && !in_array('rm', $strings, true) && !in_array('reset', $strings, true));
