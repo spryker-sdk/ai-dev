@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency tests for yves-integration-scan.php. Run: php scripts/yves-integration-scan.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/yves-twig-integration/scripts';
 
-require __DIR__ . '/yves-integration-scan.php';
+/** Zero-dependency tests for yves-integration-scan.php. Run: php tests/plugins/spryker-ai-dev-sdk/skills/yves-twig-integration/scripts/yves-integration-scan.test.php */
+
+require SCRIPT_DIR . '/yves-integration-scan.php';
 
 $failures = 0;
 $count = 0;

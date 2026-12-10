@@ -70,7 +70,7 @@ jobs:
               run: php plugins/spryker-ai-dev-sdk/skills/spryker-refresher/scripts/refresh.test.php
 
             - name: Stop guard, under both harnesses
-              run: php plugins/spryker-ai-dev-sdk/hooks/hooks.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/hooks/hooks.test.php
 
             - name: Both hook files declare the same hooks
               run: php bin/lint-hook-parity.php

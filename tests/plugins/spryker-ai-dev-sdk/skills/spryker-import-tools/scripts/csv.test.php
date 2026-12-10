@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts';
+
 /**
- * Zero-dependency test for scripts/csv.php. Run: php scripts/csv.test.php
+ * Zero-dependency test for scripts/csv.php. Run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts/csv.test.php
  * Exits 0 if all pass, 1 otherwise. No phpunit (zero-dep rule).
  */
 
-require __DIR__ . '/csv.php';
+require SCRIPT_DIR . '/csv.php';
 
 $failures = 0;
 $count = 0;
@@ -92,7 +95,7 @@ check('match exact still default', csv_filter($blocks, ['block_key' => 'cms-bloc
 
 // --- CLI: columns / read / filter / delete via subprocess ---
 $php = PHP_BINARY;
-$lib = escapeshellarg(__DIR__ . '/csv.php');
+$lib = escapeshellarg(SCRIPT_DIR . '/csv.php');
 $f = escapeshellarg($fixture);
 
 $colsJson = shell_exec("{$php} {$lib} columns {$f}");
@@ -233,7 +236,7 @@ check('distinct: missing column throws', (function () use ($distData) { try { cs
 // CLI: --plain output for inspection commands (no JSON to parse), and clean
 // JSON error (not an uncaught throw) when a command hits a missing column.
 $php = PHP_BINARY;
-$lib = escapeshellarg(__DIR__ . '/csv.php');
+$lib = escapeshellarg(SCRIPT_DIR . '/csv.php');
 $distFile = $tmp . '/dist.csv';
 file_put_contents($distFile, "sku,currency\nA,EUR\nB,EUR\nC,USD\n");
 $plain = shell_exec("{$php} {$lib} distinct " . escapeshellarg($distFile) . ' --column currency --plain 2>&1');
