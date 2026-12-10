@@ -166,7 +166,8 @@ function translate_collect_sources(string $root, string $locale, callable $git):
             if (!str_ends_with(strtolower($path), '.csv')) {
                 continue;
             }
-            $text = $git(['show', $ref . ':' . $path]);
+            // `ls-tree` paths are relative to the project folder; `./` keeps `show` there when the project is below the repository top.
+            $text = $git(['show', $ref . ':./' . $path]);
             if ($text !== null && (str_contains($text, $locale) || str_starts_with(basename($path), 'glossary'))) {
                 $out[] = ['origin' => 'branch:' . $branch . ':' . $path, 'csv' => $text];
             }

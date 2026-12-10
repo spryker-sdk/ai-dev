@@ -243,7 +243,7 @@ refused baseline run.
 php $UP/compare-tool-runs.php verify                       # every tool with a log of the run
 php $UP/compare-tool-runs.php final tests --limit 20
 php $UP/compare-tool-runs.php detect phpstan --baseline phase0
-SPRYKER_UPGRADE_STATE_DIR=$STATE/after php $UP/compare-tool-runs.php after --baseline-dir $STATE/baseline
+SPRYKER_UPGRADE_STATE_DIR=<state dir of the run> php $UP/compare-tool-runs.php after --baseline-dir .spryker-upgrade/state
 ```
 
 Compares the logs of a run with each tool's baseline: `*-post-tooling.txt` when it exists, else the

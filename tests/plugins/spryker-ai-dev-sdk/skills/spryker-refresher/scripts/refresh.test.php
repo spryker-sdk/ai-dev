@@ -316,6 +316,7 @@ check('table: every row of the mapping, and the run order', $tableCode === 0 && 
 check('full: writes no plan', !is_file($project . '/.ai-dev/refresher/plan.json'));
 check('full: prints the background command with its log, runs nothing', $fullCode === 0 && str_contains($fullOut, 'docker/sdk up --build --assets') && str_contains($fullOut, '.ai-dev/refresher/logs/full-refresh.log') && str_contains($fullOut, 'in the background') && !is_file($stub . '/calls.log'));
 check('full: --data is named as destructive and not part of the command', str_contains($fullOut, 'Not offered: --data') && str_contains($fullOut, 'propel:tables:drop') && !str_contains($fullOut, '--assets --data'));
+check('full: no claim that the data load is skipped without --data', !str_contains($fullOut, 'data load is skipped') && str_contains($fullOut, 'depends on the Docker SDK version'));
 check('full: names what it does not cover', str_contains($fullOut, 'Not covered: data imports of changed CSVs') && str_contains($fullOut, 'phpstan result cache'));
 check('full --data -> exit 2, nothing printed as a command', ($fullData = refresh($project, ['full', '--data'], $env))[0] === 2 && !str_contains($fullData[1], 'docker/sdk up'));
 check('full: the command for Linux and for macOS', rf_full_command('Linux') === "script -q -e -c 'docker/sdk up --build --assets' .ai-dev/refresher/logs/full-refresh.log" && rf_full_command('Darwin') === 'script -q .ai-dev/refresher/logs/full-refresh.log docker/sdk up --build --assets');

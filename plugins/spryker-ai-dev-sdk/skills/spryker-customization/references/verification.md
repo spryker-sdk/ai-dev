@@ -1,7 +1,7 @@
 # Step 6b — per-case verification in full
 
 After each verifier call, `php <skill-dir>/scripts/verdict.php [--expect <N>]` reads the `VERDICT <ac>: PASS|FAIL|BLOCKED` lines of
-`.ai-dev/verifier-report.md`. Exit 0: every AC is PASS. Exit 1: an AC is FAIL or BLOCKED, or, with `--expect <N>`, an AC of 1..N has no verdict or an id is not in 1..N (`AC1` and `01` count as 1). Only `--expect <N>` detects a missing verdict. Log each verdict as a `verify AC=<ac>` step ([run-logging.md](run-logging.md)).
+`.ai-dev/verifier-report.md`. An AC id has letters, digits, `.`, `_` and `-` only. Exit 0: every AC is PASS. Exit 1: an AC is FAIL or BLOCKED, a line reads as a verdict line but does not parse (indented, in Markdown such as `**VERDICT 2: FAIL**`, or `Verdict 2: fail`), or, with `--expect <N>`, an AC of 1..N has no verdict or an id is not in 1..N (`AC1` and `01` count as 1). Only `--expect <N>` detects a missing verdict. Log each verdict as a `verify AC=<ac>` step ([run-logging.md](run-logging.md)).
 
 **If the QA-thorough phase is on** (default for MVP):
 

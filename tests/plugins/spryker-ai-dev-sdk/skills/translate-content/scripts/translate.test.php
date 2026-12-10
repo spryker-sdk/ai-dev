@@ -30,7 +30,7 @@ $git = static function (array $a) use ($branchCsv): ?string {
         $a[0] === 'rev-parse' => "master\n",
         $a[0] === 'for-each-ref' && $a[1] === '--format=%(refname)' => "refs/heads/master\nrefs/heads/feature/pl\nrefs/remotes/origin/HEAD\n",
         $a[0] === 'ls-tree' && $a[3] === 'refs/heads/feature/pl' => "data/import/glossary.csv\ndata/import/readme.md\n",
-        $a[0] === 'show' && $a[1] === 'refs/heads/feature/pl:data/import/glossary.csv' => $branchCsv,
+        $a[0] === 'show' && $a[1] === 'refs/heads/feature/pl:./data/import/glossary.csv' => $branchCsv,
         default => null,
     };
 };
@@ -50,6 +50,14 @@ exec('cd ' . escapeshellarg($repo) . ' && git -c init.defaultBranch=main init -q
 $realGit = static fn (array $a): ?string => (($r = translate_run(array_merge(['git', '-C', $repo], $a))) && $r['code'] === 0) ? $r['out'] : null;
 $dashOrigins = array_column(translate_collect_sources($repo, 'pl_PL', $realGit), 'origin');
 check('harvest: refs/heads/-pl and refs/remotes/origin/-de → read, origins name the branches as before', in_array('branch:-pl:data/import/glossary.csv', $dashOrigins, true) && in_array('branch:origin/-de:data/import/glossary.csv', $dashOrigins, true) && !in_array('branch:main:data/import/glossary.csv', $dashOrigins, true));
+// a project in a subfolder of the git repository: the branch files are read from that subfolder (real git)
+$mono = $root . '/monorepo';
+@mkdir($mono . '/shop/data/import', 0777, true);
+file_put_contents($mono . '/shop/data/import/glossary.csv', "key,translation,locale\nk9,Basket,en_US\nk9,Koszyk sklepu,pl_PL\n");
+exec('cd ' . escapeshellarg($mono) . ' && git -c init.defaultBranch=main init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -q -m a && git branch feature/pl');
+$monoGit = static fn (array $a): ?string => (($r = translate_run(array_merge(['git', '-C', $mono . '/shop'], $a))) && $r['code'] === 0) ? $r['out'] : null;
+$monoSources = array_values(array_filter(translate_collect_sources($mono . '/shop', 'pl_PL', $monoGit), static fn (array $s): bool => str_starts_with($s['origin'], 'branch:')));
+check('harvest: project in a subfolder of the repository → the branch file is read', count($monoSources) === 1 && $monoSources[0]['origin'] === 'branch:feature/pl:data/import/glossary.csv' && (translate_harvest($monoSources, 'pl_PL', 'en_US')['map']['Basket']['target'] ?? '') === 'Koszyk sklepu');
 
 ob_start();
 $code = translate_main(['translate.php', 'harvest', '--locale', 'pl_PL'], $root, ['git' => $git]);
