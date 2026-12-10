@@ -446,8 +446,6 @@ if ($print === []) {
     }
 }
 
-echo 'Full report: ' . str_replace($root . '/', '', $reportFile) . "\n";
-
 if ($uncoveredHigh !== []) {
     printf(
         "\n%d HIGH-risk module(s) have no test at all. Propose Facade/Client tests for their business\n"
