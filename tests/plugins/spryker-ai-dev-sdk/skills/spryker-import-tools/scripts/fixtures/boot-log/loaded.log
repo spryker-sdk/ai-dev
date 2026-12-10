@@ -1,0 +1,14 @@
+[1A[0G[?25l[+] Building 12.3s (3/20)
+ => [cli 1/8] FROM docker.io/spryker/php:8.3 0.0s
+ => [cli 2/8] RUN composer install 3.1s
+[1A[1A[1A[0G[+] Building 14.0s (4/20)
+ => [cli 2/8] RUN composer install 4.8s
+[?25hChecking is demo data loaded for EU... 
+Waiting for spryker_dev_search_1 [1/180]...Waiting for spryker_dev_search_1 [2/180]...Waiting for spryker_dev_search_1 [3/180]...
+ 0s [32m[LOADED][39m
+
+Checking jobs are installed...
+Install docker environment
+ Section scheduler-setup
+Command jenkins-setup [vendor/bin/console scheduler:setup] (0.3s)
+Install docker finished in 0.3s

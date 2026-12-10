@@ -5,7 +5,7 @@ description: "Applies a Spryker project's brand: name, dev domain, docker namesp
 
 # brand-project
 
-Goal: the shop presents as the customer's brand, not Spryker's. Judgment edits on a few files. Read `.ai-dev/project-setup.md` → `project` (name, dev_domain, brand_colors, logo, reference_sites); when that file (or `.ai-dev/demo-prep.md`) exists without `answers_confirmed_at`, do not start — its answers were never confirmed, and the wizard's Resume confirms them first. (Theming/logo failure-signature triage lives in the Known-traps catalog: `../project-starter-wizard/references/pitfalls.md`.)
+Goal: the shop presents as the customer's brand, not Spryker's. Judgment edits on a few files. Read `.ai-dev/project-setup.md` → `project` (name, dev_domain, brand_colors, logo, reference_sites); when that file (or `.ai-dev/demo-prep.md`) exists without `answers_confirmed_at`, do not start — its answers were never confirmed, and the wizard's Resume confirms them first. (Theming/logo failure-signature triage: `../project-starter-wizard/scripts/pitfalls.php` (from this skill's base directory), run with the error text from the project root, prints the matching Known-traps entries; `--section "Branding & theming"` prints the area.)
 
 **Three inputs, asked together, first-class:** palette (P3), logo (P4), and **"which site(s) should this shop look like?"** (P5, `project.reference_sites`) — the reference. Palette and logo are identity *tokens* and belong here; the reference carries the shop's visual *grammar* (layout, spacing, grids), which `match-reference-design` captures and applies. This skill uses the reference only for what it owns — the measured brand colour and the logo. Usually the customer's live site; blank = no reference, never pick one yourself.
 

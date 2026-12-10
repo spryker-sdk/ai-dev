@@ -1,0 +1,736 @@
+<?php
+
+/**
+ * The step bookkeeping of a project-start or demo-prep run: the gate, the evidence file, the row of
+ * the Steps table in the state file, and the line in .ai-dev/run.log — in that order, in one call.
+ *
+ * Usage (from the project root):
+ *   php wizard-step.php done <step> [--outcome "<one line>"] [--deviations "<text>"] [--hosts-declined] [--state <file>]
+ *   php wizard-step.php start <step> [--state <file>]
+ *   php wizard-step.php note <step> "<progress note>" [--state <file>]
+ *   php wizard-step.php resume [--state <file>]
+ *
+ * State files: .ai-dev/project-setup.md (project-starter-wizard) and .ai-dev/demo-prep.md
+ * (demo-prep-wizard). A step is found by its row in the Steps table; `build` finds the row
+ * `build (project track)`. --state names the file when the step is in both, and for `resume`
+ * (default: project-setup.md, else demo-prep.md).
+ *
+ * done: 1. `validate.php gate` for define-stores and demo-run-sheet, `gate --strict` for project-data,
+ *   boot-and-verify and rehearsal; 2. the files: .ai-dev/verifier-report.md (boot-and-verify, build),
+ *   a current .ai-dev/design-acceptance.md (boot-and-verify, build, rehearsal, when a template, style
+ *   or theming file changed in the working tree), .ai-dev/rehearsal.md with no pending beat
+ *   (rehearsal), the handover report (demo-run-sheet); 3. appends the gate command, its output and
+ *   the file checks to .ai-dev/evidence/<step>.md; 4. sets the row: `done` only when every check
+ *   passed, else `in-progress (<what is left>)`; 5. on `done`, appends the `| END` line to
+ *   .ai-dev/run.log; 6. prints the verdict, the evidence file and the next open step. A `skipped` row
+ *   is refused (exit 2, nothing written); a `done` row is left as it is (exit 0, nothing written) —
+ *   `start` reopens a step.
+ * start: the row becomes `in-progress`; appends `| START run_mode=<mode>` to run.log.
+ * note: the row becomes `in-progress` with the note (an interrupted run resumes from it).
+ * resume: appends the `RESUME` line to run.log and prints the run mode, whether the answers are
+ *   confirmed, the first step that is not done or skipped with its note, and the follow-ups.
+ *
+ * "Current" design acceptance: newer than every changed template or style file and than the last
+ * rebuild log (.ai-dev/boot.log, .ai-dev/reset.log).
+ *
+ * Timestamps are local time (local-time.php): TZ, else the system zone, else php.ini.
+ *
+ * Exit codes: 0 done, already done, or recorded; 1 a check failed (the row is in-progress), or resume
+ * found no confirmed answer set; 2 usage, no state file, no such row, a skipped row, or validate.php not
+ * found.
+ */
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/local-time.php';
+
+const WS_STATE_FILES = ['.ai-dev/project-setup.md', '.ai-dev/demo-prep.md'];
+const WS_RUN_LOG = '.ai-dev/run.log';
+const WS_EVIDENCE_DIR = '.ai-dev/evidence';
+const WS_DONE_STATUSES = ['done', 'skipped'];
+
+/** Steps whose `done` needs a gate: step => strict. */
+const WS_GATED = ['define-stores' => false, 'project-data' => true, 'boot-and-verify' => true, 'rehearsal' => true, 'demo-run-sheet' => false];
+const WS_NEEDS_VERIFIER = ['boot-and-verify', 'build'];
+const WS_NEEDS_DESIGN = ['boot-and-verify', 'build', 'rehearsal'];
+const WS_VERIFIER_REPORT = '.ai-dev/verifier-report.md';
+const WS_DESIGN_ACCEPTANCE = '.ai-dev/design-acceptance.md';
+const WS_REHEARSAL = '.ai-dev/rehearsal.md';
+const WS_HANDOVER = ['.ai-dev/demo-handover-report.html', '.ai-dev/demo-handover-report.md'];
+const WS_REBUILD_LOGS = ['.ai-dev/boot.log', '.ai-dev/reset.log'];
+const WS_HOSTS_DECLINED = 'done (browser ACs BLOCKED — /etc/hosts declined)';
+
+/** A working-tree file whose change asks for a design acceptance: templates, styles, theming files. */
+const WS_FRONTEND_PATTERN = '#(\.(twig|scss|sass|css|less)$)|(^data/configuration/[^/]+\.ya?ml$)#';
+
+/** Test seam: another validate.php (a fixture). */
+const WS_VALIDATE_ENV = 'SPRYKER_WIZARD_STEP_VALIDATE';
+
+const WS_HELP = <<<'HELP'
+Usage (from the project root):
+  php wizard-step.php done <step> [--outcome "<one line>"] [--deviations "<text>"] [--hosts-declined] [--state <file>]
+  php wizard-step.php start <step> [--state <file>]
+  php wizard-step.php note <step> "<progress note>" [--state <file>]
+  php wizard-step.php resume [--state <file>]
+
+State files: .ai-dev/project-setup.md and .ai-dev/demo-prep.md. <step> is the row in the Steps table
+(`build` finds `build (project track)`). --state names the file when needed; resume defaults to
+project-setup.md, else demo-prep.md.
+
+done      In this order: runs validate.php gate (define-stores, demo-run-sheet) or gate --strict
+          (project-data, boot-and-verify, rehearsal); checks the files the step needs
+          (.ai-dev/verifier-report.md for boot-and-verify and build; a .ai-dev/design-acceptance.md
+          newer than every changed template, style or theming file and the last rebuild log, for
+          boot-and-verify, build and rehearsal; .ai-dev/rehearsal.md with no pending beat, written
+          after the last rebuild; the handover report for demo-run-sheet); appends the gate command,
+          its output and the checks to .ai-dev/evidence/<step>.md; sets the row to `done`, or to
+          `in-progress (<what is left>)` when a check failed; on `done` appends the `| END` line to
+          .ai-dev/run.log. Prints the verdict, the evidence file and the next open step.
+          --outcome: the one-line result for the note and the END line. --deviations: the
+          Deviations text of the END line. --hosts-declined: the terminal state
+          `done (browser ACs BLOCKED — /etc/hosts declined)` (the verifier report is still required).
+          A `skipped` row is refused (exit 2); a `done` row is left as it is (exit 0). Both write
+          nothing; `start` reopens a step.
+start     The row becomes `in-progress`; appends `| START run_mode=<mode>` to run.log.
+note      The row becomes `in-progress` with the note.
+resume    Appends the RESUME line to run.log; prints the run mode, whether answers_confirmed_at is
+          set, the first step that is not done or skipped with its note, and the follow-ups count.
+
+Timestamps (run.log, evidence) are local time: TZ, else the system zone, else php.ini.
+
+Exit codes: 0 done, already done, or recorded; 1 a check failed (the row is in-progress), or resume
+found no answers_confirmed_at; 2 usage, no state file, no such row, a skipped row, validate.php not
+found.
+
+HELP;
+
+/**
+ * @return array{path: string, rel: string, lines: list<string>, cols: array<string, int>, rows: list<array{index: int, cells: list<string>, step: string, key: string, status: string, note: string, phase: ?string, number: int}>, runMode: string, confirmed: bool, followUps: int}|string the state, or the reason it cannot be read
+ */
+function ws_load_state(string $root, string $rel): array|string
+{
+    $path = $root . '/' . $rel;
+    if (!is_file($path)) {
+        return "no state file {$rel}";
+    }
+    $lines = preg_split('/\R/', (string) file_get_contents($path)) ?: [];
+    $frontmatter = [];
+    if (($lines[0] ?? '') === '---') {
+        for ($i = 1; $i < count($lines) && $lines[$i] !== '---'; $i++) {
+            if (preg_match('/^([A-Za-z_]+)\s*:\s*(.*)$/', $lines[$i], $m)) {
+                $frontmatter[$m[1]] = trim((string) preg_replace('/\s+#.*$/', '', $m[2]));
+            }
+        }
+    }
+    $cols = [];
+    $rows = [];
+    $inSteps = false;
+    $followUps = 0;
+    $section = '';
+    foreach ($lines as $index => $line) {
+        if (preg_match('/^## (.+)$/', $line, $m)) {
+            $section = trim($m[1]);
+            $inSteps = false;
+            continue;
+        }
+        if ($section === 'Required follow-ups' && trim($line) !== '' && !str_starts_with(trim($line), '<!--')) {
+            $followUps++;
+        }
+        if ($section !== 'Steps' || !str_starts_with(ltrim($line), '|')) {
+            continue;
+        }
+        $cells = ws_cells($line);
+        if (!$inSteps) {
+            $names = array_map(static fn (string $c): string => strtolower($c), $cells);
+            if (in_array('step', $names, true) && in_array('status', $names, true)) {
+                $cols = array_flip($names);
+                $inSteps = true;
+            }
+            continue;
+        }
+        if (preg_match('/^-{3,}$/', $cells[0] ?? '')) {
+            continue;
+        }
+        $step = trim((string) preg_replace('/[*`]/', '', $cells[$cols['step']] ?? ''));
+        $rows[] = [
+            'index' => $index,
+            'cells' => $cells,
+            'step' => $step,
+            'key' => strtolower(trim((string) preg_replace('/\s*\(.*$/', '', $step))),
+            'status' => $cells[$cols['status']] ?? '',
+            'note' => isset($cols['note']) ? ($cells[$cols['note']] ?? '') : '',
+            'phase' => isset($cols['phase']) ? ($cells[$cols['phase']] ?? null) : null,
+            'number' => count($rows),
+        ];
+    }
+    if ($rows === []) {
+        return "{$rel} has no Steps table (a `## Steps` section with step and status columns)";
+    }
+
+    return [
+        'path' => $path,
+        'rel' => $rel,
+        'lines' => $lines,
+        'cols' => $cols,
+        'rows' => $rows,
+        'runMode' => $frontmatter['run_mode'] ?? '(not set)',
+        'confirmed' => ($frontmatter['answers_confirmed_at'] ?? '') !== '' && ($frontmatter['answers_confirmed_at'] ?? '') !== 'null',
+        'followUps' => $followUps,
+    ];
+}
+
+/** @return list<string> */
+function ws_cells(string $line): array
+{
+    $inner = trim(trim($line), '|');
+
+    return array_map('trim', preg_split('/(?<!\\\\)\|/', $inner) ?: []);
+}
+
+function ws_status_word(string $status): string
+{
+    return strtolower(trim((string) preg_replace('/^([a-z\/ -]+?)(\s*[(:].*)?$/i', '$1', preg_replace('/[*`]/', '', $status) ?? $status)));
+}
+
+function ws_is_closed(string $status): bool
+{
+    return in_array(ws_status_word($status), WS_DONE_STATUSES, true);
+}
+
+/**
+ * The state file and the row of $step: the file --state names, else the one file whose table has the step.
+ *
+ * @return array{0: array<string, mixed>, 1: int}|string the state and the row number, or the reason
+ */
+function ws_find(string $root, string $step, ?string $stateOption): array|string
+{
+    $key = strtolower(trim($step));
+    $files = $stateOption !== null ? [ws_state_rel($stateOption)] : WS_STATE_FILES;
+    $found = [];
+    $reasons = [];
+    foreach ($files as $rel) {
+        $state = ws_load_state($root, $rel);
+        if (is_string($state)) {
+            $reasons[] = $state;
+            continue;
+        }
+        $hit = null;
+        foreach ($state['rows'] as $number => $row) {
+            if ($row['key'] === $key || strtolower($row['step']) === $key) {
+                $hit = $number;
+                break;
+            }
+        }
+        if ($hit !== null) {
+            $found[] = [$state, $hit];
+        } else {
+            $reasons[] = "{$rel} has no row `{$step}` (rows: " . implode(', ', array_column($state['rows'], 'step')) . ')';
+        }
+    }
+    if (count($found) === 1) {
+        return $found[0];
+    }
+    if (count($found) > 1) {
+        return "both state files have a row `{$step}`: name one with --state";
+    }
+
+    return implode('; ', $reasons);
+}
+
+function ws_state_rel(string $option): string
+{
+    return match ($option) {
+        'setup', 'project-setup' => '.ai-dev/project-setup.md',
+        'demo', 'demo-prep' => '.ai-dev/demo-prep.md',
+        default => ltrim((string) preg_replace('#^\./#', '', $option), '/'),
+    };
+}
+
+/** @param array<string, mixed> $state */
+function ws_set_row(array &$state, int $number, ?string $status, ?string $note): void
+{
+    $row = &$state['rows'][$number];
+    $cells = $row['cells'];
+    if ($status !== null) {
+        $cells[$state['cols']['status']] = $status;
+        $row['status'] = $status;
+    }
+    if ($note !== null && isset($state['cols']['note'])) {
+        $cells[$state['cols']['note']] = str_replace(['|', "\n"], ['/', ' '], $note);
+        $row['note'] = $cells[$state['cols']['note']];
+    }
+    $row['cells'] = $cells;
+    $state['lines'][$row['index']] = '|' . implode('|', array_map(static fn (string $c): string => $c === '' ? ' ' : " {$c} ", $cells)) . '|';
+}
+
+/** @param array<string, mixed> $state */
+function ws_save(array $state): bool
+{
+    return @file_put_contents($state['path'], implode("\n", $state['lines'])) !== false;
+}
+
+/** The run.log label of a row: `STEP <n> <name>` or `PHASE <n> <name>`. */
+function ws_label(array $row): string
+{
+    return $row['phase'] !== null && $row['phase'] !== ''
+        ? sprintf('PHASE %s %s', $row['phase'], $row['step'])
+        : sprintf('STEP %d %s', $row['number'], $row['step']);
+}
+
+function ws_log(string $root, string $text): bool
+{
+    $path = $root . '/' . WS_RUN_LOG;
+    if (!is_dir(dirname($path))) {
+        @mkdir(dirname($path), 0777, true);
+    }
+
+    return @file_put_contents($path, '[' . date('Y-m-d H:i:s') . '] ' . $text . "\n", FILE_APPEND) !== false;
+}
+
+/** @param array<string, mixed> $state */
+function ws_next_open(array $state, int $after): ?array
+{
+    foreach ($state['rows'] as $number => $row) {
+        if ($number > $after && !ws_is_closed($row['status'])) {
+            return $row;
+        }
+    }
+
+    return null;
+}
+
+function ws_slug(string $key): string
+{
+    return trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($key)), '-') ?: 'step';
+}
+
+function ws_validate_path(): string
+{
+    $override = getenv(WS_VALIDATE_ENV);
+
+    return is_string($override) && $override !== '' ? $override : dirname(__DIR__, 2) . '/spryker-import-tools/scripts/validate.php';
+}
+
+/**
+ * @param list<string> $command
+ * @return array{0: int, 1: string} exit code, output
+ */
+function ws_run(array $command, string $cwd): array
+{
+    $process = @proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd);
+    if (!is_resource($process)) {
+        return [127, 'cannot start ' . $command[0]];
+    }
+    $output = (string) stream_get_contents($pipes[1]);
+    $errors = (string) stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return [proc_close($process), $output . ($errors !== '' ? ($output !== '' ? "\n" : '') . $errors : '')];
+}
+
+/**
+ * The gate for a step: the command line, the output, and what is left (null = passed).
+ *
+ * @return array{command: string, exit: int, output: string, left: ?string, summary: string}
+ */
+function ws_gate(string $root, bool $strict): array
+{
+    $validate = ws_validate_path();
+    $args = $strict ? ['gate', '--strict'] : ['gate'];
+    $command = 'php ' . $validate . ' ' . implode(' ', $args);
+    [$exit, $output] = ws_run(array_merge([PHP_BINARY, $validate], $args), $root);
+    $json = json_decode($output, true);
+    $gating = is_array($json) ? (int) ($json['gatingCount'] ?? 0) : 0;
+    $warnings = is_array($json) ? (int) ($json['warningCount'] ?? 0) : 0;
+    $errors = is_array($json) ? (array) ($json['errors'] ?? []) : [];
+    $name = $strict ? 'gate --strict' : 'gate';
+    if (!is_array($json) || !in_array($exit, [0, 1, 2], true)) {
+        return ['command' => $command, 'exit' => $exit, 'output' => $output, 'left' => "{$name} could not run (exit {$exit})", 'summary' => "{$name} could not run (exit {$exit})"];
+    }
+    if ($exit === 2) {
+        $what = $errors !== [] ? 'error: ' . mb_strimwidth((string) $errors[0], 0, 120, '…') : "{$gating} gating finding(s)";
+
+        return ['command' => $command, 'exit' => $exit, 'output' => $output, 'left' => "{$name} red, {$what}", 'summary' => "{$name} red ({$what})"];
+    }
+
+    return ['command' => $command, 'exit' => $exit, 'output' => $output, 'left' => null, 'summary' => "{$name} " . ($exit === 0 ? 'ok' : "ok, {$warnings} warning(s)")];
+}
+
+/** The newest mtime of the rebuild logs, 0 without one. */
+function ws_last_rebuild(string $root): int
+{
+    $newest = 0;
+    foreach (WS_REBUILD_LOGS as $log) {
+        if (is_file($root . '/' . $log)) {
+            $newest = max($newest, (int) filemtime($root . '/' . $log));
+        }
+    }
+
+    return $newest;
+}
+
+/**
+ * The working-tree template, style and theming files git reports as changed or new.
+ *
+ * @return list<string>|null null when git cannot tell
+ */
+function ws_frontend_changes(string $root): ?array
+{
+    [$exit, $output] = ws_run(['git', 'status', '--porcelain', '--untracked-files=all'], $root);
+    if ($exit !== 0) {
+        return null;
+    }
+    $files = [];
+    foreach (preg_split('/\R/', $output) ?: [] as $line) {
+        if (strlen($line) < 4 || str_starts_with($line, ' D') || str_starts_with($line, 'D ')) {
+            continue;
+        }
+        $path = substr($line, 3);
+        $path = str_contains($path, ' -> ') ? substr($path, strrpos($path, ' -> ') + 4) : $path;
+        $path = trim($path, '"');
+        if (preg_match(WS_FRONTEND_PATTERN, $path) === 1) {
+            $files[] = $path;
+        }
+    }
+
+    return $files;
+}
+
+/**
+ * The file checks of a step: one line each, and what is left.
+ *
+ * @return array{lines: list<string>, left: list<string>}
+ */
+function ws_file_checks(string $root, string $key): array
+{
+    $lines = [];
+    $left = [];
+    $rebuild = ws_last_rebuild($root);
+    if (in_array($key, WS_NEEDS_VERIFIER, true)) {
+        $path = $root . '/' . WS_VERIFIER_REPORT;
+        if (is_file($path) && filesize($path) > 0) {
+            $lines[] = WS_VERIFIER_REPORT . ': present (' . filesize($path) . ' bytes); its verdict per AC is read from the file';
+        } else {
+            $lines[] = WS_VERIFIER_REPORT . ': missing';
+            $left[] = 'verifier report missing';
+        }
+    }
+    if (in_array($key, WS_NEEDS_DESIGN, true)) {
+        $changed = ws_frontend_changes($root);
+        if ($changed === null) {
+            $lines[] = 'design acceptance: not checked (git status did not run)';
+        } elseif ($changed === []) {
+            $lines[] = 'design acceptance: not needed (no changed template, style or theming file)';
+        } else {
+            $newest = $rebuild;
+            foreach ($changed as $file) {
+                $newest = max($newest, is_file($root . '/' . $file) ? (int) filemtime($root . '/' . $file) : 0);
+            }
+            $path = $root . '/' . WS_DESIGN_ACCEPTANCE;
+            $count = count($changed) . ' changed template/style/theming file(s), e.g. ' . $changed[0];
+            if (!is_file($path)) {
+                $lines[] = WS_DESIGN_ACCEPTANCE . ": missing ({$count})";
+                $left[] = 'design acceptance missing';
+            } elseif ((int) filemtime($path) < $newest) {
+                $lines[] = WS_DESIGN_ACCEPTANCE . ": older than the last template/style edit or rebuild ({$count})";
+                $left[] = 'design acceptance out of date';
+            } else {
+                $lines[] = WS_DESIGN_ACCEPTANCE . ": current ({$count})";
+            }
+        }
+    }
+    if ($key === 'rehearsal') {
+        $path = $root . '/' . WS_REHEARSAL;
+        if (!is_file($path)) {
+            $lines[] = WS_REHEARSAL . ': missing';
+            $left[] = 'rehearsal.md missing';
+        } else {
+            $beats = ws_rehearsal_beats((string) file_get_contents($path));
+            $open = array_keys(array_filter($beats, static fn (string $result): bool => $result === '' || ws_status_word($result) === 'pending'));
+            $counts = array_count_values(array_map('ws_status_word', array_values($beats)));
+            ksort($counts);
+            $summary = $beats === [] ? 'no beat rows' : implode(', ', array_map(static fn ($k, $v): string => "{$v} {$k}", array_keys($counts), $counts));
+            if ($beats === []) {
+                $left[] = 'rehearsal.md has no beat rows';
+            } elseif ($open !== []) {
+                $left[] = count($open) . ' beat(s) pending: ' . implode(', ', array_slice($open, 0, 5));
+            }
+            if ($rebuild > 0 && (int) filemtime($path) < $rebuild) {
+                $left[] = 'rehearsal.md older than the last rebuild';
+                $summary .= '; older than the last rebuild';
+            }
+            $lines[] = WS_REHEARSAL . ": {$summary}";
+        }
+    }
+    if ($key === 'demo-run-sheet') {
+        $present = array_values(array_filter(WS_HANDOVER, static fn (string $f): bool => is_file($root . '/' . $f)));
+        $lines[] = $present === [] ? 'handover report: missing (' . implode(' or ', WS_HANDOVER) . ')' : 'handover report: ' . $present[0];
+        if ($present === []) {
+            $left[] = 'handover report missing';
+        }
+    }
+
+    return ['lines' => $lines, 'left' => $left];
+}
+
+/**
+ * The `## Beats` table of rehearsal.md: beat => result.
+ *
+ * @return array<string, string>
+ */
+function ws_rehearsal_beats(string $markdown): array
+{
+    $beats = [];
+    $in = false;
+    $resultCol = null;
+    foreach (preg_split('/\R/', $markdown) ?: [] as $line) {
+        if (preg_match('/^## (.+)$/', $line, $m)) {
+            $in = strcasecmp(trim($m[1]), 'Beats') === 0;
+            $resultCol = null;
+            continue;
+        }
+        if (!$in || !str_starts_with(ltrim($line), '|')) {
+            continue;
+        }
+        $cells = ws_cells($line);
+        if ($resultCol === null) {
+            $resultCol = array_search('result', array_map('strtolower', $cells), true);
+            $resultCol = $resultCol === false ? count($cells) - 1 : $resultCol;
+            continue;
+        }
+        if (preg_match('/^-{3,}$/', $cells[0] ?? '')) {
+            continue;
+        }
+        $beats[$cells[0] ?? '?'] = $cells[$resultCol] ?? '';
+    }
+
+    return $beats;
+}
+
+/**
+ * @param array<string, string|bool> $options
+ */
+function ws_done(string $root, string $step, array $options): int
+{
+    $found = ws_find($root, $step, $options['state'] ?? null);
+    if (is_string($found)) {
+        fwrite(STDERR, $found . "\n");
+
+        return 2;
+    }
+    [$state, $number] = $found;
+    $row = $state['rows'][$number];
+    $key = $row['key'];
+    $word = ws_status_word($row['status']);
+    if ($word === 'skipped') {
+        fwrite(STDERR, "refused: {$state['rel']} row `{$row['step']}` is `{$row['status']}` — a skipped step is not closed with done; nothing written\n");
+
+        return 2;
+    }
+    if ($word === 'done') {
+        echo "already done: {$state['rel']} row `{$row['step']}` = {$row['status']} — nothing written\n";
+
+        return 0;
+    }
+    $left = [];
+    $evidence = [];
+    $gateSummary = null;
+    if (array_key_exists($key, WS_GATED)) {
+        if (!is_file(ws_validate_path())) {
+            fwrite(STDERR, 'validate.php not found at ' . ws_validate_path() . "\n");
+
+            return 2;
+        }
+        $gate = ws_gate($root, WS_GATED[$key]);
+        $gateSummary = $gate['summary'];
+        $evidence[] = "Gate: `{$gate['command']}` (exit {$gate['exit']})\n\n```json\n" . rtrim($gate['output']) . "\n```";
+        if ($gate['left'] !== null) {
+            $left[] = $gate['left'];
+        }
+    }
+    $files = ws_file_checks($root, $key);
+    $left = array_merge($left, $files['left']);
+    if ($files['lines'] !== []) {
+        $evidence[] = "Files:\n" . implode("\n", array_map(static fn (string $l): string => '- ' . $l, $files['lines']));
+    }
+    if ($evidence === []) {
+        $evidence[] = 'No gate and no file check for this step.';
+    }
+
+    $done = $left === [];
+    $status = $done ? (!empty($options['hosts-declined']) ? WS_HOSTS_DECLINED : 'done') : 'in-progress (' . implode('; ', $left) . ')';
+    $evidenceRel = WS_EVIDENCE_DIR . '/' . ws_slug($key) . '.md';
+    $block = sprintf("\n## %s — wizard-step done %s: %s\n\n%s\n\nResult: %s\n", date('Y-m-d H:i:s'), $row['step'], $done ? 'done' : 'not done', implode("\n\n", $evidence), $status);
+    if (!is_dir($root . '/' . WS_EVIDENCE_DIR)) {
+        @mkdir($root . '/' . WS_EVIDENCE_DIR, 0777, true);
+    }
+    if (@file_put_contents($root . '/' . $evidenceRel, $block, FILE_APPEND) === false) {
+        fwrite(STDERR, "Cannot write {$evidenceRel}; the row is unchanged.\n");
+
+        return 2;
+    }
+
+    $outcome = isset($options['outcome']) && is_string($options['outcome']) && $options['outcome'] !== '' ? $options['outcome'] : null;
+    $note = $done ? ($outcome !== null ? $outcome . ' — ' : '') . 'evidence: ' . $evidenceRel : null;
+    ws_set_row($state, $number, $status, $note);
+    if (!ws_save($state)) {
+        fwrite(STDERR, "Cannot write {$state['rel']}.\n");
+
+        return 2;
+    }
+    if ($done) {
+        $deviations = isset($options['deviations']) && is_string($options['deviations']) && $options['deviations'] !== '' ? ' · Deviations: ' . $options['deviations'] : '';
+        ws_log($root, ws_label($row) . ' | END ' . $status . ($outcome !== null ? ' — ' . $outcome : '') . $deviations);
+    }
+
+    echo $done
+        ? "done: {$row['step']}" . ($gateSummary !== null ? " — {$gateSummary}" : '') . "\n"
+        : "not done: {$row['step']} is in-progress (" . implode('; ', $left) . ")\n";
+    echo "evidence: {$evidenceRel}\n";
+    echo "state: {$state['rel']} row `{$row['step']}` = {$status}" . ($done ? '; run.log END appended' : '') . "\n";
+    if ($done) {
+        $next = ws_next_open($state, $number);
+        echo $next === null
+            ? "next: none — every row is done or skipped\n"
+            : "next: {$next['step']} ({$next['status']}) — run_mode {$state['runMode']}\n";
+    }
+
+    return $done ? 0 : 1;
+}
+
+/** @param array<string, string|bool> $options */
+function ws_start(string $root, string $step, array $options): int
+{
+    $found = ws_find($root, $step, $options['state'] ?? null);
+    if (is_string($found)) {
+        fwrite(STDERR, $found . "\n");
+
+        return 2;
+    }
+    [$state, $number] = $found;
+    $row = $state['rows'][$number];
+    $was = $row['status'];
+    $status = ws_status_word($was) === 'in-progress' ? $was : 'in-progress';
+    ws_set_row($state, $number, $status, null);
+    if (!ws_save($state) || !ws_log($root, ws_label($row) . ' | START run_mode=' . $state['runMode'])) {
+        fwrite(STDERR, "Cannot write {$state['rel']} or " . WS_RUN_LOG . ".\n");
+
+        return 2;
+    }
+    echo "started: {$row['step']} ({$state['rel']}: {$was} → {$status}); run.log START appended, run_mode {$state['runMode']}\n";
+    if (ws_is_closed($was)) {
+        echo "note: the row was `{$was}`; it is open again\n";
+    }
+
+    return 0;
+}
+
+/** @param array<string, string|bool> $options */
+function ws_note(string $root, string $step, string $note, array $options): int
+{
+    $found = ws_find($root, $step, $options['state'] ?? null);
+    if (is_string($found)) {
+        fwrite(STDERR, $found . "\n");
+
+        return 2;
+    }
+    [$state, $number] = $found;
+    $row = $state['rows'][$number];
+    ws_set_row($state, $number, ws_status_word($row['status']) === 'in-progress' ? $row['status'] : 'in-progress', $note);
+    if (!ws_save($state)) {
+        fwrite(STDERR, "Cannot write {$state['rel']}.\n");
+
+        return 2;
+    }
+    echo "noted: {$row['step']} = in-progress — {$state['rows'][$number]['note']}\n";
+
+    return 0;
+}
+
+/** @param array<string, string|bool> $options */
+function ws_resume(string $root, array $options): int
+{
+    $rel = isset($options['state']) && is_string($options['state'])
+        ? ws_state_rel($options['state'])
+        : (is_file($root . '/' . WS_STATE_FILES[0]) ? WS_STATE_FILES[0] : WS_STATE_FILES[1]);
+    $state = ws_load_state($root, $rel);
+    if (is_string($state)) {
+        fwrite(STDERR, $state . "\n");
+
+        return 2;
+    }
+    $next = ws_next_open($state, -1);
+    $from = $next === null ? 'nothing open — every row is done or skipped' : ws_label($next) . ' (' . $next['status'] . ($next['note'] !== '' ? ': ' . $next['note'] : '') . ')';
+    $line = 'RESUME — ' . ($state['confirmed'] ? 'continuing from ' . $from : 'answers not confirmed (no answers_confirmed_at): collection restarts; first open row ' . $from);
+    if (!ws_log($root, $line)) {
+        fwrite(STDERR, 'Cannot write ' . WS_RUN_LOG . ".\n");
+
+        return 2;
+    }
+    echo "state: {$rel} — run_mode {$state['runMode']}, answers_confirmed_at " . ($state['confirmed'] ? 'set' : 'MISSING') . "\n";
+    echo $state['confirmed']
+        ? 'resume from: ' . $from . "\n"
+        : "not confirmed: the file is an interrupted collection — collect and confirm the answers; first open row {$from}\n";
+    echo "required follow-ups: {$state['followUps']} line(s)\n";
+    echo "run.log: RESUME appended\n";
+
+    return $state['confirmed'] ? 0 : 1;
+}
+
+/**
+ * @param list<string> $argv
+ */
+function ws_main(array $argv): int
+{
+    lt_use_local_timezone();
+    $args = array_slice($argv, 1);
+    if ($args === [] || array_intersect($args, ['--help', '-h', 'help']) !== []) {
+        echo WS_HELP;
+
+        return $args === [] ? 2 : 0;
+    }
+    $options = [];
+    $positional = [];
+    for ($i = 0, $n = count($args); $i < $n; $i++) {
+        $arg = $args[$i];
+        if ($arg === '--hosts-declined') {
+            $options['hosts-declined'] = true;
+        } elseif (in_array($arg, ['--state', '--outcome', '--deviations'], true)) {
+            if (!isset($args[$i + 1])) {
+                fwrite(STDERR, "{$arg} needs a value. Run: php wizard-step.php --help\n");
+
+                return 2;
+            }
+            $options[substr($arg, 2)] = $args[++$i];
+        } elseif (str_starts_with($arg, '--')) {
+            fwrite(STDERR, "Unknown option {$arg}. Run: php wizard-step.php --help\n");
+
+            return 2;
+        } else {
+            $positional[] = $arg;
+        }
+    }
+    $root = (string) realpath((string) getcwd());
+    $mode = $positional[0] ?? '';
+    $step = $positional[1] ?? '';
+
+    return match (true) {
+        $mode === 'done' && $step !== '' && count($positional) === 2 => ws_done($root, $step, $options),
+        $mode === 'start' && $step !== '' && count($positional) === 2 => ws_start($root, $step, $options),
+        $mode === 'note' && $step !== '' && count($positional) === 3 => ws_note($root, $step, $positional[2], $options),
+        $mode === 'resume' && count($positional) === 1 => ws_resume($root, $options),
+        default => ws_usage_error(),
+    };
+}
+
+function ws_usage_error(): int
+{
+    fwrite(STDERR, "Usage: php wizard-step.php done|start <step> | note <step> \"<note>\" | resume — see --help\n");
+
+    return 2;
+}
+
+if (realpath($argv[0] ?? '') === __FILE__) {
+    exit(ws_main($argv));
+}

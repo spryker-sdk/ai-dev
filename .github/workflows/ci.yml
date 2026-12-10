@@ -72,6 +72,18 @@ jobs:
             - name: Runtime environment, accounts and login
               run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-runtime/scripts/runtime.test.php
 
+            - name: Import tools validate checks, boot log verdict
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts/validate.test.php
+
+            - name: Project start pre-flight
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/preflight.test.php
+
+            - name: Project start step bookkeeping
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/wizard-step.test.php
+
+            - name: Known-traps lookup
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/pitfalls.test.php
+
             - name: Stop guard, under both harnesses
               run: php tests/plugins/spryker-ai-dev-sdk/hooks/hooks.test.php
 

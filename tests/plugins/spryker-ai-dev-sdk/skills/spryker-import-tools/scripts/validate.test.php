@@ -1212,6 +1212,54 @@ check('CLI --help: every check in the usage list has help', ($m[1] ?? '') !== ''
 [$helpBad, $helpBadCode] = $helpRun('--help zzz');
 check('CLI --help <unknown>: exit 2 with a JSON error', $helpBadCode === 2 && str_contains((string) (json_decode($helpBad, true)['errors'][0] ?? ''), "unknown check 'zzz'"));
 
+// --- boot-log: the verdict of a `script`-written boot or reset log (fixtures hold real control sequences) ---
+$bootFixtures = __DIR__ . '/fixtures/boot-log';
+$cleaned = validate_clean_log("\e[1A\e[0G\e[?25l[+] Building 1.0s (1/9)\r\n => [cli 1/8] FROM x 0.0s\r\n => ERROR [cli 2/8] RUN y\r\nWaiting [1/3]\rWaiting [2/3]\r\nport \e[1mis already\e[22m allocated\r\nsame\r\nsame\r\n");
+$cleanedTexts = array_column($cleaned, 'text');
+check('clean log: BuildKit frames dropped, `=> ERROR` kept', !in_array('[+] Building 1.0s (1/9)', $cleanedTexts, true) && !in_array(' => [cli 1/8] FROM x 0.0s', $cleanedTexts, true) && in_array(' => ERROR [cli 2/8] RUN y', $cleanedTexts, true));
+check('clean log: \r rewrites split, both kept on their physical line', in_array('Waiting [1/3]', $cleanedTexts, true) && in_array('Waiting [2/3]', $cleanedTexts, true) && $cleaned[array_search('Waiting [2/3]', $cleanedTexts, true)]['line'] === 4);
+check('clean log: a phrase split by ANSI sequences reads whole', in_array('port is already allocated', $cleanedTexts, true));
+check('clean log: consecutive repeats collapsed', count(array_keys($cleanedTexts, 'same', true)) === 1);
+foreach (glob($bootFixtures . '/*.log') ?: [] as $fixtureLog) {
+    check('boot-log fixture ' . basename($fixtureLog) . ' holds control sequences', basename($fixtureLog) === 'empty.log' || (str_contains((string) file_get_contents($fixtureLog), "\e[") && str_contains((string) file_get_contents($fixtureLog), "\r")));
+}
+$green = validate_boot_log($bootFixtures . '/green.log', false);
+check('boot-log green: Successful + demo data ran → green, no finding', $green['verdict'] === 'green' && $green['demodata'] === 'ran' && $green['importStatus'] === 'Successful' && $green['findings'] === []);
+$failed = validate_boot_log($bootFixtures . '/import-failed.log', false);
+$failedSignatures = array_column($failed['findings'], 'signature');
+check('boot-log import failure: project failure, Overall Failed through the colour codes', $failed['verdict'] === 'project failure' && $failed['importStatus'] === 'Failed' && in_array('Overall Import status: Failed', $failedSignatures, true));
+check('boot-log import failure: importer Failed, Product with SKU and Aborted each found once per line', in_array('Import status: Failed', $failedSignatures, true) && in_array('Product with SKU … not found', $failedSignatures, true) && in_array('Aborted', $failedSignatures, true) && count($failed['findings']) === 4);
+$rawFailed = explode("\n", (string) file_get_contents($bootFixtures . '/import-failed.log'));
+$overall = array_values(array_filter($failed['findings'], static fn (array $f): bool => $f['signature'] === 'Overall Import status: Failed'))[0];
+check('boot-log: the line number points into the raw log', str_contains($rawFailed[$overall['line'] - 1], 'Overall Import status:'));
+$loaded = validate_boot_log($bootFixtures . '/loaded.log', false);
+check('boot-log [LOADED]: demo data skipped → project failure (re-initialize)', $loaded['verdict'] === 'project failure' && $loaded['demodata'] === 'skipped ([LOADED])' && str_contains($loaded['reason'], 'clean-data'));
+check('boot-log [LOADED] with --demodata-loaded and a finished install → green', validate_boot_log($bootFixtures . '/loaded.log', true)['verdict'] === 'green');
+$envLimit = validate_boot_log($bootFixtures . '/env-limit.log', false);
+check('boot-log port allocated (split by ANSI): environment limit, decides over Aborted', $envLimit['verdict'] === 'environment limit' && str_contains($envLimit['reason'], 'port is already allocated'));
+$timeout = validate_boot_log($bootFixtures . '/timeout.log', false);
+check('boot-log timeout signature: project failure before the demo data section', $timeout['verdict'] === 'project failure' && $timeout['demodata'] === 'not reached' && in_array('timeout (exceeded the timeout / In Process.php)', array_column($timeout['findings'], 'signature'), true));
+check('boot-log import without an Overall status: environment limit (stopped or still running)', validate_boot_log($bootFixtures . '/incomplete.log', false)['verdict'] === 'environment limit');
+$compact = validate_boot_log($bootFixtures . '/compact.log', false);
+check('boot-log compact format (no importer lines): the finished import command and install → green', $compact['verdict'] === 'green' && $compact['demodata'] === 'ran' && $compact['importStatus'] === null && str_contains($compact['reason'], 'compact'));
+$empty = validate_boot_log($bootFixtures . '/empty.log', false);
+check('boot-log empty log (control sequences only): environment limit', $empty['verdict'] === 'environment limit' && $empty['lines'] === 0);
+$bootCli = static function (string $args): array {
+    $out = [];
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(SCRIPT_DIR . '/validate.php') . ' ' . $args . ' 2>&1', $out, $code);
+
+    return [json_decode(implode("\n", $out), true), $code, implode("\n", $out)];
+};
+[$bootJson, $bootCode] = $bootCli('boot-log ' . escapeshellarg($bootFixtures . '/import-failed.log') . ' --limit 2');
+check('CLI boot-log: exit 2, verdict + reason, findings capped by --limit, findingCount is the total', $bootCode === 2 && ($bootJson['verdict'] ?? '') === 'project failure' && count($bootJson['findings'] ?? []) === 2 && ($bootJson['findingCount'] ?? 0) === 4);
+check('CLI boot-log: the matching pitfalls.md entries are printed', ($bootJson['pitfallCount'] ?? 0) >= 1 && str_contains((string) ($bootJson['pitfalls'][0]['text'] ?? ''), '**'));
+[$bootGreen, $bootGreenCode] = $bootCli('boot-log ' . escapeshellarg($bootFixtures . '/green.log'));
+check('CLI boot-log green: exit 0, status ok', $bootGreenCode === 0 && ($bootGreen['status'] ?? '') === 'ok' && ($bootGreen['verdict'] ?? '') === 'green');
+[$bootMissing, $bootMissingCode] = $bootCli('boot-log ' . escapeshellarg($tmp . '/no-such.log'));
+check('CLI boot-log missing log: exit 2 with an error', $bootMissingCode === 2 && str_contains((string) ($bootMissing['errors'][0] ?? ''), 'cannot read'));
+[, $bootHelpCode, $bootHelp] = $bootCli('--help boot-log');
+check('CLI --help boot-log: exit 0, names the three verdicts', $bootHelpCode === 0 && str_contains($bootHelp, '`green`') && str_contains($bootHelp, '`project failure`') && str_contains($bootHelp, '`environment limit`'));
+
 $tmpIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($tmpIt as $entry) {
     $entry->isDir() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());

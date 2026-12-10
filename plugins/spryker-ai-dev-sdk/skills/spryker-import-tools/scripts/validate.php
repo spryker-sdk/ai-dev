@@ -3733,6 +3733,184 @@ function validate_report_check(string $check, array $findings, array $context, b
     return $exit;
 }
 
+/**
+ * A terminal log as `script` writes it, reduced to the text a reader sees: ANSI/OSC sequences and
+ * other control characters removed, `\r` progress rewrites split into their own segments, BuildKit
+ * redraw frames (`[+] Building …` and their `=> …` step lines, except `=> ERROR`) dropped, and
+ * consecutive repeats collapsed. Each segment keeps the line number of the physical line it came
+ * from, so a finding points into the raw file.
+ *
+ * @return list<array{line: int, text: string}>
+ */
+function validate_clean_log(string $raw): array
+{
+    $clean = [];
+    $previous = null;
+    foreach (explode("\n", $raw) as $index => $line) {
+        $line = (string) preg_replace(
+            ['/\e\[[0-?]*[ -\/]*[@-~]/', '/\e\][^\a\e]*(?:\a|\e\\\\)?/', '/\e[()][0-9A-Za-z]/', '/\e[@-Z\\\\-_=>78]/', '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/'],
+            '',
+            rtrim($line, "\r")
+        );
+        foreach (explode("\r", $line) as $segment) {
+            $segment = rtrim($segment);
+            if (trim($segment) === '' || preg_match('/^\s*\[\+\]\s/', $segment) === 1 || (preg_match('/^\s*=>\s/', $segment) === 1 && stripos($segment, 'ERROR') === false)) {
+                continue;
+            }
+            if ($segment === $previous) {
+                continue;
+            }
+            $previous = $segment;
+            $clean[] = ['line' => $index + 1, 'text' => $segment];
+        }
+    }
+
+    return $clean;
+}
+
+/**
+ * The signatures `boot-log` reads, per kind. `environment`: a limit of the machine or of the way the
+ * command was run — the developer acts, a project edit fixes none of them. `failure`: the project's
+ * own boot or import failed. `success`, `demodataRan`, `demodataSkipped`, `finished`: the state of
+ * the run.
+ *
+ * @return array<string, array<string, string>>
+ */
+function validate_boot_log_signatures(): array
+{
+    return [
+        'environment' => [
+            'port is already allocated' => '/port is already allocated|address already in use/i',
+            'composer authentication or rate limit' => '/could not authenticate against github\.com|api rate limit exceeded/i',
+            'no space left on device' => '/no space left on device/i',
+            'out of memory (exit 137)' => '/\bcode 137\b|oomkilled/i',
+            'no TTY for the wrapped command' => '/tcgetattr\/ioctl|operation not supported on socket|the input device is not a tty|failed to get console/i',
+            'Docker daemon not reachable' => '/cannot connect to the docker daemon/i',
+        ],
+        'failure' => [
+            'Overall Import status: Failed' => '/overall\s+import\s+status:\s*failed/i',
+            'Import status: Failed' => '/(?<!overall )import\s+status:\s*failed/i',
+            'Aborted' => '/\baborted\b/i',
+            'SQLSTATE' => '/sqlstate\[/i',
+            'Fatal error' => '/\bfatal error\b/i',
+            'Could not find' => '/could not find/i',
+            'Product with SKU … not found' => '/product with sku .* not found/i',
+            'not found in permanent storage' => '/not found in permanent storage/i',
+            'timeout (exceeded the timeout / In Process.php)' => '/exceeded the timeout|in process\.php/i',
+            'Cannot find module' => '/cannot find module/i',
+        ],
+        'success' => ['Overall Import status: Successful' => '/overall\s+import\s+status:\s*(successful|ok)\b/i'],
+        'importFinished' => ['import command finished (compact format)' => '/^\s*command\s+import-demodata\b.*\((?!in progress)[^)]*\d[^)]*\)\s*$/i'],
+        'demodataRan' => ['demo data section' => '/loading demo data for|^\s*section demodata\b|starting import with/i'],
+        'demodataSkipped' => ['[LOADED]' => '/\[loaded\]/i'],
+        'finished' => ['install finished' => '/\binstall\b.*\bfinished in\b/i'],
+    ];
+}
+
+/**
+ * `boot-log` — the verdict of a `docker/sdk up` or `reset` log: green, project failure or
+ * environment limit, with the lines that decided it.
+ *
+ * @return array{verdict: string, reason: string, demodata: string, importStatus: ?string, lines: int, findings: list<array{line: int, kind: string, signature: string, text: string}>}
+ */
+function validate_boot_log(string $path, bool $demodataLoaded): array
+{
+    $lines = validate_clean_log((string) file_get_contents($path));
+    $found = [];
+    $state = ['success' => 0, 'importFinished' => 0, 'demodataRan' => 0, 'demodataSkipped' => 0, 'finished' => 0];
+    foreach ($lines as $line) {
+        foreach (validate_boot_log_signatures() as $kind => $signatures) {
+            foreach ($signatures as $name => $regex) {
+                if (preg_match($regex, $line['text']) !== 1) {
+                    continue;
+                }
+                if (isset($state[$kind])) {
+                    $state[$kind]++;
+                    continue 2;
+                }
+                $found[] = ['line' => $line['line'], 'kind' => $kind, 'signature' => $name, 'text' => mb_strimwidth(trim($line['text']), 0, 200, '…')];
+                continue 3;
+            }
+        }
+    }
+    $failures = array_values(array_filter($found, static fn (array $f): bool => $f['kind'] === 'failure'));
+    $environment = array_values(array_filter($found, static fn (array $f): bool => $f['kind'] === 'environment'));
+    $importStatus = $state['success'] > 0 ? 'Successful' : null;
+    foreach ($failures as $f) {
+        if ($f['signature'] === 'Overall Import status: Failed') {
+            $importStatus = 'Failed';
+        }
+    }
+    $demodata = $state['demodataRan'] > 0 ? 'ran' : ($state['demodataSkipped'] > 0 ? 'skipped ([LOADED])' : 'not reached');
+
+    [$verdict, $reason] = match (true) {
+        $lines === [] => ['environment limit', 'the log is empty: the wrapped command did not run (a script/pty problem, or `script` around a command that needs no TTY)'],
+        $environment !== [] => ['environment limit', 'an environment signature: ' . implode(', ', array_unique(array_column($environment, 'signature')))],
+        $failures !== [] => ['project failure', 'a failure signature: ' . implode(', ', array_unique(array_column($failures, 'signature')))],
+        $demodata === 'ran' && $importStatus === 'Successful' => ['green', 'Overall Import status: Successful, the demo data section ran, no failure signature'],
+        $demodata === 'ran' && $state['importFinished'] > 0 && $state['finished'] > 0 => ['green', 'compact log format: the demo data import command finished, the install finished, no failure signature'],
+        $demodata === 'ran' => ['environment limit', 'the demo data section started and the log ends without an Overall Import status: the run stopped, or still runs'],
+        $demodata === 'skipped ([LOADED])' && $demodataLoaded && $state['finished'] > 0 => ['green', 'the demo data section was skipped ([LOADED]) on a database that --demodata-loaded declares complete, and the install finished'],
+        $demodata === 'skipped ([LOADED])' => ['project failure', 'the demo data section was skipped ([LOADED]): after a partial or aborted boot the database holds no complete import — re-initialize (clean-data) and boot again'],
+        default => ['environment limit', 'the log ends before the demo data section: the run stopped, or still runs'],
+    };
+
+    return ['verdict' => $verdict, 'reason' => $reason, 'demodata' => $demodata, 'importStatus' => $importStatus, 'lines' => count($lines), 'findings' => $found];
+}
+
+/**
+ * The pitfalls.md entries for the log, through the project-starter-wizard lookup. Null when that
+ * script is not installed beside this one.
+ *
+ * @return array{count: int, entries: list<array{section: string, line: int, text: string}>}|null
+ */
+function validate_boot_log_pitfalls(string $path, int $cap): ?array
+{
+    $script = dirname(__DIR__, 2) . '/project-starter-wizard/scripts/pitfalls.php';
+    if (!is_file($script)) {
+        return null;
+    }
+    require_once $script;
+    $matches = pf_match(pf_load(PF_FILE), validate_clean_log((string) file_get_contents($path)));
+    $entries = [];
+    foreach (array_slice($matches, 0, $cap) as $match) {
+        $entries[] = ['section' => $match['section'], 'line' => $match['at']['line'] ?? 0, 'text' => pf_plain($match['entry']['text'])];
+    }
+
+    return ['count' => count($matches), 'entries' => $entries];
+}
+
+/**
+ * boot-log report: the validate.php envelope plus the verdict. Exit 0 green, 2 project failure or
+ * environment limit (the `verdict` field tells them apart), 2 with `errors` when the log is missing.
+ *
+ * @param array{verdict: string, reason: string, demodata: string, importStatus: ?string, lines: int, findings: list<array<string, mixed>>} $result
+ * @param array{count: int, entries: list<array<string, mixed>>}|null $pitfalls
+ */
+function validate_report_boot_log(string $path, array $result, ?array $pitfalls, int $cap): int
+{
+    $exit = $result['verdict'] === 'green' ? 0 : 2;
+    if (validate_quiet()) {
+        return $exit;
+    }
+    echo json_encode([
+        'status' => $exit === 0 ? 'ok' : 'error',
+        'check' => 'boot-log',
+        'verdict' => $result['verdict'],
+        'reason' => $result['reason'],
+        'log' => $path,
+        'demodata' => $result['demodata'],
+        'importStatus' => $result['importStatus'],
+        'findingCount' => count($result['findings']),
+        'findings' => $cap === 0 ? $result['findings'] : array_slice($result['findings'], 0, $cap),
+        'pitfallCount' => $pitfalls['count'] ?? null,
+        'pitfalls' => $pitfalls['entries'] ?? 'not available: project-starter-wizard/scripts/pitfalls.php is not installed',
+        'errors' => [],
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+
+    return $exit;
+}
+
 if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === realpath(__FILE__)) {
     exit(validate_cli($argv));
 }
@@ -4118,6 +4296,15 @@ function validate_cli(array $argv): int
 
                 return validate_report_check('demo-needs', $sc['findings'], ['needsFile' => $needsPath, 'beats' => $sc['beats'], 'skippedCount' => count($sc['skipped']), 'skipped' => $sc['skipped']], true);
 
+            case 'boot-log':
+                $log = $opts['_pos'][0] ?? '.ai-dev/boot.log';
+                if (!is_file($log) || !is_readable($log)) {
+                    return validate_report(2, 'boot-log', [], ["boot-log: cannot read {$log}", 'usage: validate.php boot-log [<log>] [--limit N] [--demodata-loaded]  (default .ai-dev/boot.log; .ai-dev/reset.log for a reset)']);
+                }
+                $cap = isset($opts['limit']) ? max(0, (int) $opts['limit']) : 20;
+
+                return validate_report_boot_log($log, validate_boot_log($log, isset($opts['demodata-loaded'])), validate_boot_log_pitfalls($log, 3), $cap);
+
             case 'known-set':
                 $base = $opts['base'] ?? '.';
                 $manifest = $opts['manifest'] ?? ($opts['_pos'][0] ?? 'data/import/local/full_EU.yml');
@@ -4191,7 +4378,7 @@ function validate_help(?string $check): int
 function validate_usage_lines(): array
 {
     return [
-                    'usage: validate.php <gate|inventory|sku-coverage|preflight|paths|manifest-refs|threshold-glossary|orphan-files|refs|required|unique|absent|product-refs|manifest-diff|known-set|import-order|store-coverage|locale-coverage|translation-coverage|duplicate-keys|cms-block-store|attribute-glossary|bundle-stock|tree-scope|demo-needs> ...',
+                    'usage: validate.php <gate|inventory|sku-coverage|preflight|paths|manifest-refs|threshold-glossary|orphan-files|refs|required|unique|absent|product-refs|manifest-diff|known-set|import-order|store-coverage|locale-coverage|translation-coverage|duplicate-keys|cms-block-store|attribute-glossary|bundle-stock|tree-scope|demo-needs|boot-log> ...',
                     'import-order [<yml>...] [--base dir]  — an action must not precede an action it depends on (GATE, gating)',
                     'store-coverage [<yml>...] [--base dir] [--stores a,b]  — a declared store with zero rows where other stores have rows (GATE, warning)',
                     'locale-coverage [<yml>...] [--base dir] [--locales a,b]  — a project locale with zero rows where other locales have rows (GATE, warning)',
@@ -4203,6 +4390,7 @@ function validate_usage_lines(): array
                     'tree-scope [<yml>...]  — every project source under ONE top-level directory below data/import/ (GATE, warning)',
                     'demo-needs [<demo-prep.md>] [<yml>...] [--base dir]  — does the data support the demo: each named product exists and has a variant in stock, categories and blocks exist and are active, a named facet has more than one value among that beat\'s own products, the persona exists, and quoted wording is present verbatim in content rows or shipment/payment method names; a value that is not a SKU/key (prose) is listed under `skipped`, never a finding (not in gate: it needs a demo needs list)',
                     'gate [<import-config.yml> ...] [--locales a,b] [--base dir] [--baseline <gate-or-preflight.json>] [--root dir]... [--strict] [--save <path>] [--quiet]  — one verdict over paths+preflight+manifest-refs+threshold-glossary+duplicate-keys+cms-block-store (gating), orphan-files (gating only with --strict) and sku-coverage+store-coverage+locale-coverage+attribute-glossary+bundle-stock+tree-scope (warnings); --save writes the report AFTER the run (the only safe way to capture a baseline — never `>`); auto-discovers the booted regions\' data/import/local/full_*.yml + the install recipe\'s --config manifests, the project locales, and .ai-dev/gate-baseline.json (else preflight-baseline.json)',
+                    'boot-log [<log>] [--limit N] [--demodata-loaded]  — the verdict of a docker/sdk up or reset log (default .ai-dev/boot.log): green, project failure or environment limit, with the matching lines and the pitfalls.md entries (not in gate: it reads a log, not the import data)',
         'Help: --help (this list, the output format and exit codes) | --help <check> (full explanation and examples)',
     ];
 }
@@ -4268,7 +4456,7 @@ function validate_ref_from_file(array $opts): ?array
 function validate_parse_opts(array $args): array
 {
     $repeatable = ['column' => true, 'string' => true, 'ref-column' => true, 'keep-from' => true, 'exclude' => true, 'exclude-column' => true, 'root' => true];
-    $flags = ['quiet' => true, 'composite' => true, 'emit-map' => true, 'strict' => true, 'plain' => true]; // valueless boolean flags
+    $flags = ['quiet' => true, 'composite' => true, 'emit-map' => true, 'strict' => true, 'plain' => true, 'demodata-loaded' => true]; // valueless boolean flags
     $opts = ['_pos' => []];
     for ($i = 0; $i < count($args); $i++) {
         $arg = $args[$i];
@@ -4729,6 +4917,32 @@ Example / flag note: `sku-coverage` / `inventory` take a manifest yml, like `pre
 sku-coverage data/import/local/full_EU.yml --base .` after every product add; `validate inventory
 data/import/local/full_EU.yml --base . --plain` → record it in the evidence file and classify every line
 before `done`.
+TXT,
+        'boot-log' => <<<'TXT'
+`boot-log [<log>] [--limit N] [--demodata-loaded]` — the verdict of a `docker/sdk up` or `docker/sdk reset`
+log that `script` wrote (default `.ai-dev/boot.log`; `.ai-dev/reset.log` for a reset). The log is cleaned
+before any match: ANSI and OSC sequences, BuildKit redraw frames (`[+] Building …` with their `=> …` lines,
+`=> ERROR` lines kept) and `\r` progress rewrites, so a signature split by control sequences still matches.
+One verdict:
+- `green` (exit 0): the demo data section ran (`Loading demo data for …` / `Section demodata` / `Starting
+  import with`), `Overall Import status: Successful` (or `OK`) — or, in the compact log format that prints
+  no importer lines, the `Command import-demodata […] (<duration>)` line and `Install … finished in` —
+  and no failure or environment signature.
+- `project failure` (exit 2): `Overall Import status: Failed`, an importer's `Import status: Failed`,
+  `Aborted`, `SQLSTATE[`, `Fatal error`, `Could not find`, `Product with SKU … not found`, `not found in
+  permanent storage`, the timeout signature (`exceeded the timeout`, `In Process.php` — a `script`-wrapped
+  run exits 0 even then), `Cannot find module`; or the demo data section skipped as `[LOADED]` (after a
+  partial or aborted boot the database holds no complete import).
+- `environment limit` (exit 2): an empty log; a port already allocated, composer authentication or the GitHub
+  rate limit, no space left on device, exit 137 / OOM, no TTY (`tcgetattr/ioctl`, `failed to get console`),
+  no Docker daemon; or a log that ends before an import result (the run stopped, or still runs). An
+  environment signature decides over a failure signature: the failure is its consequence.
+`--demodata-loaded`: the database already holds a complete import from an earlier green boot (for example
+`up -t` on a running stack); a `[LOADED]` skip is then green when the install finished. Output: the
+validate.php envelope with `verdict`, `reason`, `demodata` (`ran` | `skipped ([LOADED])` | `not reached`),
+`importStatus`, the matching lines as `findings` with the line number in the raw log (`--limit`, default
+20, 0 = all; `findingCount` is the total), and up to three matching entries of
+`project-starter-wizard/references/pitfalls.md` (`pitfallCount` is the total). Not part of `gate`.
 TXT,
         '_general' => <<<'TXT'
 Output: JSON `{status, check, findingCount, findings, errors}`, exit `0` clean, `1` warnings only (a

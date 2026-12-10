@@ -45,10 +45,10 @@ a bare refusal.
 
 ```mermaid
 flowchart TD
-    A([Invoked on a clone]) --> P["0 · Pre-flight<br/>flavor · unmodified demoshop?<br/>docker volume collision<br/>ports · composer auth · disk<br/>.git.docker SDK pin · inventory"]
+    A([Invoked on a clone]) --> P["0 · Pre-flight — scripts/preflight.php<br/>flavor · docker volume collision<br/>ports · composer auth · disk<br/>.git.docker SDK pin · /etc/hosts · inventory<br/>→ stop / fix-myself / developer + evidence"]
 
     P --> PS{"State file<br/>.ai-dev/project-setup.md<br/>exists?"}
-    PS -- "yes" --> RES["Resume<br/>re-read run_mode<br/>skip to first step<br/>not done/skipped"]
+    PS -- "yes" --> RES["Resume — wizard-step.php resume<br/>run_mode · first step<br/>not done/skipped · RESUME line"]
     PS -- "no" --> PF{"Still an unmodified<br/>demoshop?<br/>(booted is fine)"}
 
     PF -- "no · already a project" --> STOP([Stop + hand over<br/>the Return-to-fresh recipe])
@@ -110,13 +110,17 @@ flowchart TD
 | [`SKILL.md`](SKILL.md) | The spine — pre-flight, the nine steps and their ordering rationale, run modes, hard-stops, resume, abort paths, and the tooling discipline that binds every step. |
 | [`references/questionnaire.md`](references/questionnaire.md) | **The fillable question bank** — every decision as a question carrying its default inline, grouped P/N/S/T/D/C/L/Q + run-config R, with a copy-paste YAML answer block. Fill it to skip the interview; hand it to a colleague who isn't at the keyboard. |
 | [`references/interview.md`](references/interview.md) | **How** to collect the bank — Rule 0 (filled/partial/missing detection + parsing), Rule 1 (offer fill-it-yourself vs interview), the mechanics of asking a structured multiple-choice question, plain-language phrasings for the jargon, the nine sections, and the `.ai-dev/project-setup.md` template. Read **before** the first question. |
-| [`references/preflight.md`](references/preflight.md) | The §0 environment checks in full — volume collision and its ranked fix hierarchy, boot-environment probes, the SDK pin, the permission allowlist, `/etc/hosts`. |
+| [`scripts/preflight.php`](scripts/preflight.php) | The §0 checks, read-only: flavor, state file, this clone's containers, volume collision, ports, Composer token and GitHub rate limit, disk, platform, git remote, the SDK pin, `/etc/hosts`, inventory, the evidence for "already a project?", and the gate baseline (`baseline` mode captures it). Prints each finding in its bucket; the detail goes to `.ai-dev/preflight-report.md`. |
+| [`scripts/wizard-step.php`](scripts/wizard-step.php) | The step bookkeeping of both state files: `done` (gate, file checks, evidence file, row, the END line of `run.log`), `start`, `note`, `resume`. |
+| [`scripts/pitfalls.php`](scripts/pitfalls.php) | The Known-traps lookup: error text or a log file in, the matching `pitfalls.md` entries out; `--section`, `--sections`. |
+| `tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/` (repository, not shipped) | The tests of the three scripts and their fixtures (no Docker, no network); run in CI. |
+| [`references/preflight.md`](references/preflight.md) | How to act on the pre-flight findings — attribution, the volume collision and its ranked fixes, the SDK pin exception, the permission allowlist, `/etc/hosts`. |
 | [`references/steps.md`](references/steps.md) | Detail behind steps 1 and 7 — the robot/acceptance lane decision, a dropped suite's footprint, cypress-migration's ordering and gating. |
 | [`references/hard-stops.md`](references/hard-stops.md) | Detail behind hard-stop (b) and standing approval — the three recoverability preconditions, batching deletions into one gate, the proof a decision-log entry carries. |
 | [`references/autonomous-runs.md`](references/autonomous-runs.md) | Read before the first autonomous turn — how a stop is judged, denied sub-agent calls, what every sub-agent prompt must carry, what "done" requires. |
 | [`references/run-logging.md`](references/run-logging.md) | The `.ai-dev/run.log` contract — line format and every line type. |
 | [`references/tooling-discipline.md`](references/tooling-discipline.md) | The full tooling rules — self-contained tree, one simple command per call, interpreters as a last resort, `script` as the one pty, bounded wait loops. |
-| [`references/pitfalls.md`](references/pitfalls.md) | The Known-traps catalog — every known failure signature across the whole run as *signature → cause → fix*, grouped by area (cross-cutting, boot aborts, post-boot false greens, per-step). Match a failure here before diagnosing from scratch. |
+| [`references/pitfalls.md`](references/pitfalls.md) | The Known-traps catalog — every known failure signature across the whole run as *signature → cause → fix*, grouped by area (cross-cutting, boot aborts, post-boot false greens, per-step), with `sig:` markers for the lookup. Skills match a failure through `scripts/pitfalls.php`, not by reading the file. |
 
 ## Step → skill map
 
@@ -179,7 +183,11 @@ no further *configuration* questions.
   "Ready when you are" is banned in both, because it hands back control without saying what is needed.
 - **A verbose step report stalls an autonomous run.** A message shaped like a
   finished deliverable ends the turn — so a step report is capped at three lines and the next
-  skill's call must land in the *same* message as the state-file update and the `run.log` line.
+  skill's call must land in the *same* message as `wizard-step.php done` (the state-file update and
+  the `run.log` line).
+- **`done` is written by a script, not by hand.** `wizard-step.php done` runs the gate, checks the
+  verifier report and the design acceptance, appends the evidence and only then sets the row — a red
+  gate leaves the step `in-progress (<what is left>)`.
 - **Recoverability gates deletions; catalog scope is settled in the interview.** The destructive gate
   asks "can `git checkout` undo this?", not "does this say `rm`?" — and `reset`/`clean-data` during
   first setup aren't gated at all. The resolved category tree with product counts is confirmed once,
@@ -210,9 +218,10 @@ lists them for the developer to delete:
 | `.ai-dev/skill-improvement-log.md` | Skill-gap feedback for the SDK maintainers. |
 
 The log is created in §2 beside the state file, and a resumed run **appends a `RESUME` line rather
-than starting a new file**, so one run reads as one continuous timeline across interruptions. It is
-written with Write/Edit — not `printf >>` — because redirects prompt regardless of the allowlist,
-which would break the hands-off guarantee.
+than starting a new file**, so one run reads as one continuous timeline across interruptions. The
+START, END and RESUME lines come from `wizard-step.php`; the other lines are written with Write/Edit —
+not `printf >>` — because redirects prompt regardless of the allowlist, which would break the
+hands-off guarantee. The evidence of each step goes to `.ai-dev/evidence/<step>.md`.
 
 The four files sit flat at `.ai-dev/` because the state file's path is load-bearing: pre-flight
 detects a prior run by it, Resume reads it, and "Return to fresh" lists it for the developer to delete.

@@ -5,7 +5,7 @@ description: "Registers a custom project namespace instead of Pyz: autoload, nam
 
 # configure-codebase
 
-Goal: after this, a class in `src/<Ns>/...` overrides Pyz/core, a Yves component under `src/<Ns>/Yves/*/Theme` compiles, and the project has **runnable test infrastructure** — a committed example test under `tests/<Ns>Test/` that `codecept build` + `codecept run` prove green (post-boot), not just an empty `.gitkeep` tree. (Codebase/test failure-signature triage lives in the Known-traps catalog: `../project-starter-wizard/references/pitfalls.md`.)
+Goal: after this, a class in `src/<Ns>/...` overrides Pyz/core, a Yves component under `src/<Ns>/Yves/*/Theme` compiles, and the project has **runnable test infrastructure** — a committed example test under `tests/<Ns>Test/` that `codecept build` + `codecept run` prove green (post-boot), not just an empty `.gitkeep` tree. (Codebase/test failure-signature triage: `../project-starter-wizard/scripts/pitfalls.php` (from this skill's base directory), run with the error text from the project root, prints the matching Known-traps entries; `--section "Codebase & tests"` prints the area.)
 
 Read `.ai-dev/project-setup.md` → `namespace`. If `mode: keep-shipped` (alias `keep-pyz`), record the step `skipped (keep-shipped: <name>)` — naming the namespace the clone actually ships, which is not always `Pyz` — and stop. Otherwise `<Ns>` = `namespace.name` (validated CamelCase, no collision with `Pyz`/core).
 

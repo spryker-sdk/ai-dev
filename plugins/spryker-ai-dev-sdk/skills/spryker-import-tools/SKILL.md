@@ -9,7 +9,7 @@ Boundary: for WHAT data to change (add, adapt, reduce, clean up, an ad-hoc CSV e
 
 Two self-contained PHP scripts under `scripts/`, both concept-free (they know nothing about stores/locales/currencies — **you** decide what to do; they do it correctly and print JSON):
 - **`csv.php`** — RFC-4180 CSV manipulation.
-- **`validate.php`** — pre-boot consistency checks (its own CSV reader; no dependency on csv.php).
+- **`validate.php`** — pre-boot consistency checks (its own CSV reader; no dependency on csv.php), and `boot-log`, the verdict of a boot or reset log (`--help boot-log`).
 
 **Why use them instead of shell tools or editing by hand:** Spryker CSVs contain multi-line quoted fields (e.g. `cms_page.csv`), so `cut`/`awk`/`sed` corrupt them; and a single bad import row aborts the whole 30–60 min install, which these checks catch statically in seconds. Bulk work in-context burns tokens — the scripts return a terse verdict instead.
 
