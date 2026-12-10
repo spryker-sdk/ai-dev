@@ -100,15 +100,10 @@ rendered page).
 
 ## Troubleshooting
 
-- **Style not applied:** the `.scss` defines a mixin but never `@include`s it (single-file convention);
-  no `index.ts` imports it; a project `index.ts` replaced the core entry and dropped its style import;
-  the selector targets a `js-` class; stale build or browser cache — rebuild, hard-reload.
-- **Component not initializing:** the Twig lacks `config.tag` (renders a `div`) or it differs from the
-  `register()` tag; `index.ts` is missing or nested deeper than `{tier}/{name}/`; setup is in the
-  constructor instead of `init()`; markup injected by AJAX needs `await mount()` from `ShopUi/app`.
+When a style is not applied or a component does not initialize, read `references/storefront-fixes.md` § Troubleshooting.
 
 ## References
 
 - `references/components.md` — Component lifecycle and base API, extending core TS, SCSS tokens/helpers and overriding core SCSS, design tokens, Widget PHP + view + tag
 - `references/validation.md` — where checks run, autofix, the ESLint coverage trap with a covering config, `tsc` as advisory
-- `references/storefront-fixes.md` — Twig traps, vendor mixins, form-field suppression, checkout address forms, builds and caches, verifying a UI fix
+- `references/storefront-fixes.md` — Twig traps, vendor mixins, form-field suppression, checkout address forms, builds and caches, verifying a UI fix, troubleshooting

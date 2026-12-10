@@ -326,51 +326,13 @@ rights confirmation; ask there, once.
 
 ## 11. Re-running and pivoting
 
-- **The harvest is re-runnable by construction** (§4): cached images, `--export-only` for export
-  changes, the scope in `harvest.json`. Re-running after a change to the demo must be a listing sweep
-  and a handful of new product pages.
-- **When the demo changes, the fetch list is re-derived from the new needs list** — §3 again, then
-  a diff against the previous list shown to the person (logged instead, in an autonomous run): added,
-  still needed, no longer needed.
-- **A pivot gets a sweep, in one message.** List everything the abandoned approach brought in —
-  harvest records, harvest imagery, and every derivative already copied into the project — as a single
-  removable set, so it can be struck out in a single pass. Without the sweep, images from the
-  abandoned approach stay in the project with no recorded purpose.
-- **A file referenced from a CSV cell is still in use.** Before any orphan sweep deletes an asset,
-  grep the CSV cells as well as the markup.
+When the harvest runs again, the demo changes, or the approach is abandoned, read `references/rerun-and-pivot.md` before the next fetch or delete.
 
 ---
 
 ## 12. Output contract
 
-```
-<harvest-root>/                         # beside the project, never inside it
-  README.md                             # §10 legal paragraph · §2 survey · hero table (price + why it is in the demo)
-                                        # · editorial picks mapped to demo beats · §5 gaps · §9 coverage in prose · caveats
-  fetch-list.md                         # §3, with the confirming "ok" dated — or, autonomous: "recommended list taken", dated + logged
-  harvest.json                          # §4 the scope: source, heroes, listings, caps, margin, editorial, brand
-  source.php                            # §4 how this source's pages are read
-  harvest.log                           # the log of the most recent run
-  out/
-    products.json                       # one record per master × variant — name, colour, prices (gross/net, tiers),
-                                        #   sizes with the source's own variant keys, breadcrumb, copy, structured
-                                        #   details, source image URLs + local paths
-    products.csv                        # flat summary, one row per record, one column per demo-relevant attribute
-    sizes.csv                           # one row per size variant, keyed by the source's variant key
-    categories.json                     # breadcrumb chains seen
-    relations.json                      # related-product relations, for a related-products beat
-    coverage.json                       # §9 — source, visited, caps, skipped, failed
-    report.md                           # totals, hero listing with URLs, anomalies, caps, the handoff block
-    images/<master>/<variant>/<role>-<n>.<ext>     # roles: main (packshot) · action (lifestyle) · secondary (back) · detail
-    editorial/                          # campaign imagery + manifest.csv (file → source page + URL)
-      selected/<NN>-<beat-slug>/        # curated picks per demo beat + index.csv back to the harvest
-    brand/                              # logo, wordmark, favicon, fonts + source.csv
-```
-
-Entity names bend to the source: a source with no colour axis has no `<variant>` level, a source with
-no related products has no `relations.json`. `README.md`, `coverage.json`, `report.md`, the role-named
-image tree and the two editorial manifests do not bend — they are what a later session and the data
-step read.
+Before you fill the harvest README or read a file under `out/`, read `references/output-contract.md` for the layout of the harvest root and which parts never bend to the source.
 
 **Handoff line** — at the end of the run, print the block that `run` writes under `## Handoff` in
 `out/report.md`, with the field mapping `harvest:`, `sku:`, `name:`, `category:`, `price:` (with its tax
@@ -383,26 +345,4 @@ an unmapped target here costs the data step a question round.
 
 ## Verify & close
 
-Confirm each, in one line each:
-
-- [ ] Every fetched thing appears on the confirmed fetch list, and the fetch list cites a demo
-      beat or spec panel per row. The margin is stated.
-- [ ] The harvest root is outside the project clone; nothing was written to `data/import/**` or to a
-      published assets directory.
-- [ ] `coverage.json` exists and names source, date, visited listings and pages, every cap with its
-      value, what was skipped and what failed. Caps that were actually hit are flagged.
-- [ ] `report.md` anomalies were read, not just written — every hero not found, parse failure and
-      404 is either resolved or listed in the README.
-- [ ] Gaps are in the README with all three options and no ranking (autonomous: the recommended one
-      in the decision log, for the final review); no attribute was invented or borrowed.
-- [ ] Image roles are in the path, and the live product page's rendered `<img src>` was read for at
-      least each hero before any wiring.
-- [ ] Derivatives that entered the repo were resized (dimensions and byte size asserted), both URL
-      columns and both alt-text columns are filled, destination is the tracked static directory, and
-      the total against the logged budget is reported (any overrun carried to the final review).
-- [ ] Editorial selection matches the composition spec's panel count and aspect ratios; both
-      `manifest.csv` and `selected/index.csv` resolve every selected file to a source URL.
-- [ ] Every portrait cropped to a wider box was cropped from the top third and looked at — no head
-      or face cut; output dimensions asserted.
-- [ ] The README's opening paragraph carries the illustrative-demo-data label and the price basis.
-- [ ] The handoff block was printed, with column names read from the written files.
+Before you close the harvest, read `references/verify-and-close.md` and confirm each line of it, in one line each.

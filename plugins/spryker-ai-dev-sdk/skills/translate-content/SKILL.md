@@ -67,36 +67,7 @@ Repeat per column family and per file group. Because apply is one command over m
 
 ## What every translator prompt must carry
 
-A sub-agent inherits the work and **none** of the discipline. It loads no skill, no project
-the project instructions file and none of this session's conventions, so every rule below exists for that worker only
-if you wrote it into the prompt.
-
-> A parent that uses the named tools consistently still loses that discipline at the **dispatch** if
-> the prompt omits it. For example, a `general-purpose` worker told to "hand-write RFC4180 CSV with
-> the file write tool" hand-rolls quoting, reaches for python to verify it, and produces both malformed
-> data and a stream of permission prompts.
-
-The first two parts — `TOOLING` (the CSV tooling) and `SKILL` (the owning skill, named as "per `translate-content`") — are the ones a worker cannot reconstruct. Paste this block into every dispatch:
-
-```
-TOOLING — do not hand-write CSV, and do not use python, awk or a heredoc to build or check it:
-  create    the file must EXIST first: Write it with exactly one line — source,target
-            (`add-row` on a missing file returns `csv_read: cannot open '<file>'`)
-  build     php <literal path>/csv.php add-row <out.csv> --set source=... --set target=...
-  bulk      php <literal path>/csv.php append <out.csv> --from <rows.csv>
-  verify    php <literal path>/csv.php count <out.csv> --plain
-            php <literal path>/csv.php columns <out.csv> --plain
-SKILL — per `translate-content` (follow its rules below): <paste the preserve-list,
-  the placeholder-parity rule and the script-family rule literally — the worker cannot read them>.
-OUTPUT — exactly one file you own: map.<locale>.<NN>.csv. Scratch goes in work/<locale>/<NN>/.
-```
-
-**"Stopped by the user" on a worker means a denied tool call, not a cancellation.** A DENIED tool call
-inside a sub-agent surfaces to you as `Agent "…" was stopped by user` — the notification cannot tell
-a cancelled task from a denied command. Re-dispatch it with tools inside the allowlist (replacing the
-shell assembly usually resolves it), or record the chunk as blocked and carry on. Never tell
-the developer they stopped your work: the message does not mean the developer withdrew the
-instruction.
+Before you dispatch a translator sub-agent, read `references/translator-prompt.md` and paste its block into every dispatch.
 
 ## Preservation rules (bake into the translator prompt)
 
@@ -119,32 +90,11 @@ Keep intact, translating only the surrounding prose: `{{tokens}}` / `%s` / `%min
 
 ## Category names regenerate URLs — the post-apply URL rebuild (catalog scope, mandatory)
 
-**Translating a category `name` makes Spryker regenerate that category's URL from the localized name.** For example, re-importing `category.csv` with translated names turns `/es/components-and-accessories` into `/es/componentes-y-accesorios` and converts the old slug into a 301 — while every stored reference (navigation nodes, CMS links, banners) still points at the old slug. Failure signature: `Overall Import status: Successful`, queues drained clean, preflight clean, and **storefront navigation 404s on every category link**. **The 301 does not act as a fallback:** its `to_url` drops the DMS store prefix, so following it lands on the 404 page. So whenever the catalog scope touches `name.<locale>` on `category.csv`, this rebuild is part of the job, not an optional follow-up:
-
-1. **Harvest the authoritative old→new map from the redirects the import just created** — `SELECT u.url, r.to_url … FROM spy_url_redirect r … WHERE locale = <the target locale>`. That result *is* the map (old slug → new slug); nothing else knows it. Route the SQL and confirm the columns per `../boot-and-verify/references/verify-recipes.md` (`docker/sdk cli "mariadb …"`; `DESCRIBE` before writing the query — don't guess column names). Write it as a `source,target` CSV.
-2. **Re-point every stored reference with a same-column apply** — exactly the glossary pattern: `php "$CSV" apply-translations <every file with a url/link column for that locale — navigation_node.csv, cms_page.csv, content_banner.csv, category.csv> --source-column url.<loc> --target-column url.<loc> --map <urlmap.csv> --in-place`. **Safe by construction:** `apply-translations` leaves unmapped values as-is, so merchant pages, CMS pages, `/new`, `/outlet` and search URLs are untouched — which is why the same-column apply is safe even on files that are mostly non-category links.
-3. **Re-import, drain, then re-crawl the navigation** — assert every category link in the rendered nav returns **200, not 301**. A 301 means a reference was missed; the redirect will 404 for the user.
+When the catalog scope changes `name.<locale>` in `category.csv`, read `references/category-url-rebuild.md` and do its three steps after the apply.
 
 ## Apply live (running project)
 
-If the project is booted, make the translations visible: assemble a **temporary** import config listing only the localized entities, `docker/sdk console data:import --config=<temp>` (this emits the publish events), then **drain the queue workers** so read-model/search reflect it. **Delete the temp config immediately** — never leave stray `data/import/local/*.yml` artifacts. (Pre-boot use: just translate the CSVs; the first boot imports them — no live apply needed.)
-
-
-**Rung check before that import.** `project-data` forbids rung 1 (a plain `data:import`) only
-after a **value** change on `product-price`, `product-price-schedule`, `discount-amount`, and
-`cms-block` when the template changes — those importers look an existing row up by its values, so a
-changed value adds a row or trips a unique constraint instead of updating in place. This skill
-changes `placeholder`/`placeholder.content` text (including the `cms-block-email--*` bodies) on the
-same template, which `cms-block` updates in place, so a CMS translation stays on rung 2 (the same
-`data:import -c <config>` applied for real). `*_store` relation rows never duplicate; removing one
-needs a `reset` or a relation-row delete (`project-data` → add-only importers).
-
-**Post-drain gate — "import succeeded + queues drained" is not evidence the read model updated. Prove it per locale, by reading KV.** When several locales are imported in one `data:import` and the queues drain to zero, one locale can still fail to publish: its `kv:translation:<loc>:*` entries keep the **boot-time** `_timestamp` and English values, so that storefront renders English UI ("Sign in") beside correctly translated category names while the DB is correct. Only a KV read detects it. A manual `publish:trigger-events` is for a read model that is out of sync; this is the check that shows it is:
-- Pick one key you actually changed. Read `kv:translation:<locale_lower>:<key_lower>` for **every** locale you imported, and compare `_timestamp` and `value` **across locales** — not for one locale in isolation. Sampling a single locale proves nothing about the others: three of four locales can publish while the fourth keeps its boot-time values.
-- **BOTH the locale AND the key are lowercased in the KV key.** `checkout.payment.provider.DummyPayment` for `en_GB` is stored as `kv:translation:en_gb:checkout.payment.provider.dummypayment`; reading `…:en_gb:checkout.payment.provider.DummyPayment` returns nothing and reads as MISSING. A mixed-case lookup reports present keys as missing — even one the storefront visibly renders (`DummyPaymentCreditCard`). **Before concluding a key is missing, scan for it:** `docker exec <ns>_key_value_store_1 valkey-cli -n <N> --scan --pattern 'kv:translation:<loc>:*<lowercased fragment>*'`. **A "missing" key the storefront visibly renders means the lookup is wrong, not the data** — stop and fix the lookup before touching the import. Other `kv:` families may be case-normalised the same way; scan before asserting absence on any of them.
-- A locale whose sample still shows the **pre-import** timestamp (or the English value) did not publish → `docker/sdk console publish:trigger-events -r translation`, drain again, re-read the same keys.
-- Same gate, same way, for `navigation`, `category_node` and `url` after the URL rebuild above (`-r <that resource>`).
-- Route the KV read per `../boot-and-verify/references/verify-recipes.md`: the client lives in the **KV container** (`docker exec <ns>_key_value_store_1 valkey-cli -n <N> …`, not `docker/sdk cli`), and `-n` must be the project's **numbered** Redis DB from the deploy `key_value_store` config — `db 0` is usually empty and reads as missing data.
+When the project is booted, read `references/apply-live.md` before the import. Pre-boot, translate the CSVs only; the first boot imports them.
 
 ## Verify
 

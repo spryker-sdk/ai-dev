@@ -61,7 +61,9 @@ flowchart TD
 
 | file | holds |
 |---|---|
-| `SKILL.md` | intake, reference capture and the spec, the page map and echo rule, the cost ladder, the one-change cycle, the data and shared-component boundaries, measuring, build output, the vocabulary questions, CMS content hygiene in short, verification and the closing sweep, hiding the business-only screens on consumer and `both` demos, pitfalls |
+| `SKILL.md` | intake, reference capture and the spec, the page map and echo rule, the cost ladder, the one-change cycle, the data and shared-component boundaries, measuring, build output, CMS content hygiene in short, verification and the closing sweep, pitfalls |
+| `references/vocabulary.md` | the one question to ask for each kind of ambiguous feedback |
+| `references/business-screens.md` | hiding the business-only screens on consumer and `both` demos |
 | `references/visual-defects.md` | the sweep widths and the measurable check for each visual defect |
 | `references/cms-content-hygiene.md` | the CMS block and placeholder rules, and the rung each one otherwise forces |
 

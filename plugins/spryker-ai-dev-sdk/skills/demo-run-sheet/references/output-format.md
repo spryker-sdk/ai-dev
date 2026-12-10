@@ -43,7 +43,7 @@ Two consequences:
 ## HTML template
 
 Write to `.ai-dev/demo-handover-report.html`, then open it in the browser so the person can
-select-all and copy. The content is the template in `SKILL.md` § 6; substitute the real values and
+select-all and copy. The content is the template in `references/template.md` (`SKILL.md` § 6); substitute the real values and
 keep the structure. Every cell carries the same inline style: `border:1px solid #999;padding:6px;
 vertical-align:top;` (header cells and group rows add `text-align:left;background-color:#f2f2f2;`).
 The snippet shortens it to `…` after the first row; the file writes it out on every cell.
@@ -123,6 +123,6 @@ Status labels, as a `<span>` with these inline styles:
 
 ## Markdown
 
-Write `.ai-dev/demo-handover-report.md` exactly as the template in `SKILL.md` § 6: plain CommonMark
+Write `.ai-dev/demo-handover-report.md` exactly as the template in `references/template.md` (`SKILL.md` § 6): plain CommonMark
 with pipe tables, a group row as `| **Group** | | |`, the status as plain text, and every link
 absolute.

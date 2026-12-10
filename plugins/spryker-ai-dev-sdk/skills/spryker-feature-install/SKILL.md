@@ -117,26 +117,7 @@ Match tools by **tool name** (server names vary by install; some clients namespa
 | `getSprykerModules`, `getSprykerModuleMap` | What the project has now; exact plugin interfaces. |
 | `getTransferStructureByName` | Transfer fields before a transfer XML edit. |
 
-**If the capability tools are not available**, tell the two causes apart, as `find-existing-capability`
-describes:
-
-- **Not registered** (no `ai-dev:mcp-server` entry in `.mcp.json` or `.vscode/mcp.json`, and the
-  harness's MCP server list does not show it): go straight to the script below. There is nothing to
-  reconnect.
-- **Registered but not connected:** start the server and ask the developer for a reload. After two
-  failed reconnects, use the script.
-
-The script searches the same capability map and reads `composer.lock`. Run it from the project root,
-one quoted argument per query (the feature name and its synonyms):
-
-```bash
-php <skill-dir>/../find-existing-capability/scripts/capability-search.php "recurring orders" "subscription order" "scheduled reorder"
-```
-
-Per hit it prints `slug`, `installStatus`, `features`, `missingPackages`, `composerRequire` and
-`url`. In place of `getSprykerCapability`, fetch the hit's `url`: it is the card. Without PHP or
-network, use the web fallback of `find-existing-capability` (`INDEX.md`). **Never guess a card slug
-or a package name.** Record in `state.md` that the search ran through a fallback.
+If the capability tools are not available, read [references/capability-fallback.md](references/capability-fallback.md): how to tell the two causes apart, and the search script that replaces the tools.
 
 ## Phase 0 — Preflight and baselines
 
@@ -274,49 +255,15 @@ Read [references/reconcile.md](references/reconcile.md) on entry.
    then restore the constraint), and run the check again until only `needed` moves are left. A move
    that stays without being needed needs the developer's reason in `dod.json` `accepted_moves`;
    accepting the update mode at gate #1 is not a reason for each move.
-2. When any module moved, check the project's customisations against it:
-   ```bash
-   SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline php $UP/check-typed-members.php
-   SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline php $UP/check-dead-overrides.php verify
-   SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline php $UP/twig-shadow-map.php diff
-   ```
-   A finding is damage from the module move: resolve it as `spryker-upgrade` Lanes 1 and 2
-   describe, before the first guide section.
+2. When any module moved, read [references/module-move-check.md](references/module-move-check.md) and run its checks before the first guide section.
 3. Work through the guide sections in guide order; prerequisite guides first. Per section, by
    [references/apply-steps.md](references/apply-steps.md):
-   - apply the section's rows by their decision; set `status: done` or `failed` on each;
-   - hand the section's data rows to `project-data` (the hand-off format in
-     [references/data-classes.md](references/data-classes.md)). Record the files it wrote in
-     `dod.json` `data_files`, then `php $FI/check-data-manifests.php <file>...`: each file must be
-     imported by a manifest that a deploy recipe runs, for every environment that needs the rows;
-   - glossary: `php $FI/glossary-key-check.php --package=<feature package> --locales=<project
-     locales>` lists the keys the feature uses or ships that have no row for a project locale;
-   - text the guide or the module does not ship (a translation for a project locale, CMS text) is
-     content you write (or hand to `translate-content`): record each file in `dod.json`
-     `authored_content` (`file`, `what`). The report lists it under "What was validated and how"
-     as "not validated — needs a review", like any code you wrote;
-   - schema rows: run `propel:diff` and show the migration before `propel:migrate`; the guide's
-     `propel:install` is for a fresh local database only;
-   - codegen and setup: `spryker-refresher` with the changed files, then the section's own setup
-     commands;
-   - re-run `check-plugin-usage.php` and `check-config-constants.php` with
-     `SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline` and without `--baseline`: they list the findings
-     that Phase 0 did not have. A new finding blocks the next section;
-   - commit the section, if the developer chose commits.
+   - follow [references/apply-steps.md](references/apply-steps.md) § Per section — the order.
 4. Gate: `php $FI/check-feature-installed.php $STATE/checklist.json --wiring` exits 0.
 
 ## Phase 5b — Storefront placement (optional, suggested)
 
-Only when the feature has Yves code and the project has a storefront. Install guides register
-widgets; every vendor template the project overrides has lost the vendor's calls to them.
-
-1. `php $YI/yves-integration-scan.php --package=<vendor/package>,...` for the feature's Yves
-   packages.
-2. Present its suggestion table; ask which placements to apply (all, some, none). A
-   `not_registered` item is an unfinished `widget` row: finish it in Phase 5 first.
-3. On a pick, invoke `yves-twig-integration` (`/yves-twig-integration`, or
-   `/spryker-ai-dev-sdk:yves-twig-integration`) with the picked items. On "none", record the table as
-   a follow-up. In an unattended run, apply nothing: the table goes into the report.
+Only when the feature has Yves code and the project has a storefront: read [references/storefront-placement.md](references/storefront-placement.md) and follow its steps.
 
 ## Phase 6 — Verify (developer gate #2)
 
@@ -355,21 +302,8 @@ Write them after Phase 6 passes, never before: a test written on a broken instal
    `tests/<Namespace>Test/` (Zed, Client, Yves, Glue). E2E tests: `cypress.config.*` or a
    `tests/cypress*` directory. Use only the kinds the project already has; do not introduce a
    framework.
-2. **Start from the reference.** The `test` rows that `find-feature-change.php` added are the
-   reference demo shop's tests for the feature. Port each one into the project's namespace, fixtures
-   and data, or skip it with the reason (a scenario the developer declined, a capability the project
-   lacks).
-3. **Cover what the reference does not.** One test per behaviour the feature adds, not per class:
-   - backend behaviour (a Verification row with a Back Office, API or database result, a plugin
-     stack the feature extends): a functional test through the Facade or the public Client or
-     Service, written with `codecept-functional`;
-   - an API block the developer chose: a Glue API test in the project's Glue suite;
-   - a storefront or Back Office flow, when the project has Cypress: an E2E test with
-     `cypress-tests`.
-
-   The rules of [../spryker-upgrade/references/testing.md](../spryker-upgrade/references/testing.md)
-   apply: no tests for `*Factory`, `*Config` or `*DependencyProvider` classes, no getter or wiring
-   tests, no mocks of the feature's own modules.
+2. **Start from the reference** — [references/tests.md](references/tests.md) step 2.
+3. **Cover what the reference does not** — [references/tests.md](references/tests.md) step 3.
 4. **Each test is a checklist row** of kind `test`, with the test file as its `target`. Set
    `status: done` only after it passes in the booted environment. Run the project's suite again: the
    new tests must not turn an existing test red.

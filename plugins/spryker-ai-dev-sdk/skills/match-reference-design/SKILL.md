@@ -290,20 +290,7 @@ and write the source under `frontend/static/**` instead.
 
 ## 9. Vocabulary — the one question to ask
 
-Ambiguous feedback gets **one** question that names the two candidate dimensions, then an edit. Two
-guesses cost more than one question, and the second guess also moves what the first guess
-moved, so the person's original reference point is lost.
-
-| what they said | the two candidates | ask exactly this |
-|---|---|---|
-| "make it bigger" | the block's box vs the type inside it | "Bigger block (height/width), or bigger text inside it?" |
-| "looks ugly" | composition (spacing, alignment, proportion) vs content (image, copy, colour) | "Is it the spacing/alignment, or what's in it? Which band of <reference> should it read like?" |
-| "not good" / "doesn't look right" | deviation from the reference vs something they are picturing that is not in the spec | "Which part is off against <reference> — or is there something you're picturing that isn't in the spec?" |
-| "make it tighter" / "too much space" | the gap between blocks vs the padding inside one | "The gap between the blocks, or the padding inside this one?" |
-| "change the place with the second one" | which map entry | echo against the printed map (§2) — never act on an unechoed position |
-| "it's broken on mobile" | layout at the breakpoint vs an element that never had a mobile rule | "Which width, and is it the whole band or one element?" — then reproduce at that width first |
-
-Never ask two of these at once, and never ask one you can answer by measuring.
+When feedback is ambiguous ("make it bigger", "looks ugly", "not good", "make it tighter", a position, "broken on mobile"), read `references/vocabulary.md` and ask the one question it gives before the edit.
 
 ---
 
@@ -383,28 +370,7 @@ molecule), or the headline lands flush at x=0. Checks: `references/visual-defect
 
 ## 12. Consumer and `both` demos — hiding the business-only screens
 
-When `audience` in `.ai-dev/demo-prep.md` is `consumer` or `both`, put each business surface behind **a logged-in company user**: nobody walked on a consumer demo is one, and on `both` only the business persona is.
-`is_granted('ROLE_USER')` alone is not that test — a logged-in shopper passes it too:
-
-```twig
-{% set isCompanyUser = is_granted('ROLE_USER') and (app.user.customerTransfer.companyUserTransfer | default(null)) is not null %}
-```
-
-It relies on `CustomerTransferCompanyUserExpanderPlugin` in the project's `Zed/Customer/CustomerDependencyProvider.php`,
-which fills `companyUserTransfer` at login — confirm it is registered. The demoshop's templates, under `src/<Ns>/Yves/`:
-
-| surface | where it renders |
-|---|---|
-| company name, business-unit switch | `MenuItemCompanyWidget` in `ShopUi` `organisms/header`, `organisms/side-drawer`; `BusinessOnBehalfStatusWidget` in `CustomerPage` `molecules/navigation-sidebar` |
-| quick order | `url('quick-order')` in `ShopUi` `organisms/header`, `organisms/side-drawer` |
-| quotes (RFQ) | `url('quote-request')` in `ShopUi` `molecules/header-dropdown`, `organisms/account-navigation`; `QuoteRequestCreateWidget`, `QuoteRequestCartWidget` in `CartPage` `molecules/cart-summary` |
-| approvals | `QuoteApprovalWidget` in `CartPage` `molecules/cart-summary`, `CheckoutPage` `views/summary` |
-| shopping lists | `ShoppingListNavigationMenuWidget` in `ShopUi` `organisms/header`, `organisms/side-drawer`, `molecules/header-shopping-list-pill`; `AddToShoppingListWidget` in `ProductDetailPage` `molecules/product-configurator`; `ShoppingListMenuItemWidget` in `CustomerPage` `molecules/navigation-sidebar` |
-| company-account menu | already behind `can('SeeCompanyMenuPermissionPlugin')` in `ShopUi` `molecules/header-dropdown`, `organisms/header`, `organisms/account-navigation` — keep that gate, verify it |
-
-Grep the clone for each name first (`grep -rn "<name>" src/<Ns>/Yves --include='*.twig'`) — a project may have moved one — and wrap the include in the project override, or create one (`yves-atomic-frontend`).
-**Never delete companies, lists or quotes**: the business persona and the imports still need them.
-`boot-and-verify` asserts it per persona: nothing for a guest or shopper; on `both`, all of it for the company user.
+When `audience` in `.ai-dev/demo-prep.md` is `consumer` or `both`, read `references/business-screens.md` before the first template edit.
 
 ## Pitfalls
 

@@ -19,23 +19,7 @@ the verification sub-steps even though they look like extra work.
 
 ### What is proven vs. what is not
 
-Be honest with yourself about this while working, because the two halves of this migration have
-very different track records in the reference repo (`spryker-shop/b2b-demo-marketplace`):
-
-- **Proven (Steps 6–11):** the vendored `tests/cypress-boilerplate/` suite, its CI jobs, and the
-  companion skill were built and debugged against a live Spryker B2B Marketplace instance.
-- **NOT yet executed anywhere (the removal half — Step 2 here, plus the CI/config removal now owned
-  by `project-ci-generator`):** the reference repo is Spryker's own *product* repo — it still needs
-  its demo-shop suites, so it never deleted them. Its cypress-boilerplate work was purely
-  **additive**: `spryker/cypress-tests` and `spryker/robotframework-suite-tests` are still in its
-  `composer.json`/`composer.lock`, and the old Robot/Cypress CI jobs are still live there. So the
-  removal instructions have never been run end-to-end — treat them as a careful plan, not a proven
-  script; verify each deletion with the greps given rather than trusting the step.
-
-Instead of deleting its own suites, the reference repo **labels everything an adopting project
-should delete** — that inventory is the authoritative removal list. Under the wizard,
-`project-ci-generator` consumes it (it owns the CI + deploy/install-pipeline/fixture removal, per
-its `keep_suites` decision); this skill's own removal is limited to the Composer packages (Step 2).
+Before Step 2 or Step 3, read [references/proven.md](references/proven.md): which half of this migration was run against a live shop, and which removal list is authoritative.
 
 ## Step 1 — Confirm scope
 
@@ -86,13 +70,7 @@ pipeline — so keeping this removal here too would re-edit the same files (`.gi
   than `…cypress-boilerplate…` under `config/install/` and `.github/deploy/`, and workflow lines that
   name `cypress-tests`, `robotframework`, `robot` or the `REMOVE FOR PROJECT` banner); an old-suite job
   or config that survives is a ci-generator gap to report, not something to fix here.
-- **Standalone (no ci-generator run):** do the removal per ci-generator's "a dropped suite's job
-  pulls support files out with it" guidance — remove the old suites' CI jobs and the
-  `.github/deploy/*.yml` / `config/install/*.yml` configs (and fixture dirs) they alone reference,
-  honouring its two traps: near-identical kept-vs-dropped filenames (`…cypress-boilerplate.yml` kept
-  vs `…cypress.yml` dropped — delete by which surviving job references it), and a `*_ROBOT.yml`
-  fixture config that may be shared with the regular demodata import (grep the literal filename
-  repo-wide and read the actual `source:`/`command:` lines before deleting).
+- **Standalone (no ci-generator run):** read [references/standalone-ci-removal.md](references/standalone-ci-removal.md) and do the removal it describes.
 
 ## Step 4 — (folded into Step 3)
 
@@ -182,24 +160,10 @@ verifies the adapted copy (the package name, the `.envs` keys and hosts, no stor
   for keep-Pyz), and enable it in `tests/PyzTest/Zed/TestifyBackendApi/codeception.dynamic.fixtures.yml`.
   The helper file and that enable line are a pair — one without the other is a dangling reference. (No
   `codecept build` needed — the fixtures endpoint runs helpers directly, not via the generated actor.)
-- **BO/MP specs depend on the `getBackofficeUILocales()` override** on any project whose store locales
-  exclude `en_US`/`de_DE` — without it a BO admin on the project locale sees empty product lists. It's a
-  general Back Office requirement owned by `define-stores` (see its Back Office interface-language rule),
-  not a cypress one; if BO/MP specs are kept it's a prerequisite for them to pass.
+- **BO/MP specs kept, on a project whose store locales exclude `en_US`/`de_DE`:** read [references/step-7-conditional.md](references/step-7-conditional.md) § Back Office locales.
 - If Step 6 determined the project's convention differs from `data-qa` (what this reference
   copy already uses throughout), update the vendored page-object selectors accordingly.
-- **Fixture data:** the converted specs provision their own data per run via `POST /dynamic-fixtures`
-  (merchant/warehouse/product/price/customer created with the resolved store facts), so they do **not**
-  assert on the project's demodata — nothing to match against `data/import`. The demodata check below
-  applies **only** to any spec still on the legacy static path (reading `cypress/fixtures/*-data.json`):
-  ```bash
-  grep -rl "<fixture-customer-email>" data/import/common/ 2>/dev/null
-  grep -rl "<fixture-product-sku>" data/import/common/ 2>/dev/null
-  ```
-  If a static spec's values aren't in the project's demodata, replace them with values that are — or
-  convert the spec to a dynamic fixture. (B2B Purchasing Control has no Glue REST support — a customer
-  whose business unit requires cost-center/budget selection makes Glue-API setup 422 regardless of the
-  code under test; avoid such customers in fixtures.)
+- **Fixture data:** when a spec still reads `cypress/fixtures/*-data.json`, read [references/step-7-conditional.md](references/step-7-conditional.md) § Fixture data.
 
 ## Step 8 — Add representative smoke tests
 
@@ -213,10 +177,7 @@ ships (it already includes working examples for common Spryker flows — check
 reset any state it mutates in a `before`/`beforeEach` hook (deterministic setup/cleanup) and
 assert on specific, meaningful content rather than mere presence/visibility.
 
-**When authoring or porting a dynamic fixture, three non-obvious constraints of the `/dynamic-fixtures` DSL** (`testify-backend-api`) — invisible until a `#key` reference explodes at runtime:
-- **A `#key` reference can only point at a helper that returns an `AbstractTransfer`/`ArrayObject`.** A scalar-returning helper is silently discarded and a later `#key` dies with `Undefined array key`. This rules out chaining on `haveCurrency`/`haveLocaleStore`/… (they return `int`) — resolve the store via `getAllowedStore` (returns a `StoreTransfer`) instead.
-- **References are one level deep and can't index arrays** — `#store.countries.0` yields the whole array, not element 0.
-- **Resolve shop facts through glue-backend `/dynamic-fixtures`, never storefront Glue `/stores`** — `glue` is an optional app (`configure-services` can disable it), so a suite that reads storefront Glue becomes unrunnable on a headless project; glue-backend is the one backend the suite can't run without. (Required header `Content-Type: application/vnd.api+json`; `application/json` returns a bare 404 that looks like a missing route.)
+When you author or port a dynamic fixture, read [references/dynamic-fixtures.md](references/dynamic-fixtures.md) first: three constraints of the `/dynamic-fixtures` DSL.
 
 **Storefront checkout specs must use a NON-marketplace payment method** (e.g. `dummyPaymentInvoice`) as long as their fixtures put a plain product in the cart — marketplace payment (`dummyMarketplacePaymentInvoice`) is filtered out of the form until a merchant **offer** is in the cart, so a spec selecting it hangs waiting for a radio that never renders. State this next to the `paymentMethodKey` fixture, or the next person "corrects" it back to the marketplace method. A spec that wants to exercise marketplace payment must add an offer to the cart first.
 
@@ -313,49 +274,4 @@ describe the new project-owned setup, its location, and a pointer to the new
 
 ## Final checklist (acceptance criteria)
 
-- [ ] 1. `composer.json` and `composer.lock` no longer contain `spryker/cypress-tests` or
-      `spryker/robotframework-suite-tests`.
-      ```bash
-      grep -n "spryker/cypress-tests\|spryker/robotframework-suite-tests" composer.json composer.lock
-      ```
-      must return nothing.
-- [ ] 2. No active project command, configuration, or CI job depends on the removed demo-shop
-      Cypress or Robot Framework suites. Repo-wide grep for the removed packages' names and
-      deleted file names (deploy configs, docker-compose files, install pipelines) returns
-      nothing outside historical git log; no remaining CI job's `needs:` references a job you
-      deleted; data-import fixture configs still used by *other* pipelines were verified as
-      still referenced (by `project-ci-generator`'s removal, which owns deploy/install-config
-      pruning), not deleted by mistake. Every test-suite block the reference workflow marked for
-      removal is gone, and the installer path is gone:
-      ```bash
-      grep -rn "REMOVE FOR PROJECT" .github/workflows/*.yml   # banner + its jobs should be gone
-      ls -d tests/cypress-tests 2>/dev/null                   # must not exist
-      ls .github/deploy/ config/install/ | grep -i "robot\|cypress"   # only cypress-boilerplate may remain
-      ```
-- [ ] 3. The target project's repository contains its own Cypress boilerplate — vendored
-      under `tests/cypress-boilerplate/` (per Step 7), committed to the repo, not a Composer
-      dependency and not re-fetched at CI/runtime.
-- [ ] 4. Cypress can be installed and executed using documented project commands (`npm ci`,
-      `npm run cy:run`, `npx cypress open`, etc.) without any Composer-based Cypress
-      dependency. `npm run lint:check` **and** `npm run prettier:check` each pass in the
-      vendored Cypress directory (run separately — `code:check` masks ESLint failures, Step 8).
-- [ ] 5. At least one project-specific Cypress smoke test runs successfully against a
-      configured target environment (or the limitation is stated explicitly if no environment
-      was available to test against).
-- [ ] 6. Test selectors, fixtures, test users, and assertions used by the initial tests are
-      project-owned — verified against the target project's own demodata/templates (Step 6/7),
-      not copied from the reference project's fixtures unexamined; no demo-shop-specific
-      dependencies or locators remain.
-- [ ] 7. An agent skill for Cypress (`cypress-tests`, generated in Step 10) is available in
-      the project repository and contains clear, actionable instructions for the assistant to create,
-      run, review, and validate Cypress tests.
-- [ ] 8. That agent skill defines the project's actual conventions for test structure,
-      naming, locators, fixtures/test data, environment variables, and supported test
-      commands — the real, discovered values, not generic placeholders.
-- [ ] 9. That agent skill applies an executable quality gate that, at minimum, verifies tests
-      pass, lint/format is clean, no brittle selectors are used (no raw `cy.get()` outside
-      page objects, no positional/XPath selectors), setup/cleanup is deterministic, and
-      assertions are clear and specific.
-- [ ] 10. Cypress setup, initial tests, the agent skill, and quality-gate automation are all
-      committed to the main repository — including the new/edited CI workflow YAML, verified
-      to parse and to follow the existing file's formatting.
+Before you report the migration as done, read [references/final-checklist.md](references/final-checklist.md) and check each of its ten items.

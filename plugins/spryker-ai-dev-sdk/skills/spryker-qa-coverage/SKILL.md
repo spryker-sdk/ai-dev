@@ -37,14 +37,7 @@ QA isn't only a final gate. This skill runs in two modes; choose by what the use
 A feature is complete (or the user explicitly wants thorough QA). Run the **full workflow below**: the test-case buckets that apply to each story (scaled to its risk, not a fixed matrix), every actor the feature touches, **save the checklist/test-case artifact**, and produce the **written report**. This is the durable QA record.
 
 ### Smoke test (light, no artifact, no report)
-For **mid-development sanity checks** and **post-refactor regression checks** — "does this still work", "did my refactor break anything", "quick check the slice I just built". **No PRD needed** — derive the key paths straight from what the user changed or described (the file/area touched, the flow they name). The point is fast feedback, not a paper trail, so:
-- **Do NOT save a checklist artifact and do NOT write the formal report.** Just run the checks and tell the user inline: a short pass/fail line per check with the evidence, and a one-line verdict ("looks good" / "this broke: …").
-- Run only the **key paths**: the happy path for the touched area, plus the one or two checks most likely to regress (e.g. the authorization boundary, or whether published data still lands in storage). Skip the full corner-case sweep.
-- Lean on the **lightest modes** (CLI / API / storage); reserve Chrome for flows whose UI actually changed.
-- The bar is **"still behaves the same"** — favour catching regressions over hunting new edge cases.
-- Open the reply by stating it's a smoke test (not full coverage), so the user knows what was and wasn't checked.
-
-If a smoke test surfaces something serious, say so and offer to do a full QA pass on that area. When unsure which mode the user wants, default to smoke for "still works / refactor" phrasing and full for "QA this feature / test this PRD".
+For a mid-development sanity check or a post-refactor regression check, read [references/smoke-test.md](references/smoke-test.md) and follow it in place of the full workflow.
 
 ## How this runs — inline vs. subagent
 
@@ -146,41 +139,7 @@ QA stays independent: report the failure with full evidence and a clear reproduc
 
 ## Report format
 
-ALWAYS structure the final report like this:
-
-```markdown
-# QA Report: [Feature Name]
-
-**Source:** [PRD path | feature description]
-**Environment:** [hosts from deploy.dev.yml | user-specified target]
-**Actors tested:** [list]
-
-## Summary
-- Total: N  | ✅ Pass: N  | 🟡 Pass (server only): N  | ❌ Fail: N  | ⛔ Blocked: N
-
-## Results
-| # | Test case | Actor | Mode | Layer | Result | Evidence | Severity |
-|---|-----------|-------|------|-------|--------|----------|----------|
-| 1 | … | Customer | Chrome | E2E | ✅ PASS | clicked Add to cart; cart shows 3 items; `spy_quote` row updated | — |
-| 2 | … (no permission) | Customer | API | endpoint(synthetic) | ✅ PASS | 403 as expected | — |
-| 3 | … generate via button | BO content editor | Chrome | E2E | ❌ FAIL | button inert; no request fired (browser net + server log) | blocker |
-| 3s | … generate endpoint (server) | BO content editor | Mode 5 | endpoint(synthetic) | 🟡 PASS (server only) | 200; valid JSON; logged in `spy_ai_interaction_log` | — |
-
-## Failures (detail)
-### [#3 title] — blocker
-- **Actor / endpoint / layer:** …
-- **Steps:** …
-- **Expected:** …
-- **Actual:** … (+ evidence: status / DB row / Redis key / log / screenshot)
-- **Reproduction:** …
-- **Note:** if a `PASS (server only)` companion case exists, state that the server works but the user flow does not.
-
-## Blocked
-- [case] — needs [what]
-
-## Not covered
-- [anything skipped and why — keeps the report honest]
-```
+Before you write the final report of a full QA run, read [references/report-format.md](references/report-format.md) and use its structure.
 
 ## Red flags — stop and reconsider
 

@@ -5,11 +5,27 @@ classifying a failing test, the publish check section before the first `storage-
 snapshot, the Phase 6.5 section before the Back Office crawl, and the report section before writing
 Phase 7.
 
+- [Phase 5 — the rules](#phase-5--the-rules)
 - [Phase 5 — regeneration is not read-only](#phase-5--regeneration-is-not-read-only)
 - [Phase 5.5 — classifying a failing test](#phase-55--classifying-a-failing-test)
 - [Publish check — storage and search row counts (Phase 0, Phase 4.9 / 5.5)](#publish-check--storage-and-search-row-counts-phase-0-phase-49--55)
+- [Phase 6.5 — the two parts](#phase-65--the-two-parts)
 - [Phase 6.5 — Back Office crawl, then the verifier](#phase-65--back-office-crawl-then-the-verifier)
 - [Phase 7 — what the report contains](#phase-7--what-the-report-contains)
+
+## Phase 5 — the rules
+
+- **Check `git status` after every command** — regeneration deletes tracked migration files and writes
+  generated config into unignored paths (matrix #61/#62). Command names differ; read `console list`.
+- A non-empty migration diff goes to the developer before anything touches a database. Record each
+  migration for the handover report: what it changes, its data-loss risk, and what its down migration
+  drops or narrows.
+- **Sniffer:** auto-fix the PHP files the upgrade changed first (`-f`), then compare with the sniffer
+  baseline. A new violation blocks, like a PHPStan or evaluator regression.
+- Tests: compare per suite with the test baseline, with the pinned invocation.
+- A tool's baseline is its Phase 1.2 re-take (`*-post-tooling.txt`), else its Phase 0 file. After a deferred tooling step the baseline is the
+  Phase 0 findings plus the findings from rules new in the tool version: compare with
+  `--baseline phase0` and take those tool findings out of its list.
 
 ## Phase 5 — regeneration is not read-only
 
@@ -112,6 +128,28 @@ Reading `--compare` (`storage-search-counts-report.json`):
 
 Without the `before` snapshot (`check-baselines.php --no-data`) the publish check is not done; the
 report says so and names matrix #80 as unverified.
+
+## Phase 6.5 — the two parts
+
+A page list derived from what the upgrade touched never visits the pages a vendor-to-vendor conflict
+breaks. So this phase has two parts, in order:
+
+1. **The deterministic crawl of the whole Back Office** — every navigation page and every table data
+   endpoint — against the final code:
+   ```bash
+   SPRYKER_BACKOFFICE_USER=<user> SPRYKER_BACKOFFICE_PASSWORD=<password> php $UP/backoffice-smoke.php --url <zed base url>
+   ```
+   `backoffice-smoke-report.json` marks each problem `inBaseline`. **Any page or endpoint that is not
+   in the baseline is upgrade damage**, however unrelated it looks (matrix #72). Fix and re-run until
+   there is no new failure. The crawl requests table endpoints as a plain GET without DataTables
+   parameters, so an endpoint failing only in the crawl is confirmed in the browser (step 2) first.
+2. **The visual and manual checks go to the `spryker-verifier` agent**, not the main agent. Spawn it
+   with acceptance criteria built from what the upgrade touched (merged templates, table overrides, CSS
+   framework majors, layout and login templates, the asset build, the storefront if `yves` exists) —
+   the criteria table is in [references/verification.md](references/verification.md). It returns
+   PASS / FAIL / BLOCKED per page with a screenshot and the browser console. One at a time.
+
+Console errors, 500s and missing styling are upgrade damage; an unvisited page counts as unverified.
 
 ## Phase 6.5 — Back Office crawl, then the verifier
 
