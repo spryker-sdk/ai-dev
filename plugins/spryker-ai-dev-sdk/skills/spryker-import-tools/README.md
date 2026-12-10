@@ -66,8 +66,8 @@ flowchart TD
 | [`SKILL.md`](SKILL.md) | The **authoritative** invocation & command-discipline rules and the rules that apply to every run; the full command reference and one worked example per command are in `--help <command>` of each script. |
 | [`scripts/csv.php`](scripts/csv.php) | RFC-4180 CSV manipulation. Header-name access only, atomic writes, idempotent where sensible. |
 | [`scripts/validate.php`](scripts/validate.php) | Pre-boot consistency checks. Own CSV reader — no dependency on `csv.php`. |
-| [`scripts/csv.test.php`](scripts/csv.test.php) | Test suite for `csv.php`. |
-| [`scripts/validate.test.php`](scripts/validate.test.php) | Test suite for `validate.php`. |
+| `tests/plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts/csv.test.php` (repository, not shipped) | Test suite for `csv.php`. |
+| `tests/plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts/validate.test.php` (repository, not shipped) | Test suite for `validate.php`. |
 | [`data/entity-map.yml`](data/entity-map.yml) | One row per shipped `data_entity`: its source **filename** (often different from the entity name — that mismatch is why the file exists), its **class** (`structural` / `content` / `unclassified`), and for structural rows the mandatory `why`. The keep-set the `clean` and `minimal-baseline` lists derive from. |
 | [`references/demo-facts.md`](references/demo-facts.md) | The concrete demo-shop **identifiers** (a real SKU pair, the `cms-block-email--` prefix and its `block_key` column, the product-label and navigation keys, the `shop_ui` colour keys, the manifest families), each paired with the command that re-derives it. No record counts — a count is stated as its measuring command. |
 

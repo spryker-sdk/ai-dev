@@ -62,7 +62,7 @@ applications (`public/Glue*/index.php`, cross-checked with the deploy file), whe
 Run order: 1 cache removes → 2 codegen → 3 autoload → 4 IDE/locator stubs → 5 cache builds/warmups →
 6 class-resolver build → 7 data imports → 8 frontend builds → 9 phpstan result-cache clear.
 
-Tests: `php scripts/refresh.test.php` (a fixture project and a stub in place of `docker/sdk`).
+Tests: `php tests/plugins/spryker-ai-dev-sdk/skills/spryker-refresher/scripts/refresh.test.php` from the repository root (a fixture project and a stub in place of `docker/sdk`).
 
 ## Knowledge sources — discover, don't assume
 
