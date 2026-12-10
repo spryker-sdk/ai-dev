@@ -67,10 +67,10 @@ jobs:
               run: php tests/scripts/feature-install/feature-install.test.php
 
             - name: Refresher plan and run
-              run: php plugins/spryker-ai-dev-sdk/skills/spryker-refresher/scripts/refresh.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-refresher/scripts/refresh.test.php
 
             - name: Runtime environment, accounts and login
-              run: php plugins/spryker-ai-dev-sdk/skills/spryker-runtime/scripts/runtime.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-runtime/scripts/runtime.test.php
 
             - name: Import tools validate checks, boot log verdict
               run: php plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts/validate.test.php
@@ -85,7 +85,7 @@ jobs:
               run: php plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/pitfalls.test.php
 
             - name: Stop guard, under both harnesses
-              run: php plugins/spryker-ai-dev-sdk/hooks/hooks.test.php
+              run: php tests/plugins/spryker-ai-dev-sdk/hooks/hooks.test.php
 
             - name: Both hook files declare the same hooks
               run: php bin/lint-hook-parity.php

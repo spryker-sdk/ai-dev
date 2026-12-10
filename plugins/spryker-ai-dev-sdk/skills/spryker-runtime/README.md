@@ -90,7 +90,7 @@ flowchart TD
 `runtime.php --help` prints the output, the flags and the exit codes of each call.
 
 Dependencies inside the plugin: `runtime.php` requires `spryker-upgrade/scripts/backoffice-smoke.php` (the login form parser), and `spryker-refresher/scripts/refresh.php` requires `scripts/deploy-file.php`. Copy the skills together. Tests:
-`php scripts/runtime.test.php` (fixture deploy and data files, a local `php -S` server for the login).
+`php tests/plugins/spryker-ai-dev-sdk/skills/spryker-runtime/scripts/runtime.test.php` from the repository root (fixture deploy and data files, a local `php -S` server for the login).
 
 ## Actors and login
 
