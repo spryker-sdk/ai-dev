@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency test for scripts/validate.php. Run: php scripts/validate.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts';
 
-require __DIR__ . '/validate.php';
+/** Zero-dependency test for scripts/validate.php. Run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-import-tools/scripts/validate.test.php */
+
+require SCRIPT_DIR . '/validate.php';
 
 $failures = 0;
 $count = 0;
@@ -102,7 +105,7 @@ check('paths: identifies missing.csv (quotes stripped)', $fp[0]['source'] === 'm
 
 // --- CLI round-trip ---
 $php = PHP_BINARY;
-$lib = escapeshellarg(__DIR__ . '/validate.php');
+$lib = escapeshellarg(SCRIPT_DIR . '/validate.php');
 $csvFile = $tmp . '/rows.csv';
 // self-contained fixture (no csv skill dependency)
 file_put_contents($csvFile, "sku,store\nA,US\nB,DE\nC,\n");
@@ -1243,7 +1246,7 @@ $empty = validate_boot_log($bootFixtures . '/empty.log', false);
 check('boot-log empty log (control sequences only): environment limit', $empty['verdict'] === 'environment limit' && $empty['lines'] === 0);
 $bootCli = static function (string $args): array {
     $out = [];
-    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/validate.php') . ' ' . $args . ' 2>&1', $out, $code);
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(SCRIPT_DIR . '/validate.php') . ' ' . $args . ' 2>&1', $out, $code);
 
     return [json_decode(implode("\n", $out), true), $code, implode("\n", $out)];
 };

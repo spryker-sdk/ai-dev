@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency tests for pitfalls.php. Run: php scripts/pitfalls.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts';
 
-require __DIR__ . '/pitfalls.php';
+/** Zero-dependency tests for pitfalls.php. Run: php tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/pitfalls.test.php */
+
+require SCRIPT_DIR . '/pitfalls.php';
 
 $failures = 0;
 $count = 0;
@@ -23,7 +26,7 @@ function check(string $name, bool $ok): void
  */
 function pitfalls(string $cwd, array $args): array
 {
-    $process = proc_open(array_merge([PHP_BINARY, __DIR__ . '/pitfalls.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd);
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/pitfalls.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
     fclose($pipes[2]);

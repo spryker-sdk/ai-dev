@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
-/** Zero-dependency tests for wizard-step.php: fixture state files, a stand-in validate.php, no Docker. Run: php scripts/wizard-step.test.php */
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts';
 
-require __DIR__ . '/wizard-step.php';
+/** Zero-dependency tests for wizard-step.php: fixture state files, a stand-in validate.php, no Docker. Run: php tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/wizard-step.test.php */
+
+require SCRIPT_DIR . '/wizard-step.php';
 
 $failures = 0;
 $count = 0;
@@ -26,7 +29,7 @@ const FIXTURES = __DIR__ . '/fixtures/wizard-step';
 function step(string $project, array $args, string $gate = 'ok', array $extraEnv = []): array
 {
     $env = ['PATH' => (string) getenv('PATH'), WS_VALIDATE_ENV => FIXTURES . '/fake-validate.php', 'FAKE_GATE' => $gate, 'HOME' => $project] + $extraEnv;
-    $process = proc_open(array_merge([PHP_BINARY, __DIR__ . '/wizard-step.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/wizard-step.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
     fclose($pipes[2]);
@@ -108,7 +111,7 @@ check('a gate that cannot run: in-progress (gate could not run)', $code === 1 &&
 check('a gate error is named in the row', $code === 1 && str_contains($out, 'gate red, error: no import manifest found'));
 
 // --- the stop guard reads the rows the script writes ---
-$guard = proc_open([PHP_BINARY, dirname(__DIR__, 3) . '/hooks/guard-stop.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $p, ['PATH' => (string) getenv('PATH')]);
+$guard = proc_open([PHP_BINARY, dirname(SCRIPT_DIR, 3) . '/hooks/guard-stop.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $p, ['PATH' => (string) getenv('PATH')]);
 fwrite($pipes[0], (string) json_encode(['hook_event_name' => 'Stop', 'cwd' => $p, 'last_assistant_message' => 'Step report written.']));
 fclose($pipes[0]);
 $guardOut = (string) stream_get_contents($pipes[1]);
