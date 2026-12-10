@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+/** The scripts under test, in the plugin folder. */
+const SCRIPT_DIR = __DIR__ . '/../../../../plugins/spryker-ai-dev-sdk/hooks';
+
 /** Zero-dependency test for the plugin's stop guard, under both harnesses. */
 
 $failures = 0;
@@ -16,8 +19,8 @@ function check(string $name, bool $ok): void
     }
 }
 
-$hooksDir = __DIR__;
-$pluginRoot = dirname(__DIR__);
+$hooksDir = SCRIPT_DIR;
+$pluginRoot = dirname(SCRIPT_DIR);
 $php = PHP_BINARY;
 require_once $hooksDir . '/lib.php';
 
