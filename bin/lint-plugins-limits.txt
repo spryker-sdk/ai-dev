@@ -1,0 +1,15 @@
+# Size allowances for bin/lint-plugins.php, as "path|limit|size".
+#
+# limit and unit:
+#   description          characters of one skill description (limit 200)
+#   descriptions-total   characters of all skill descriptions of one plugin; path is the plugin folder (limit 8000)
+#   skill-size           bytes of one SKILL.md (limit 30720 = 30 KB; warning above 20480 = 20 KB)
+#   agent-body           characters of one agent file after the frontmatter (limit 30000)
+#
+# An entry lets a file stay above the limit at the size it had when the entry was written.
+# The file may shrink, not grow: above the entry the lint fails. At or below the limit the lint
+# fails until the entry is removed, so this list only gets shorter. Do not add entries for new files.
+#
+# Print the entries of the current tree: php bin/lint-plugins.php --print-allowances
+
+plugins/spryker-architecture/skills/architecture-prep/SKILL.md|skill-size|41550

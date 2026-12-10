@@ -60,6 +60,9 @@ jobs:
             - name: Plugin manifests, skills and agents
               run: php bin/lint-plugins.php
 
+            - name: Plugin lint size limits and harness tokens
+              run: php tests/plugins/lint-plugins.test.php
+
             - name: Rule sync script
               run: bash tests/scripts/test-sync-rules.sh
 
