@@ -300,7 +300,8 @@ function spryker_upgrade_class_refs(string $code): array
             }
             continue;
         }
-        if ($token[0] === T_USE) {
+        // A closure `use (...)` follows `)` and lists variables only: skip only import and trait `use` lines.
+        if ($token[0] === T_USE && spryker_upgrade_previous_token($tokens, $index) !== ')') {
             $inUse = true;
         }
         if ($inUse || $token[0] === T_NAMESPACE) {
@@ -320,6 +321,20 @@ function spryker_upgrade_class_refs(string $code): array
     }
 
     return array_values(array_unique($refs));
+}
+
+/** The token before $index that is not whitespace or a comment, as a string; null at the start. */
+function spryker_upgrade_previous_token(array $tokens, int $index): ?string
+{
+    for ($i = $index - 1; $i >= 0; $i--) {
+        if (is_array($tokens[$i]) && in_array($tokens[$i][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+            continue;
+        }
+
+        return is_array($tokens[$i]) ? $tokens[$i][1] : $tokens[$i];
+    }
+
+    return null;
 }
 
 /** Whether the name token at $index stands where a class name stands: after new, extends, implements, instanceof, or before `::`. */

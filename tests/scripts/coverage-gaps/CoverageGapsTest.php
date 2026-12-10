@@ -23,6 +23,13 @@ final class CoverageGapsTest extends TestCase
 
     private const FIXTURE_MOCKS = __DIR__ . '/fixture-mocks';
 
+    private const FIXTURE_LOAD_CHECK = __DIR__ . '/fixture-load-check';
+
+    /**
+     * @var string
+     */
+    private const CHECKED_MODEL = 'Checked\Zed\Checked\Business\Model\\';
+
     /**
      * @var string
      */
@@ -59,7 +66,7 @@ final class CoverageGapsTest extends TestCase
     private const REASON_UI = 'form/table definition (--skip-ui-definitions)';
 
     /**
-     * @var array<string, array{stdout: string, stderr: string, exitCode: int}>
+     * @var array<string, array{stdout: string, stderr: string, exitCode: int, seconds?: float}>
      */
     private static array $runs = [];
 
@@ -699,6 +706,63 @@ final class CoverageGapsTest extends TestCase
         $this->assertStringNotContainsString('Unused code', $result['stdout']);
     }
 
+    public function testGivenClassFileThatBlocksWhenLoadingThenItIsNotAnalysedAfterTheTimeout(): void
+    {
+        $result = $this->runLoadCheckFixture();
+        $reasons = array_column($result['report']['notAnalysed'], 'reason', 'name');
+
+        $this->assertSame(3, $result['exitCode'], $result['stderr']);
+        $this->assertSame([static::CHECKED_MODEL . 'BlockingStep'], array_keys($reasons));
+        $this->assertStringStartsWith('the class did not load within 1 s', $reasons[static::CHECKED_MODEL . 'BlockingStep']);
+        $this->assertLessThan(20, $result['seconds']);
+    }
+
+    public function testGivenClassFileThatWritesMuchToStderrWhenLoadingThenItLoadsAndIsAnalysed(): void
+    {
+        $report = $this->runLoadCheckFixture()['report'];
+
+        $this->assertNotContains(static::CHECKED_MODEL . 'NoisyStep', array_column($report['notAnalysed'], 'name'));
+        $this->assertArrayHasKey(static::CHECKED_MODEL . 'NoisyStep', $report['unused']);
+    }
+
+    public function testGivenTestClassesWithAParentCycleWhenAnalysingThenTheRunEndsAndTheirTestsCount(): void
+    {
+        $result = $this->runLoadCheckFixture();
+
+        $this->assertStringContainsString('3 test classes', $result['stderr']);
+        $this->assertArrayNotHasKey(static::CHECKED_MODEL . 'NoisyStep', $result['report']['gaps']);
+    }
+
+    public function testGivenClassesNotAnalysedAndAnUntestedCoreExtendedClassWhenAnalysingThenExit3StillCountsTheCoreExtendedClass(): void
+    {
+        $result = $this->runLoadCheckFixture();
+
+        $this->assertSame(3, $result['exitCode'], $result['stderr']);
+        $this->assertSame(1, $result['report']['counts']['core-extended without test']);
+        $this->assertSame('core-extended', $result['report']['gaps'][static::CHECKED_MODEL . 'ExtendedProvider']['section']);
+    }
+
+    public function testGivenProjectNamespaceDirsThatAreSymlinksWhenAnalysingThenTheResultIsTheSameAsWithoutSymlinks(): void
+    {
+        $root = static::workDir() . '/symlinked';
+        if (!is_dir($root)) {
+            mkdir($root . '/src', 0777, true);
+            foreach (glob(static::FIXTURE . '/src/*', GLOB_ONLYDIR) ?: [] as $dir) {
+                symlink($dir, $root . '/src/' . basename($dir));
+            }
+            symlink(static::FIXTURE . '/tests', $root . '/tests');
+        }
+
+        $result = $this->runScript(['--root=' . $root, '--json']);
+        $report = json_decode($result['stdout'], true, 512, JSON_THROW_ON_ERROR);
+        $expected = $this->runJson();
+
+        $this->assertSame($expected['exitCode'], $result['exitCode'], $result['stderr']);
+        $this->assertSame($expected['summary']['classes'], $report['summary']['classes']);
+        $this->assertSame(array_keys($expected['gaps']), array_keys($report['gaps']));
+        $this->assertSame(array_keys($expected['unused']), array_keys($report['unused']));
+    }
+
     /**
      * @return array<string, array{string, bool, bool, list<string>}>
      */
@@ -841,6 +905,28 @@ final class CoverageGapsTest extends TestCase
     }
 
     /**
+     * Runs the script on ./fixture-load-check with a load timeout of 1 second.
+     *
+     * @return array{report: array<string, mixed>, stderr: string, exitCode: int, seconds: float}
+     */
+    private function runLoadCheckFixture(): array
+    {
+        if (!isset(static::$runs['load-check'])) {
+            $start = microtime(true);
+            static::$runs['load-check'] = $this->runScript(['--root=' . static::FIXTURE_LOAD_CHECK, '--json'], null, ['COVERAGE_GAPS_LOAD_TIMEOUT' => '1']);
+            static::$runs['load-check']['seconds'] = microtime(true) - $start;
+        }
+        $run = static::$runs['load-check'];
+
+        return [
+            'report' => json_decode($run['stdout'], true, 512, JSON_THROW_ON_ERROR),
+            'stderr' => $run['stderr'],
+            'exitCode' => $run['exitCode'],
+            'seconds' => $run['seconds'],
+        ];
+    }
+
+    /**
      * A temporary directory for this test run; its project/ is the project root of the script.
      */
     private static function workDir(): string
@@ -884,12 +970,13 @@ final class CoverageGapsTest extends TestCase
 
     /**
      * @param list<string> $arguments
+     * @param array<string, string> $variables
      *
      * @return array{stdout: string, stderr: string, exitCode: int}
      */
-    private function runScript(array $arguments, ?string $projectRoot = null): array
+    private function runScript(array $arguments, ?string $projectRoot = null, array $variables = []): array
     {
-        $environment = ['SPRYKER_PROJECT_ROOT' => $projectRoot ?? static::workDir() . '/project'] + getenv();
+        $environment = $variables + ['SPRYKER_PROJECT_ROOT' => $projectRoot ?? static::workDir() . '/project'] + getenv();
         unset($environment['SPRYKER_UPGRADE_STATE_DIR'], $environment['COVERAGE_GAPS_PARSER_AUTOLOAD']);
         $process = proc_open([PHP_BINARY, static::SCRIPT, ...$arguments], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $environment);
         $stdout = (string)stream_get_contents($pipes[1]);

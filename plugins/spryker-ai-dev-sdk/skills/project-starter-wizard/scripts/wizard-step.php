@@ -5,7 +5,7 @@
  * the Steps table in the state file, and the line in .ai-dev/run.log — in that order, in one call.
  *
  * Usage (from the project root):
- *   php wizard-step.php done <step> [--outcome "<one line>"] [--deviations "<text>"] [--hosts-declined] [--state <file>]
+ *   php wizard-step.php done <step> [--expect <N>] [--outcome "<one line>"] [--deviations "<text>"] [--hosts-declined] [--state <file>]
  *   php wizard-step.php start <step> [--state <file>]
  *   php wizard-step.php note <step> "<progress note>" [--state <file>]
  *   php wizard-step.php resume [--state <file>]
@@ -39,7 +39,10 @@
  * A state file must resolve inside the project's .ai-dev/ folder; the working folder must hold composer.json.
  * A verifier report older than the last rebuild log is out of date. `close` runs the rehearsal checks of `done`
  * again. --hosts-declined accepts BLOCKED verdicts whose reason holds `/etc/hosts declined` (no other BLOCKED, no FAIL).
- * A line that starts with the upper-case word VERDICT, a space and an id, and does not parse, is a finding; any other line is prose. .ai-dev/evidence and .ai-dev/run.log
+ * A line that reads as a verdict line and does not parse is a finding (vd_unreadable() of verdict.php: `VERDICT <id>`
+ * at the line start, or a verdict line in Markdown, indented or not in upper case); any other line is prose.
+ * --expect <N> is required for boot-and-verify and build: each AC of 1..N needs a verdict line, and no other id
+ * is allowed (the check of `verdict.php --expect`). .ai-dev/evidence and .ai-dev/run.log
  * must not be symlinks. An absolute --state inside the project is read as its relative path.
  *
  * Exit codes: 0 done, already done, or recorded; 1 a check failed (the row is in-progress), or resume
@@ -81,7 +84,7 @@ const WS_VALIDATE_ENV = 'SPRYKER_WIZARD_STEP_VALIDATE';
 
 const WS_HELP = <<<'HELP'
 Usage (from the project root):
-  php wizard-step.php done <step> [--outcome "<one line>"] [--deviations "<text>"] [--hosts-declined] [--state <file>]
+  php wizard-step.php done <step> [--expect <N>] [--outcome "<one line>"] [--deviations "<text>"] [--hosts-declined] [--state <file>]
   php wizard-step.php start <step> [--state <file>]
   php wizard-step.php note <step> "<progress note>" [--state <file>]
   php wizard-step.php resume [--state <file>]
@@ -102,14 +105,17 @@ done      In this order: runs validate.php gate (define-stores, demo-run-sheet) 
           its output and the checks to .ai-dev/evidence/<step>.md; sets the row to `done`, or to
           `in-progress (<what is left>)` when a check failed; on `done` appends the `| END` line to
           .ai-dev/run.log. Prints the verdict, the evidence file and the next open step.
+          --expect <N>: required for boot-and-verify and build; the count of ACs handed to the
+          verifier, numbered 1..N. Each of 1..N needs a verdict line, and another id is a finding.
           --outcome: the one-line result for the note and the END line. --deviations: the
           Deviations text of the END line. --hosts-declined: the terminal state
           `done (browser ACs BLOCKED — /etc/hosts declined)`; the verifier report is still required,
           and a BLOCKED verdict whose reason holds `/etc/hosts declined` is accepted without
           --deviations (any other BLOCKED, and FAIL, is not).
           A verifier report (.ai-dev/verifier-report.md, .ai-dev/rehearsal-verifier-report.md) older
-          than the last rebuild log is out of date. Two verdict lines that disagree for one id, or a
-          verdict word followed by other than a space or the line end (`PASS-ish`), are findings.
+          than the last rebuild log is out of date. Two verdict lines that disagree for one id, a
+          verdict word followed by other than a space or the line end (`PASS-ish`), and a verdict
+          line in Markdown, indented or not in upper case (`**VERDICT 2: FAIL**`), are findings.
           rehearsal: one beat row per `### <id>` of `## Needs` in .ai-dev/demo-prep.md (no needs
           list is a finding), each result pass, gap: <text> or blocked: <text>, each with its verdict.
           A `skipped` row is refused (exit 2); a `done` row is left as it is (exit 0). Both write
@@ -464,7 +470,7 @@ function ws_frontend_changes(string $root): ?array
  *
  * @return array{lines: list<string>, left: list<string>}
  */
-function ws_file_checks(string $root, string $key, string $deviations = '', bool $hostsDeclined = false): array
+function ws_file_checks(string $root, string $key, string $deviations = '', bool $hostsDeclined = false, ?int $expect = null): array
 {
     $lines = [];
     $left = [];
@@ -480,6 +486,11 @@ function ws_file_checks(string $root, string $key, string $deviations = '', bool
                 $left[] = 'verifier report has no `VERDICT <ac>: PASS, FAIL or BLOCKED` line';
             } elseif ($unlisted !== []) {
                 $left[] = 'verifier verdict FAIL or BLOCKED for AC ' . implode(', ', $unlisted) . ' (name each as `AC <id>` in --deviations to accept it' . ($hostsDeclined ? '; --hosts-declined accepts only a BLOCKED whose reason holds `' . WS_HOSTS_REASON . '`' : '') . ')';
+            }
+            if ($expect !== null && $verdicts !== []) {
+                foreach (vd_expect_problems(array_map('strval', array_keys($verdicts)), $expect) as $problem) {
+                    $left[] = 'verifier report: ' . $problem;
+                }
             }
             $left = array_merge($left, $problems);
             if ($rebuild > 0 && (int) filemtime($path) < $rebuild) {
@@ -591,8 +602,9 @@ function ws_rehearsal_checks(string $root): array
 
 /**
  * The verdict lines of a verifier report, read line by line with vd_parse() of verdict.php. A verdict
- * word must be followed by white space or the line end (`PASS-ish` is not PASS). Two lines that give
- * one id different verdicts are a problem, and the id counts as not PASS.
+ * word must be followed by white space or the line end (`PASS-ish` is not PASS). A line that
+ * vd_unreadable() names is a problem. Two lines that give one id different verdicts are a problem,
+ * and the id counts as not PASS.
  *
  * @return array{verdicts: array<string, array{0: string, 1: string}>, problems: list<string>}
  */
@@ -604,15 +616,15 @@ function ws_verdicts(string $text, string $file): array
     foreach (preg_split('/\R/', $text) ?: [] as $line) {
         $parsed = vd_parse($line);
         if ($parsed === []) {
-            if (preg_match('/^VERDICT[ \t]+([^\s:]+)/', $line, $raw)) {
-                $id = $raw[1];
-                $problems[] = "{$file}: the verdict line of {$id} is not readable (`" . mb_strimwidth(trim($line), 0, 50, '…') . '`; the form is `VERDICT <id>: PASS, FAIL or BLOCKED <reason>` at the line start)';
+            $id = vd_unreadable($line);
+            if ($id !== null) {
+                $problems[] = "{$file}: the verdict line of {$id} is not readable (`" . mb_strimwidth(trim($line), 0, 50, '…') . '`; the form is `VERDICT <id>: PASS, FAIL or BLOCKED <reason>` at the line start, no Markdown)';
                 $words[$id][] = 'UNCLEAR';
             }
             continue;
         }
         $id = (string) array_key_first($parsed);
-        if (!preg_match('/^VERDICT\s+\S+?:\s*(PASS|FAIL|BLOCKED)(?:\s|$)/', $line)) {
+        if (!preg_match('/^VERDICT[ \t]+[A-Za-z0-9._-]+:[ \t]*(PASS|FAIL|BLOCKED)(?:\s|$)/', $line)) {
             $problems[] = "{$file}: the verdict line of {$id} has no clear PASS, FAIL or BLOCKED word (`" . mb_strimwidth(trim($line), 0, 50, '…') . '`)';
             $words[$id][] = 'UNCLEAR';
             continue;
@@ -870,6 +882,12 @@ function ws_done(string $root, string $step, array $options): int
 
         return 0;
     }
+    $expect = isset($options['expect']) && is_string($options['expect']) ? (int) $options['expect'] : null;
+    if ($expect === null && in_array($key, WS_NEEDS_VERIFIER, true)) {
+        fwrite(STDERR, "done {$key} needs --expect <N>: the count of ACs handed to the verifier, numbered 1..N. Nothing written.\n");
+
+        return 2;
+    }
     $left = [];
     $evidence = [];
     $gateSummary = null;
@@ -886,7 +904,7 @@ function ws_done(string $root, string $step, array $options): int
             $left[] = $gate['left'];
         }
     }
-    $files = ws_file_checks($root, $key, is_string($options['deviations'] ?? null) ? $options['deviations'] : '', !empty($options['hosts-declined']));
+    $files = ws_file_checks($root, $key, is_string($options['deviations'] ?? null) ? $options['deviations'] : '', !empty($options['hosts-declined']), $expect);
     $left = array_merge($left, $files['left']);
     if ($files['lines'] !== []) {
         $evidence[] = "Files:\n" . implode("\n", array_map(static fn (string $l): string => '- ' . $l, $files['lines']));
@@ -1082,13 +1100,18 @@ function ws_main(array $argv): int
         $arg = $args[$i];
         if ($arg === '--hosts-declined') {
             $options['hosts-declined'] = true;
-        } elseif (in_array($arg, ['--state', '--outcome', '--deviations'], true)) {
+        } elseif (in_array($arg, ['--state', '--outcome', '--deviations', '--expect'], true)) {
             if (!isset($args[$i + 1])) {
                 fwrite(STDERR, "{$arg} needs a value. Run: php wizard-step.php --help\n");
 
                 return 2;
             }
             $options[substr($arg, 2)] = $args[++$i];
+            if ($arg === '--expect' && (!ctype_digit($options['expect']) || (int) $options['expect'] < 1)) {
+                fwrite(STDERR, "--expect needs a whole number of 1 or more. Run: php wizard-step.php --help\n");
+
+                return 2;
+            }
         } elseif (str_starts_with($arg, '--')) {
             fwrite(STDERR, "Unknown option {$arg}. Run: php wizard-step.php --help\n");
 

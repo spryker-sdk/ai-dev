@@ -5556,10 +5556,10 @@ function validate_git_ref_exists(string $base, string $ref): bool
     return proc_close($proc) === 0;
 }
 
-/** `git show <ref>:<path>` in $base; null when the file is not at that ref. */
+/** `git show <ref>:./<path>` in $base (the path is relative to $base, also below the repository top); null when the file is not at that ref. */
 function validate_git_show(string $base, string $ref, string $relPath): ?string
 {
-    $proc = @proc_open(['git', '-C', $base, 'show', $ref . ':' . $relPath], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $proc = @proc_open(['git', '-C', $base, 'show', $ref . ':./' . $relPath], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) {
         return null;
     }

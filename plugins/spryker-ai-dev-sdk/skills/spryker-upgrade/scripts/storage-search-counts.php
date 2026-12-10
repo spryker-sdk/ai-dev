@@ -28,16 +28,21 @@
  * The comparison is valid only when both snapshots ran on the same data/import set and the same
  * stores, after a full import, with the publish queues drained (worker idle, queue lengths 0).
  *
- * --snapshot refuses (exit 1, nothing written) when a RabbitMQ queue holds messages. It reads the queue
- * lengths from the management API (SPRYKER_BROKER_API_HOST or SPRYKER_BROKER_HOST, port
- * SPRYKER_BROKER_API_PORT or 15672; user and password from SPRYKER_BROKER_API_USERNAME /
- * SPRYKER_BROKER_API_PASSWORD, else SPRYKER_BROKER_USERNAME / SPRYKER_BROKER_PASSWORD; --broker-url
- * overrides the base URL). An answer that is not a non-empty JSON list of queues with a count
- * (`messages`, else `messages_ready` + `messages_unacknowledged`) is exit 2. It also records a hash of data/import/**\/*.yml and config/Shared/stores.php
- * (the project root is two folders above this file, or --project); --compare refuses (exit 1) when the
- * hashes differ.
+ * --snapshot refuses (exit 1, nothing written) when a RabbitMQ queue holds messages. A `*.error` queue
+ * with messages is no refusal: workers do not process it, so the snapshot names it in a NOTE line and
+ * in `errorQueues`. Queues are keyed `<vhost>/<name>`. It reads the queue lengths from the management
+ * API (SPRYKER_BROKER_API_HOST or SPRYKER_BROKER_HOST, port SPRYKER_BROKER_API_PORT or 15672; user and
+ * password from SPRYKER_BROKER_API_USERNAME / SPRYKER_BROKER_API_PASSWORD, else SPRYKER_BROKER_USERNAME /
+ * SPRYKER_BROKER_PASSWORD). --broker-url overrides the base URL: http or https only; it gets the user
+ * and password of its own user info, else those of the environment only when its host is the broker
+ * host of the environment, else none. An answer that is not a non-empty JSON list of queues with a
+ * count (`messages`, else `messages_ready` + `messages_unacknowledged`) is exit 2. It also records a
+ * hash of data/import/**\/*.yml (any depth) and config/Shared/stores.php (the project root is two
+ * folders above this file, or --project); no yml file there is exit 2. --compare refuses (exit 1)
+ * when the hashes differ.
  *
- * Exit: --snapshot 0 written, 1 a queue is not empty, 2 usage, connection or broker error. --compare
+ * Exit: --snapshot 0 written, 1 a queue is not empty, 2 usage, no data/import yml file, connection
+ * or broker error. --compare
  * 0 no table lost rows, 1 a table lost rows, was emptied or disappeared, or the inputs hash differs,
  * 2 usage error or a missing snapshot.
  */
@@ -133,28 +138,59 @@ function ssc_count_tables(PDO $pdo, string $engine): array
 }
 
 /**
- * Messages per queue from the RabbitMQ management API. Read-only.
+ * The broker URL without its user info and the "user:password" to send to it: the user info of the URL,
+ * else the credentials from the environment, but only when the URL host is the broker host of the
+ * environment. Null when the URL is not http or https.
  *
  * @param array<string, string> $env
- * @param (callable(string, ?string): ?string)|null $fetch replaceable probe: (url, "user:password") => body
  *
- * @return array<string, int>|null null when the broker cannot be read
+ * @return array{url: string, credentials: ?string}|null
+ */
+function ssc_broker_target(array $env, string $baseUrl): ?array
+{
+    $parts = parse_url($baseUrl);
+    if (!is_array($parts) || !in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true) || ($parts['host'] ?? '') === '') {
+        return null;
+    }
+    $scheme = strtolower($parts['scheme']);
+    $url = $scheme . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '') . ($parts['path'] ?? '');
+    if (isset($parts['user'])) {
+        return ['url' => $url, 'credentials' => rawurldecode($parts['user']) . ':' . rawurldecode($parts['pass'] ?? '')];
+    }
+    $envHosts = array_filter([$env['SPRYKER_BROKER_API_HOST'] ?? '', $env['SPRYKER_BROKER_HOST'] ?? '']);
+    if (!in_array(strtolower($parts['host']), array_map('strtolower', $envHosts), true)) {
+        return ['url' => $url, 'credentials' => null];
+    }
+    $credentials = ($env['SPRYKER_BROKER_API_USERNAME'] ?? ($env['SPRYKER_BROKER_USERNAME'] ?? 'guest')) . ':' . ($env['SPRYKER_BROKER_API_PASSWORD'] ?? ($env['SPRYKER_BROKER_PASSWORD'] ?? 'guest'));
+
+    return ['url' => $url, 'credentials' => $credentials];
+}
+
+/**
+ * Messages per queue (key: `<vhost>/<name>`, or the name when the API gives no vhost) from the RabbitMQ
+ * management API. Read-only.
+ *
+ * @param array<string, string> $env
+ * @param (callable(string, ?string): ?string)|null $fetch replaceable probe: (url, "user:password" or null) => body
+ *
+ * @return array<string, int>|null null when the broker cannot be read or the URL is not http or https
  */
 function ssc_queue_lengths(array $env, ?string $baseUrl = null, ?callable $fetch = null): ?array
 {
     $host = $env['SPRYKER_BROKER_API_HOST'] ?? ($env['SPRYKER_BROKER_HOST'] ?? '');
     $baseUrl ??= $host === '' ? '' : sprintf('http://%s:%s', $host, $env['SPRYKER_BROKER_API_PORT'] ?? '15672');
-    if ($baseUrl === '') {
+    $target = $baseUrl === '' ? null : ssc_broker_target($env, $baseUrl);
+    if ($target === null) {
         return null;
     }
-    $credentials = ($env['SPRYKER_BROKER_API_USERNAME'] ?? ($env['SPRYKER_BROKER_USERNAME'] ?? 'guest')) . ':' . ($env['SPRYKER_BROKER_API_PASSWORD'] ?? ($env['SPRYKER_BROKER_PASSWORD'] ?? 'guest'));
     $fetch ??= static function (string $url, ?string $userPassword): ?string {
-        $context = stream_context_create(['http' => ['timeout' => 15, 'header' => 'Authorization: Basic ' . base64_encode((string)$userPassword) . "\r\n", 'ignore_errors' => true]]);
+        $header = $userPassword === null ? '' : 'Authorization: Basic ' . base64_encode($userPassword) . "\r\n";
+        $context = stream_context_create(['http' => ['timeout' => 15, 'header' => $header, 'ignore_errors' => true]]);
         $body = @file_get_contents($url, false, $context);
 
         return $body === false ? null : $body;
     };
-    $body = $fetch(rtrim($baseUrl, '/') . '/api/queues', $credentials);
+    $body = $fetch(rtrim($target['url'], '/') . '/api/queues', $target['credentials']);
     $queues = $body === null ? null : json_decode($body, true);
     // The API answers a JSON list of queue objects; an error body ({"error": ...}), an empty list or a
     // queue without a known count means the lengths are not known.
@@ -173,7 +209,7 @@ function ssc_queue_lengths(array $env, ?string $baseUrl = null, ?callable $fetch
         } else {
             return null;
         }
-        $lengths[(string)$queue['name']] = $count;
+        $lengths[(isset($queue['vhost']) ? $queue['vhost'] . '/' : '') . $queue['name']] = $count;
     }
     ksort($lengths);
 
@@ -181,12 +217,23 @@ function ssc_queue_lengths(array $env, ?string $baseUrl = null, ?callable $fetch
 }
 
 /**
- * Hash of the import manifests and the store list: two snapshots are comparable only when equal.
+ * Hash of the import manifests (data/import/**\/*.yml, at any depth) and the store list: two snapshots
+ * are comparable only when equal. Null when data/import holds no yml file (a wrong project root).
  */
-function ssc_inputs_hash(string $projectRoot): string
+function ssc_inputs_hash(string $projectRoot): ?string
 {
-    $files = glob($projectRoot . '/data/import/*.yml') ?: [];
-    $files = array_merge($files, glob($projectRoot . '/data/import/*/*.yml') ?: [], glob($projectRoot . '/data/import/*/*/*.yml') ?: []);
+    $files = [];
+    if (is_dir($projectRoot . '/data/import')) {
+        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($projectRoot . '/data/import', FilesystemIterator::SKIP_DOTS));
+        foreach ($iterator as $file) {
+            if ($file->isFile() && strtolower($file->getExtension()) === 'yml') {
+                $files[] = $file->getPathname();
+            }
+        }
+    }
+    if ($files === []) {
+        return null;
+    }
     $files[] = $projectRoot . '/config/Shared/stores.php';
     sort($files);
     $parts = [];
@@ -325,6 +372,18 @@ function ssc_main(array $argv): int
 
             return 2;
         }
+        $projectRoot = $options['project'] ?? dirname(__DIR__, 2);
+        $inputsHash = ssc_inputs_hash($projectRoot);
+        if ($inputsHash === null) {
+            fwrite(STDERR, "No data/import/**/*.yml file under $projectRoot: pass the project root with --project. No snapshot written.\n");
+
+            return 2;
+        }
+        if (isset($options['broker-url']) && ssc_broker_target([], $options['broker-url']) === null) {
+            fwrite(STDERR, "--broker-url must be an http:// or https:// URL with a host. No snapshot written.\n");
+
+            return 2;
+        }
         $connection = ssc_connection($options, getenv());
         $lengths = ssc_queue_lengths(getenv(), $options['broker-url'] ?? null);
         if ($lengths === null) {
@@ -332,15 +391,17 @@ function ssc_main(array $argv): int
 
             return 2;
         }
-        $busy = array_filter($lengths, static fn (int $n): bool => $n > 0);
+        // Workers do not process *.error queues: their messages are reported, never a refusal.
+        $busy = array_filter($lengths, static fn (int $n, string|int $name): bool => $n > 0 && !str_ends_with((string)$name, '.error'), ARRAY_FILTER_USE_BOTH);
         if ($busy !== []) {
-            fwrite(STDOUT, sprintf("REFUSED: %d queue(s) are not empty; drain them and run again. No snapshot written.\n", count($busy)));
+            fwrite(STDOUT, sprintf("REFUSED: %d queue(s) are not empty; let the workers process them and run again. No snapshot written.\n", count($busy)));
             foreach (array_slice($busy, 0, 8, true) as $name => $n) {
                 fwrite(STDOUT, "  $name: $n\n");
             }
 
             return 1;
         }
+        $errorQueues = array_filter($lengths, static fn (int $n): bool => $n > 0);
         if (!isset($options['dsn']) && ($connection['host'] === '' || $connection['database'] === '')) {
             fwrite(STDERR, "SPRYKER_DB_HOST / SPRYKER_DB_DATABASE are not set: run inside the cli container (docker/sdk cli php …) or pass --dsn.\n");
 
@@ -355,7 +416,8 @@ function ssc_main(array $argv): int
             return 2;
         }
         $snapshot = ssc_snapshot($label, $connection['engine'], $connection['database'], $connection['host'], $counts);
-        $snapshot['inputsHash'] = ssc_inputs_hash($options['project'] ?? dirname(__DIR__, 2));
+        $snapshot['inputsHash'] = $inputsHash;
+        $snapshot['errorQueues'] = $errorQueues;
         $file = __DIR__ . '/storage-search-counts-' . $label . '.json';
         file_put_contents($file, json_encode($snapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
         fwrite(STDOUT, sprintf(
@@ -369,6 +431,9 @@ function ssc_main(array $argv): int
         ));
         if ($snapshot['totalRows'] === 0) {
             fwrite(STDOUT, "  NOTE: no rows — the environment holds no published data, so this snapshot cannot detect a loss.\n");
+        }
+        foreach ($errorQueues as $name => $n) {
+            fwrite(STDOUT, "  NOTE: error queue $name holds $n message(s); workers do not process it. Report it; do not purge it.\n");
         }
 
         return 0;

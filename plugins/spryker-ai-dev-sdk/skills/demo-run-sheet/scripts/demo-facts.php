@@ -32,11 +32,12 @@
  *
  * Prints at most 12 lines; the full result is .ai-dev/demo-facts/<mode>.json under the working folder. The
  * working folder must hold composer.json; --deploy-file must resolve inside it; an unknown option is a usage
- * error.
+ * error. The result file must resolve inside the project and must not be a symlink; else exit 2,
+ * nothing written.
  *
  * Exit codes: 0 every fact was found; 1 something asked for is missing (unknown SKU, key or e-mail, no
  * URL, no price for the store and currency, no PlaceOrderPermissionPlugin, no application in the deploy
- * file); 2 usage, no deploy file, or the database cannot be read.
+ * file); 2 usage, no deploy file, the database cannot be read, or the result file is not safe to write.
  */
 
 declare(strict_types=1);
@@ -62,7 +63,10 @@ Run from the project root (composer.json). An unknown option, an option without 
 --deploy-file outside the project is a usage error (exit 2).
 Copy this file into the project before a database mode: the database is reachable from the cli
 container only. The database is read with SELECT; no password is read or printed.
-Exit codes: 0 all facts found; 1 a fact is missing; 2 usage, no deploy file, database not readable.
+The result file (.ai-dev/demo-facts/<mode>.json) and each folder on its path must resolve inside the
+project, and the file must not be a symlink; else exit 2, nothing written.
+Exit codes: 0 all facts found; 1 a fact is missing; 2 usage, no deploy file, database not readable,
+or a result path that leaves the project.
 
 HELP;
 
@@ -293,14 +297,43 @@ function df2_hosts(array $deploy, ?string $region): array
 }
 
 /**
+ * Why the result file is not safe to write, or null: each existing part of its path must resolve inside
+ * the project, and the file must not be a symlink. This is the rule of spryker_upgrade_outside_root()
+ * (spryker-upgrade/scripts/bootstrap.php). The database modes run a copy of this file alone in the cli
+ * container, so the file does not load bootstrap.php.
+ */
+function df2_unsafe_target(string $root, string $file): ?string
+{
+    if (is_link($file)) {
+        return "{$file} is a symlink";
+    }
+    for ($path = $file; strlen($path) > strlen($root); $path = dirname($path)) {
+        if (is_link($path) || file_exists($path)) {
+            $real = realpath($path);
+            if ($real === false || ($real !== $root && !str_starts_with($real . '/', $root . '/'))) {
+                return "{$path} resolves outside the project root";
+            }
+        }
+    }
+
+    return null;
+}
+
+/**
  * @param list<string> $lines one line per fact
  * @param list<string> $missing
  */
 function df2_finish(string $mode, array $lines, array $rows, array $missing, string $root): int
 {
     $dir = $root . '/.ai-dev/demo-facts';
-    @mkdir($dir, 0777, true);
     $file = $dir . '/' . $mode . '.json';
+    $unsafe = df2_unsafe_target($root, $file);
+    if ($unsafe !== null) {
+        fwrite(STDERR, "Refused: {$unsafe}; nothing written.\n");
+
+        return 2;
+    }
+    @mkdir($dir, 0777, true);
     file_put_contents($file, json_encode(['createdAt' => date('c'), 'rows' => $rows, 'missing' => $missing], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
     $shown = array_slice($lines, 0, DF2_MAX_LINES - 2);
     foreach ($shown as $line) {

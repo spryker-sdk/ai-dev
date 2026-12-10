@@ -19,8 +19,17 @@ the lock proves; detail in `security-check.txt`.
 `php $UP/check-security-fixes.php --overrides [--old-vendor <dir>]` finds the project classes and
 Twig files that replace a file the fix changed. `<dir>` holds the old version of each package as
 `<dir>/<vendor>/<name>/` (default `state/vendor-baseline/vendor`, which `twig-shadow-map.php snapshot`
-fills with the shadowed Twig files only). For PHP overrides, give a full copy of the old package. A
-file with no old copy counts as added. Exit 0: no unrecorded override. Exit 1: an override without
+fills with the shadowed Twig files only). The default folder has no PHP file, so for PHP overrides
+make a full copy of the old version of each `fixed` package and give that folder:
+
+```bash
+script -q /dev/null docker/sdk cli composer create-project -n --no-install --no-scripts --no-plugins <vendor>/<name> .spryker-upgrade/state/old-vendor/<vendor>/<name> <old version>
+php $UP/check-security-fixes.php --overrides --old-vendor .spryker-upgrade/state/old-vendor
+```
+
+`<old version>` is the version of the package in `.spryker-upgrade/state/composer.lock.before`.
+`--no-install` downloads only the package, not its dependencies. A file with no old copy counts as
+added. Exit 0: no unrecorded override. Exit 1: an override without
 the status `not fixed: project override <file>`, or a `fixed` package with no old copy or with a
 Twig-only old copy. Exit 2: no
 old copy folder.

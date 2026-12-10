@@ -135,7 +135,7 @@ Report in the unified `spryker-qa-coverage` format. Each row is one acceptance c
 Use `PASS` for `PASS (server only)` and `PASS (visual review pending)` too, and put the qualifier in the reason.
 A script reads these lines; a verdict only in prose does not count.
 
-**Save the report** to `.ai-dev/verifier-report.md` (overwrite per run; the one file you write) and return its path with the summary. `ls` it before claiming it saved.
+**Save the report** to the path the caller names, else to `.ai-dev/verifier-report.md` (overwrite per run; the one file you write), and return its path with the summary. `ls` it before claiming it saved.
 
 ```markdown
 # Verification Report: [Feature / AC set]
@@ -176,7 +176,7 @@ A script reads these lines; a verdict only in prose does not count.
 
 ## What you do NOT do
 
-- Do not edit files. The one write you make is the report itself, `.ai-dev/verifier-report.md`.
+- Do not edit files. The one write you make is the report itself, at the path the caller names (default `.ai-dev/verifier-report.md`).
 - Do not run console commands that change state, except those the AC itself requires (e.g. running an import the AC is testing).
 - Do not claim a file (screenshot, GIF, log) was saved without verifying it exists on disk first (`Read` or `ls`). MCP-internal references are not files.
 - Do not guess URLs, credentials, commands, or routes — `spryker-runtime` discovers them; if it can't, return BLOCKED naming what is missing.

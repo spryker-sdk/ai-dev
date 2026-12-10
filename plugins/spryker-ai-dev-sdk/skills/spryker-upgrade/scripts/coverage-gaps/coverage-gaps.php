@@ -2,7 +2,8 @@
 
 /**
  * Coverage gaps finder for the project code in src/ (every dir except Generated, Orm, SprykerConfig).
- * Static analysis, no test run needed. The Phase 0.5 gate of the spryker-upgrade skill.
+ * Static analysis of the calls, no test run needed; project classes are loaded for Reflection (see below).
+ * The Phase 0.5 gate of the spryker-upgrade skill.
  * Running, flags, report and limits: coverage-gaps.md; the analysis rules: coverage-gaps-logic.md (both next to this file).
  * Requirements: PHP >= 8.1, Composer vendor/, nikic/php-parser ^5.0, a Spryker project (checked at startup).
  *
@@ -19,8 +20,11 @@
  * project class does not count; a skipped test method counts only up to the skip; a path from a test method with
  * a conditional skip or a replaced dependency is "reachable, not proven". HTTP-based tests are not followed.
  *
- * Project classes are never loaded into this process: each one is first loaded in a child PHP process. A class
- * that fails there (fatal error, missing parent) is reported under "Could not analyse".
+ * Each project class is first loaded in a child PHP process. A class that fails there (fatal error, missing parent,
+ * no result within COVERAGE_GAPS_LOAD_TIMEOUT seconds, default 120) is reported under "Could not analyse" and is
+ * never loaded into this process. The other project files are then loaded into this process for Reflection, so code
+ * at the top level of a project file runs in both processes. A file under src/<Org> that declares no class counts
+ * as loaded too.
  *
  * Usage (from the project root; $UP is the scripts directory of the spryker-upgrade skill):
  *   php $UP/coverage-gaps/coverage-gaps.php [--layer=Zed] [--module=Cart] [--only-untested] [--no-entries] [--no-unused]
@@ -37,7 +41,8 @@
  * Progress goes to stderr.
  *
  * Exit codes: 0 no core-extended class without a test and every class analysed; 1 core-extended classes without any
- * test; 2 usage or requirements error; 3 classes or files could not be analysed (the report is incomplete).
+ * test; 2 usage or requirements error; 3 classes or files could not be analysed (the report is incomplete). Exit 3
+ * wins over exit 1: the verdict line still counts the core-extended classes without a test.
  *
  * Tests (maintainer tooling, not in the plugin): vendor/bin/phpunit --no-configuration tests/scripts/coverage-gaps/CoverageGapsTest.php
  */
@@ -62,6 +67,9 @@ const COVERAGE_GAPS_EXIT_USAGE = 2;
 const COVERAGE_GAPS_EXIT_NOT_ANALYSED = 3;
 const COVERAGE_GAPS_LOAD_CHECK_ENV = 'COVERAGE_GAPS_LOAD_CHECK';
 const COVERAGE_GAPS_PARSER_AUTOLOAD_ENV = 'COVERAGE_GAPS_PARSER_AUTOLOAD';
+const COVERAGE_GAPS_LOAD_TIMEOUT_ENV = 'COVERAGE_GAPS_LOAD_TIMEOUT';
+/** Seconds without output from the load-check child process before the class it loads counts as blocked. */
+const COVERAGE_GAPS_DEFAULT_LOAD_TIMEOUT = 120;
 const COVERAGE_GAPS_MARK = '@@coverage-gaps ';
 /** The sections of the summary, as --section takes them. */
 const COVERAGE_GAPS_SECTIONS = ['not-analysed', 'core-extended', 'project', 'entry-points', 'unused', 'skipped'];
@@ -115,9 +123,47 @@ function coverageGapsLoadCheckChild(): void
 }
 
 /**
+ * Seconds a child process may print nothing before the class it loads counts as blocked. COVERAGE_GAPS_LOAD_TIMEOUT
+ * sets another value.
+ */
+function coverageGapsLoadTimeout(): int
+{
+    $value = getenv(COVERAGE_GAPS_LOAD_TIMEOUT_ENV);
+
+    return is_string($value) && ctype_digit($value) && (int)$value > 0 ? (int)$value : COVERAGE_GAPS_DEFAULT_LOAD_TIMEOUT;
+}
+
+/**
+ * Reads the stream to its end. Stops when no output comes for $timeout seconds.
+ *
+ * @param resource $stream
+ *
+ * @return array{0: string, 1: bool} the output read, and true when the read stopped on the timeout
+ */
+function coverageGapsReadUntilIdle($stream, int $timeout): array
+{
+    $output = '';
+    while (!feof($stream)) {
+        $read = [$stream];
+        $write = null;
+        $except = null;
+        $ready = stream_select($read, $write, $except, $timeout);
+        if ($ready === 0) {
+            return [$output, true];
+        }
+        if ($ready === false) {
+            break;
+        }
+        $output .= (string)fread($stream, 65536);
+    }
+
+    return [$output, false];
+}
+
+/**
  * Loads each class in a child PHP process, never in this one: a compile-time fatal error in a project class
- * (an incompatible signature, for example) would stop this process. After a fatal error the check goes on in a
- * new child process with the next class.
+ * (an incompatible signature, for example) would stop this process. After a fatal error or a timeout the check goes
+ * on in a new child process with the next class.
  *
  * @param list<string> $orgs
  * @param list<string> $classes
@@ -130,9 +176,11 @@ function coverageGapsLoadCheck(string $autoload, string $root, array $orgs, arra
     $absent = [];
     $pending = array_values($classes);
     while ($pending !== []) {
-        $process = proc_open(
+        // stderr goes to a file: a child that fills the stderr pipe while this process reads stdout would block both.
+        $stderrFile = tmpfile();
+        $process = $stderrFile === false ? false : proc_open(
             [PHP_BINARY, '-d', 'display_errors=stdout', '-d', 'log_errors=0', '-d', 'html_errors=0', '-d', 'memory_limit=-1', __FILE__],
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => $stderrFile],
             $pipes,
             null,
             [COVERAGE_GAPS_LOAD_CHECK_ENV => '1'] + getenv(),
@@ -146,11 +194,16 @@ function coverageGapsLoadCheck(string $autoload, string $root, array $orgs, arra
         }
         fwrite($pipes[0], json_encode(['autoload' => $autoload, 'root' => $root, 'orgs' => $orgs, 'classes' => $pending], JSON_THROW_ON_ERROR));
         fclose($pipes[0]);
-        $stdout = (string)stream_get_contents($pipes[1]);
-        $stderr = (string)stream_get_contents($pipes[2]);
+        $timeout = coverageGapsLoadTimeout();
+        [$stdout, $timedOut] = coverageGapsReadUntilIdle($pipes[1], $timeout);
+        if ($timedOut) {
+            proc_terminate($process, 9);
+        }
         fclose($pipes[1]);
-        fclose($pipes[2]);
         $exitCode = proc_close($process);
+        rewind($stderrFile);
+        $stderr = (string)stream_get_contents($stderrFile);
+        fclose($stderrFile);
 
         $current = null;
         $done = false;
@@ -198,9 +251,11 @@ function coverageGapsLoadCheck(string $autoload, string $root, array $orgs, arra
             break;
         }
         $errors = preg_grep('/(Fatal|Parse) error/', $output) ?: [];
-        $failed[$current] = $errors !== []
-            ? trim((string)preg_replace('/^.*?((Fatal|Parse) error)/', '$1', (string)end($errors)))
-            : sprintf('the PHP process stopped while it loaded the class (exit %d)', $exitCode);
+        $failed[$current] = match (true) {
+            $timedOut => sprintf('the class did not load within %d s; code at the top level of its file can block', $timeout),
+            $errors !== [] => trim((string)preg_replace('/^.*?((Fatal|Parse) error)/', '$1', (string)end($errors))),
+            default => sprintf('the PHP process stopped while it loaded the class (exit %d)', $exitCode),
+        };
         $pending = array_slice($pending, (int)array_search($current, $pending, true) + 1);
     }
     ksort($failed);
@@ -1835,7 +1890,7 @@ final class Analyzer
 
     private function testMethod(string $fqcn, string $method): ?Stmt\ClassMethod
     {
-        for ($class = $fqcn; $class !== null && isset($this->testClasses[$class]); $class = $this->testClasses[$class]['parent']) {
+        foreach ($this->testClassChain($fqcn) as $class) {
             if (isset($this->testClasses[$class]['methods'][$method])) {
                 return $this->testClasses[$class]['methods'][$method];
             }
@@ -1847,11 +1902,26 @@ final class Analyzer
     private function testProp(string $fqcn, string $prop): array
     {
         $types = [];
-        for ($class = $fqcn; $class !== null && isset($this->testClasses[$class]); $class = $this->testClasses[$class]['parent']) {
+        foreach ($this->testClassChain($fqcn) as $class) {
             $types[] = $this->testClasses[$class]['props'][$prop] ?? [];
         }
 
         return $this->union($types);
+    }
+
+    /**
+     * The test class and its parents among the test classes. A class seen twice (a parent cycle) ends the chain.
+     *
+     * @return list<string>
+     */
+    private function testClassChain(string $fqcn): array
+    {
+        $chain = [];
+        for ($class = $fqcn; $class !== null && isset($this->testClasses[$class]) && !in_array($class, $chain, true); $class = $this->testClasses[$class]['parent']) {
+            $chain[] = $class;
+        }
+
+        return $chain;
     }
 
     private function collectTestProps(string $fqcn): void
@@ -1918,13 +1988,15 @@ final class ProjectScanner
                 continue;
             }
             $rc = $this->kernel->refl($class);
-            if ($rc === null || $rc->getFileName() !== $path || $rc->isInterface() || $rc->isTrait() || $rc->isEnum()) {
+            // Reflection gives the resolved path: src/<Org> can be a symlink.
+            $realPath = realpath($path) ?: $path;
+            if ($rc === null || $rc->getFileName() !== $realPath || $rc->isInterface() || $rc->isTrait() || $rc->isEnum()) {
                 continue;
             }
             $methods = [];
             $allMethods = [];
             foreach ($rc->getMethods() as $method) {
-                if ($method->getDeclaringClass()->getName() !== $class || $method->getFileName() !== $path || $method->getName() === '__construct'
+                if ($method->getDeclaringClass()->getName() !== $class || $method->getFileName() !== $realPath || $method->getName() === '__construct'
                     || $method->isAbstract()) {
                     continue;
                 }
@@ -2519,7 +2591,7 @@ if (isset($options['help'])) {
         . "  --limit=N        findings per section in the summary (default " . COVERAGE_GAPS_DEFAULT_LIMIT . ", 0 prints the counts only)\n"
         . "  --section=NAME   print only these sections (comma-separated): " . implode(', ', COVERAGE_GAPS_SECTIONS) . "\n"
         . "  --json           print the full report as JSON instead of the summary\n"
-        . "Exit codes: 0 OK, 1 core-extended classes without any test, 2 usage or requirements error, 3 classes or files could not be analysed.\n";
+        . "Exit codes: 0 OK, 1 core-extended classes without any test, 2 usage or requirements error, 3 classes or files could not be analysed (wins over 1: read the core-extended count of the verdict line).\n";
     exit(COVERAGE_GAPS_EXIT_OK);
 }
 if (isset($options['limit']) && !ctype_digit((string)$options['limit'])) {
@@ -2734,7 +2806,7 @@ if (!isset($options['no-unused'])) {
     $analyzer->resetGraph(static fn (string $runtime): bool => $kernel->isProject($runtime) && !$isIgnoredLayer($runtime));
     foreach ($projectFilesInUse as $path => $class) {
         $rc = $kernel->refl($class);
-        if ($rc === null || $rc->getFileName() !== $path || $rc->isInterface()) {
+        if ($rc === null || $rc->getFileName() !== (realpath($path) ?: $path) || $rc->isInterface()) {
             continue;
         }
         // Concrete classes also get their inherited project methods, so template methods (`$this->getX()` in an
@@ -2809,6 +2881,7 @@ if (isset($options['hide-unused']) && $unused !== []) {
 }
 
 // Classes and files that could not be analysed: load failures in the child process, parse errors.
+// --layer/--module/--skip-layer limit the classes, not the test files: a test of any module can reach the classes in scope.
 foreach (array_keys($projectFilesInScope) as $path) {
     $ast->check($path);
 }

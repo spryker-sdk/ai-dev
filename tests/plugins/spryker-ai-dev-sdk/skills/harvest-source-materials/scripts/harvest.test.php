@@ -366,6 +366,22 @@ check('verify: an image need whose what differs from the selected file is uncove
 file_put_contents($vCwd . '/.ai-dev/demo-prep.md', "## Needs\n### B1: x\nproducts: Trail Runner Kids\n");
 [$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
 check('verify: the beat id without a trailing colon', $code === 0 && is_file($hv . '/out/coverage-check.txt'));
+$needs("products: Bolt boot, \"Trail Runner Kids\" (navy), Summer Sandal");
+[$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: one quoted part does not drop the unquoted items', $code === 1 && str_contains($out, '1 covered') && str_contains($out, 'uncovered product (beat B1): Bolt boot') && str_contains($out, 'uncovered product (beat B1): Summer Sandal'));
+$needs("blocks: \"Kids, run further\"");
+file_put_contents($hv . '/out/categories.json', '[{"name":"Kids shoes","path":"shoes/kids","copy":"Kids, run further today"}]');
+[$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: a comma inside quotes stays in the item', $code === 0 && str_contains($out, '1 need item(s)'));
+file_put_contents($hv . '/out/products.json', '[{"key":"J100","name":"Trail Runner Kids"},{"key":"K200","name":"Куртка Герой"},{"key":"T300","name":"山 ジャケット"}]');
+$needs("products: Куртка Герой, 山 ジャケット\ncategories: Kids shoes");
+[$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: items in Cyrillic and CJK are compared by their letters', $code === 0 && str_contains($out, '3 covered'));
+$needs("products: Куртка Злодей");
+[$code, $out] = run($vCwd, ['verify', '--root', $hv], null);
+check('verify: a Cyrillic item not in the harvest is named', $code === 1 && str_contains($out, 'uncovered product (beat B1): Куртка Злодей'));
+file_put_contents($hv . '/out/products.json', '[{"key":"J100","name":"Trail Runner Kids","url":"https://shop.example/trail-runner-kids","categoryPath":"Shoes > Kids"}]');
+file_put_contents($hv . '/out/categories.json', '[{"name":"Kids shoes","path":"shoes/kids"}]');
 
 // the harvest output as the run writes it: master, variant, breadcrumb, sizes; products.csv key = master-variant
 $rh = $tmp . '/verify-real';

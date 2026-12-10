@@ -332,12 +332,21 @@ count, total rows, the per-table counts, and the conditions the comparison needs
 PDO with the variables the Docker SDK sets in the cli container — `SPRYKER_DB_ENGINE` (`mysql` for
 MySQL/MariaDB, `pgsql` for PostgreSQL), `SPRYKER_DB_HOST`, `SPRYKER_DB_PORT`, `SPRYKER_DB_DATABASE`,
 `SPRYKER_DB_USERNAME`, `SPRYKER_DB_PASSWORD` — or `--dsn`, `--user` and `--password-env` (the name of
-the variable that holds the password). Exit 0 written, 2 usage or connection error.
+the variable that holds the password). Exit 0 written, 1 refused (a queue holds messages), 2 usage,
+connection or broker error, or no `data/import/**/*.yml` under the project root (`--project <dir>`).
+
+`--snapshot` reads the queue lengths from the RabbitMQ management API and refuses while a queue holds
+messages. A `*.error` queue is no refusal: workers do not process it, so the snapshot names it in a
+NOTE line and in `errorQueues`. `--broker-url` replaces the API base URL: `http` or `https` only. It
+gets the user and password of its own user info; the broker credentials of the environment go only
+to the broker host of the environment. The snapshot also records a hash of every
+`data/import/**/*.yml` and `config/Shared/stores.php`.
 
 `--compare` takes two labels or file paths (looked up next to the script, then in
 `.spryker-upgrade/state/`) and writes `storage-search-counts-report.json` next to the `<after>` file:
 before, after and delta per table, with status `same`, `grew`, `dropped`, `emptied` (rows before, 0
-after), `disappeared` or `appeared`. Exit 1 when a table dropped, emptied or disappeared; 0
+after), `disappeared` or `appeared`. Exit 1 when a table dropped, emptied or disappeared, or the
+inputs hash differs; 0
 otherwise (`appeared` and `grew` are informational); 2 usage error or a missing snapshot.
 
 The comparison is valid only when both snapshots ran with the same `data/import` set and the same
@@ -446,7 +455,7 @@ It loads project classes, so it runs in the cli container, from a copy in the pr
 
 ```bash
 mkdir -p .spryker-upgrade/coverage-gaps
-cp $UP/bootstrap.php .spryker-upgrade/
+cp $UP/bootstrap.php $UP/detector-output.php .spryker-upgrade/
 cp $UP/coverage-gaps/coverage-gaps.php .spryker-upgrade/coverage-gaps/
 script -q /dev/null docker/sdk cli php .spryker-upgrade/coverage-gaps/coverage-gaps.php --section=not-analysed,core-extended
 ```

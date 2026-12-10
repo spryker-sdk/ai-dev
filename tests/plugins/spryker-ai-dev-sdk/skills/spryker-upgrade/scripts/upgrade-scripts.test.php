@@ -659,12 +659,26 @@ mkdir($countsState, 0777, true);
 copy(SCRIPT_DIR . '/storage-search-counts.php', $countsState . '/storage-search-counts.php');
 $sqliteFile = $counts . '/db.sqlite';
 $countsScript = $countsState . '/storage-search-counts.php';
+write_file($counts . '/data/import/common/a.yml', "data_entities: []\n");
+// A local management API: answers api/queues from a file and records the Authorization header it got.
 $brokerDir = $counts . '/broker';
 mkdir($brokerDir . '/api', 0777, true);
 write_file($brokerDir . '/api/queues', '[{"name":"publish.page","messages":0},{"name":"event","messages":0}]');
-$runCounts = static function (array $args, array $env = []) use ($countsScript, $counts, $brokerDir): array {
-    if (in_array('--snapshot', $args, true) && !in_array('--broker-url', $args, true)) {
-        $args = array_merge($args, ['--broker-url', 'file://' . $brokerDir]);
+write_file($brokerDir . '/router.php', "<?php\nfile_put_contents(__DIR__ . '/auth.txt', getallheaders()['Authorization'] ?? 'none');\nheader('Content-Type: application/json');\nreadfile(__DIR__ . '/api/queues');\n");
+$portProbe = stream_socket_server('tcp://127.0.0.1:0');
+$brokerPort = (int)substr((string)strrchr((string)stream_socket_get_name($portProbe, false), ':'), 1);
+fclose($portProbe);
+$brokerServer = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $brokerPort, $brokerDir . '/router.php'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $brokerPipes);
+for ($attempt = 0; $attempt < 50 && ($probe = @fsockopen('127.0.0.1', $brokerPort)) === false; $attempt++) {
+    usleep(100000);
+}
+if (is_resource($probe)) {
+    fclose($probe);
+}
+$brokerUrl = 'http://127.0.0.1:' . $brokerPort;
+$runCounts = static function (array $args, array $env = []) use ($countsScript, $counts, $brokerUrl): array {
+    if (in_array('--snapshot', $args, true) && !in_array('--broker-url', $args, true) && !isset($env['SPRYKER_BROKER_API_HOST'])) {
+        $args = array_merge($args, ['--broker-url', $brokerUrl]);
     }
     $process = proc_open(array_merge([PHP_BINARY, $countsScript], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $counts, array_merge(getenv(), $env));
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
@@ -708,10 +722,45 @@ foreach (['error body' => '{"error":"not_authorized","reason":"Login failed"}', 
     check("counts: broker answer '$case' -> null (exit 2)", ssc_queue_lengths([], 'http://broker', static fn (string $u, ?string $c): string => $body) === null);
 }
 check('counts: no messages field -> ready + unacknowledged', ssc_queue_lengths([], 'http://broker', static fn (string $u, ?string $c): string => '[{"name":"publish","messages_ready":5,"messages_unacknowledged":1}]') === ['publish' => 6]);
+check('counts: the same queue name in two vhosts keeps both counts', ssc_queue_lengths([], 'http://broker', static fn (string $u, ?string $c): string => '[{"vhost":"/eu","name":"event","messages":4},{"vhost":"/us","name":"event","messages":0}]') === ['/eu/event' => 4, '/us/event' => 0]);
+$brokerEnv = ['SPRYKER_BROKER_HOST' => 'rabbit', 'SPRYKER_BROKER_USERNAME' => 'spryker', 'SPRYKER_BROKER_PASSWORD' => 'secret'];
+$sentTo = [];
+$recordFetch = static function (string $url, ?string $credentials) use (&$sentTo): string {
+    $sentTo[] = [$url, $credentials];
+
+    return '[{"name":"a","messages":0}]';
+};
+ssc_queue_lengths($brokerEnv, null, $recordFetch);
+ssc_queue_lengths($brokerEnv, 'http://other-host:15672', $recordFetch);
+ssc_queue_lengths($brokerEnv, 'https://own:pw@other-host', $recordFetch);
+check('counts: env credentials go to the env broker host only', ($sentTo[0] ?? null) === ['http://rabbit:15672/api/queues', 'spryker:secret'] && ($sentTo[1] ?? null) === ['http://other-host:15672/api/queues', null]);
+check('counts: --broker-url user info is sent instead of the env credentials, not in the URL', ($sentTo[2] ?? null) === ['https://other-host/api/queues', 'own:pw']);
+$sentTo = [];
+foreach (['file://' . $brokerDir, 'ftp://rabbit', 'php://input'] as $badUrl) {
+    check("counts: broker URL '$badUrl' is refused without a request", ssc_queue_lengths($brokerEnv, $badUrl, $recordFetch) === null && $sentTo === []);
+}
+[$snapFile, $snapFileOut] = $runCounts(['--snapshot', 'fileurl', '--dsn', 'sqlite:' . $sqliteFile, '--broker-url', 'file://' . $brokerDir]);
+check('counts CLI: a file:// --broker-url -> exit 2, no snapshot', $snapFile === 2 && str_contains($snapFileOut, 'http') && !is_file($countsState . '/storage-search-counts-fileurl.json'));
+@unlink($brokerDir . '/auth.txt');
+$runCounts(['--snapshot', 'otherhost', '--dsn', 'sqlite:' . $sqliteFile], $brokerEnv);
+check('counts CLI: --broker-url to another host gets no Authorization header', is_file($brokerDir . '/auth.txt') && file_get_contents($brokerDir . '/auth.txt') === 'none');
+$runCounts(['--snapshot', 'envhost', '--dsn', 'sqlite:' . $sqliteFile], $brokerEnv + ['SPRYKER_BROKER_API_HOST' => '127.0.0.1', 'SPRYKER_BROKER_API_PORT' => (string)$brokerPort]);
+check('counts CLI: the env broker host gets the env credentials', file_get_contents($brokerDir . '/auth.txt') === 'Basic ' . base64_encode('spryker:secret'));
 write_file($brokerDir . '/api/queues', '[{"name":"publish.page","messages":3}]');
 [$snapBusy, $snapBusyOut] = $runCounts(['--snapshot', 'busy', '--dsn', 'sqlite:' . $sqliteFile]);
 check('counts CLI: a queue with messages -> exit 1, no snapshot written', $snapBusy === 1 && str_contains($snapBusyOut, 'REFUSED') && !is_file($countsState . '/storage-search-counts-busy.json'));
+write_file($brokerDir . '/api/queues', '[{"name":"publish.page","messages":0},{"name":"publish.page.error","messages":2}]');
+[$snapError, $snapErrorOut] = $runCounts(['--snapshot', 'errq', '--dsn', 'sqlite:' . $sqliteFile]);
+check('counts CLI: only an .error queue with messages -> snapshot written, queue named in a NOTE', $snapError === 0 && str_contains($snapErrorOut, 'NOTE: error queue publish.page.error holds 2') && (read_json($countsState . '/storage-search-counts-errq.json')['errorQueues'] ?? []) === ['publish.page.error' => 2]);
 write_file($brokerDir . '/api/queues', '[{"name":"publish.page","messages":0}]');
+$noImport = $tmp . '/counts-no-import';
+mkdir($noImport, 0777, true);
+[$snapNoYml, $snapNoYmlOut] = $runCounts(['--snapshot', 'noyml', '--dsn', 'sqlite:' . $sqliteFile, '--project', $noImport]);
+check('counts CLI: a project root without data/import yml -> exit 2, no snapshot', $snapNoYml === 2 && str_contains($snapNoYmlOut, '--project') && !is_file($countsState . '/storage-search-counts-noyml.json'));
+write_file($counts . '/data/import/a/b/c/deep.yml', "data_entities: []\n");
+$deepHash = ssc_inputs_hash($counts);
+write_file($counts . '/data/import/a/b/c/deep.yml', "data_entities: [x]\n");
+check('counts: a yml deeper than 3 levels is in the inputs hash', $deepHash !== null && ssc_inputs_hash($counts) !== $deepHash);
 write_file($counts . '/data/import/common/a.yml', "data_entities: []\n");
 write_file($counts . '/config/Shared/stores.php', "<?php return [];\n");
 $runCounts(['--snapshot', 'in1', '--dsn', 'sqlite:' . $sqliteFile, '--project', $counts]);
@@ -730,6 +779,8 @@ check('counts CLI: no Docker SDK variables and no --dsn -> exit 2', $snapNoEnv =
 check('counts CLI: a missing snapshot -> exit 2', $cmpMissing === 2);
 [$noMode] = $runCounts([]);
 check('counts CLI: no mode -> exit 2', $noMode === 2);
+proc_terminate($brokerServer);
+proc_close($brokerServer);
 
 // --- check-performance: ProductGroupWidget after shop-ui 1.103.0 ---
 $perf = $tmp . '/perf';
@@ -1400,6 +1451,32 @@ write_file($resolveBin . '/composer', "#!/bin/sh\nif [ -f \"\$STUB_DIR/round\" ]
 chmod($resolveBin . '/composer', 0755);
 [$resolveCode, $resolveOut] = run_script('resolve-constraints.php', [], $resolve, $resolve . '/.state', ['PATH' => $resolveBin . ':' . getenv('PATH'), 'STUB_DIR' => $resolveBin]);
 check('resolve-constraints: resolved after a major bump -> OK, the bump listed, exit 0 (composer stubbed, fixture only)', $resolveCode === 0 && str_contains($resolveOut, 'resolve-constraints (resolved): OK major bumps applied 1, unresolved 0') && str_contains($resolveOut, '  MAJOR spryker/foo ^1.0.0 -> ^2.0.0') && str_contains((string)file_get_contents($resolve . '/composer.json'), '"spryker/foo": "^2.0.0"'));
+
+// The Phase 0.5 recipe copies every file coverage-gaps.php needs: run exactly its mkdir and cp lines.
+foreach (['SKILL.md', 'README.md'] as $doc) {
+    $recipeDir = $tmp . '/recipe-' . $doc;
+    write_file($recipeDir . '/composer.json', "{}\n");
+    mkdir($recipeDir . '/src/Pyz', 0777, true);
+    preg_match('/```bash\n((?:(?!```).)*coverage-gaps\.php --section(?:(?!```).)*)```/s', (string)file_get_contents(SCRIPT_DIR . '/../' . $doc), $recipe);
+    $steps = 0;
+    foreach (explode("\n", $recipe[1] ?? '') as $line) {
+        $words = preg_split('/\s+/', trim($line));
+        if (($words[0] ?? '') === 'mkdir' && ($words[1] ?? '') === '-p') {
+            mkdir($recipeDir . '/' . $words[2], 0777, true);
+        } elseif (($words[0] ?? '') === 'cp') {
+            $target = $recipeDir . '/' . array_pop($words);
+            foreach (array_slice($words, 1) as $source) {
+                $steps += (int)copy(str_replace('$UP', SCRIPT_DIR, $source), $target . basename($source));
+            }
+        }
+    }
+    $recipeRun = proc_open([PHP_BINARY, $recipeDir . '/.spryker-upgrade/coverage-gaps/coverage-gaps.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $recipePipes, $recipeDir, array_merge(getenv(), ['SPRYKER_PROJECT_ROOT' => $recipeDir]));
+    $recipeOut = stream_get_contents($recipePipes[1]) . stream_get_contents($recipePipes[2]);
+    fclose($recipePipes[1]);
+    fclose($recipePipes[2]);
+    proc_close($recipeRun);
+    check("coverage-gaps recipe in $doc: the copied script loads its files and reaches the requirements check", $steps >= 3 && str_contains($recipeOut, 'requirements not met') && !str_contains($recipeOut, 'Failed to open stream'));
+}
 
 $cleanup = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($cleanup as $entry) {

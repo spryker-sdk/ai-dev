@@ -156,15 +156,17 @@ function translate_collect_sources(string $root, string $locale, callable $git):
     };
     $grab($root . '/data/import', 'tree:');
     $current = trim((string) $git(['rev-parse', '--abbrev-ref', 'HEAD']));
-    foreach (array_filter(array_map('trim', explode("\n", (string) $git(['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'])))) as $branch) {
-        if ($branch === $current || str_ends_with($branch, '/HEAD')) {
+    // Full ref names (`refs/...`) go to git: a short name that starts with `-` would be read as an option.
+    foreach (array_filter(array_map('trim', explode("\n", (string) $git(['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'])))) as $ref) {
+        if (!str_starts_with($ref, 'refs/') || $ref === 'refs/heads/' . $current || str_ends_with($ref, '/HEAD')) {
             continue;
         }
-        foreach (array_filter(array_map('trim', explode("\n", (string) $git(['ls-tree', '-r', '--name-only', $branch, '--', 'data/import'])))) as $path) {
+        $branch = (string) preg_replace('~^refs/(heads|remotes)/~', '', $ref);
+        foreach (array_filter(array_map('trim', explode("\n", (string) $git(['ls-tree', '-r', '--name-only', $ref, '--', 'data/import'])))) as $path) {
             if (!str_ends_with(strtolower($path), '.csv')) {
                 continue;
             }
-            $text = $git(['show', $branch . ':' . $path]);
+            $text = $git(['show', $ref . ':' . $path]);
             if ($text !== null && (str_contains($text, $locale) || str_starts_with(basename($path), 'glossary'))) {
                 $out[] = ['origin' => 'branch:' . $branch . ':' . $path, 'csv' => $text];
             }

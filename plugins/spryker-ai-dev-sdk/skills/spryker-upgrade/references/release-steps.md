@@ -32,10 +32,10 @@ queues are empty after each reset and after the deployment.
 | 2 | `docker/sdk reset` | production today |
 | 3 | Check out the upgrade branch. | |
 | 4 | Build the images and assets as the pipeline does, without data: `docker/sdk up --build --assets`. Then run only the normal deployment commands. | |
-| 5 | Copy `spryker-feature-install/scripts/dump-state.php` into `$STATE/`, then `docker/sdk cli php $STATE/dump-state.php --dump deployed`: tables, Redis key counts per prefix, search documents, mappings and settings. | **deployed** |
+| 5 | `cp $UP/../../spryker-feature-install/scripts/dump-state.php .spryker-upgrade/state/` (the script needs no other file), then `script -q /dev/null docker/sdk cli php .spryker-upgrade/state/dump-state.php --dump deployed`: tables, Redis key counts per prefix, search documents, mappings and settings. | **deployed** |
 | 6 | `docker/sdk reset` | |
-| 7 | `docker/sdk cli php $STATE/dump-state.php --dump fresh` | **fresh** |
-| 8 | `php $STATE/dump-state.php --compare deployed fresh`: exit 0 `EQUAL`; exit 1 lists each difference; exit 2 when a dump has no tables or both name the same file. Ids and timestamps are left out; a relation (`fk_*`, also `fk_parent_*`) compares by the natural key of the row it points to; `--dump` lists the relation columns it could not compare, and `--compare` is then exit 1, not `EQUAL`. `--dump` is exit 2 when the search or key-value host does not answer. | |
+| 7 | `script -q /dev/null docker/sdk cli php .spryker-upgrade/state/dump-state.php --dump fresh` | **fresh** |
+| 8 | `php .spryker-upgrade/state/dump-state.php --compare deployed fresh`: exit 0 `EQUAL`; exit 1 lists each difference; exit 2 when a dump has no tables or both name the same file. Ids and timestamps are left out; a relation (`fk_*`, also `fk_parent_*`) compares by the natural key of the row it points to; `--dump` lists the relation columns and the search indices whose mappings or settings it could not read, and `--compare` is then exit 1, not `EQUAL`. `--dump` is exit 2 when the search or key-value host does not answer. | |
 
 **For each difference:**
 
@@ -55,7 +55,7 @@ queues are empty after each reset and after the deployment.
 
 ## 3. Write the steps
 
-In the handover report, use only the `verified` steps. `verified` needs `$STATE/state-compare-report.json`
+In the handover report, use only the `verified` steps. `verified` needs `.spryker-upgrade/state/state-compare-report.json`
 from step 8, newer than both dumps, with the database, key-value and search parts, equal or each
 difference named in the log; `check-upgrade-report.php handover` refuses it otherwise. Row counts are no proof.
 

@@ -29,7 +29,9 @@ Excluded classes are still analysed: calls are followed through them. They just 
 
 Every public method of every test class in a `tests/<Org>Test/` directory is a starting point (a seed):
 `tests/PyzTest/` by default, another name in a project with its own namespace. `_support`, `_generated`, `_data` and
-`_output` are skipped. Protected and private helpers of a test class are reached through the seeds that call them. From
+`_output` are skipped. Protected and private helpers of a test class are reached through the seeds that call them.
+Methods and properties are also looked up in the parent test classes; a parent chain that returns to a class it has
+already passed (a test class that extends itself, or two that extend each other) ends there. From
 the seeds the analyser builds a call graph. A method is tested when a seed reaches it on a path that the rules in
 [Mocks and skips](#mocks-and-skips) do not stop.
 
@@ -79,14 +81,25 @@ a project class that it did not first load in a child PHP process:
 2. A fatal error (for example an incompatible signature) stops the child process. The class it was loading is
    recorded with the error, and a new child process goes on with the next class.
 3. A class that throws while it loads (for example a missing parent: "Class not found") is recorded with the message.
-4. The analyser process loads only the classes that the child process loaded without error. Each recorded class is
+4. A class that gives no result within `COVERAGE_GAPS_LOAD_TIMEOUT` seconds (default 120) is recorded as blocked:
+   code at the top level of its file can wait, for example for a network connection. The child process is stopped,
+   and a new child process goes on with the next class. The child process writes its stderr to a temporary file, so
+   much output on stderr does not stop it.
+5. The analyser process loads only the classes that the child process loaded without error. Each recorded class is
    reported under "Could not analyse".
 
+The analyser process loads the project files again. Code at the top level of a project file runs in both processes:
+once in the child process and once in the analyser process. A file that declares no class counts as loaded without
+error, so it is loaded in both processes too.
+
 An autoloader for `src/<Org>/` of every project namespace is registered before Composer, in the child process and in
-the analyser process. A stale or partial Composer class map does not hide project classes.
+the analyser process. A stale or partial Composer class map does not hide project classes. Reflection gives the
+resolved path of a file, so the analyser compares it with the resolved path of the file it found: `src/<Org>` can be a
+symlink.
 
 A file whose class name does not match its path is reported under "Could not analyse" too. Parse errors in source and
-test files are recorded when the files are parsed.
+test files are recorded when the files are parsed. `--layer`, `--module` and `--skip-layer` limit the classes, not the
+test files: a parse error in any test file is reported, because a test of any module can reach the classes in scope.
 
 ## Thin plugins: covered through their delegates
 

@@ -123,25 +123,25 @@ check('guard-stop: blocks on the next open row after the script wrote done rows'
 
 // --- boot-and-verify: verifier report and design acceptance ---
 $b = project('boot');
-[$code, $out] = step($b, ['done', 'boot-and-verify']);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '1']);
 check('boot-and-verify without .ai-dev/verifier-report.md: in-progress', $code === 1 && str_contains(row($b, 'boot-and-verify'), 'in-progress (verifier report missing)'));
 file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
-[$code, $out] = step($b, ['done', 'boot-and-verify']);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '1']);
 check('with the report and no changed template or style: done', $code === 0 && str_starts_with(row($b, 'boot-and-verify'), '| boot-and-verify | done |') && str_contains((string) file_get_contents($b . '/.ai-dev/evidence/boot-and-verify.md'), 'design acceptance: not needed'));
 file_put_contents($b . '/src/Pyz/Yves/Theme/main.scss', "a { color: blue; }\n");
 file_put_contents($b . '/.ai-dev/design-acceptance.md', "home: ok\n");
 touch($b . '/.ai-dev/design-acceptance.md', time() - 600);
 touch($b . '/src/Pyz/Yves/Theme/main.scss', time() - 60);
 step($b, ['start', 'boot-and-verify']); // a done row is reopened with start before the next done
-[$code, $out] = step($b, ['done', 'boot-and-verify']);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '1']);
 check('a style edit newer than the design acceptance: in-progress (out of date)', $code === 1 && str_contains($out, 'design acceptance out of date'));
 touch($b . '/.ai-dev/design-acceptance.md', time() - 30);
 file_put_contents($b . '/.ai-dev/boot.log', "rebuild\n");
 touch($b . '/.ai-dev/boot.log', time() - 10);
-[$code, $out] = step($b, ['done', 'boot-and-verify']);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '1']);
 check('a rebuild after the design acceptance: in-progress (out of date)', $code === 1 && str_contains($out, 'design acceptance out of date'));
 touch($b . '/.ai-dev/design-acceptance.md', time());
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '1', '--hosts-declined']);
 check('--hosts-declined with a current acceptance: the terminal state', $code === 0 && str_contains(row($b, 'boot-and-verify'), '| done (browser ACs BLOCKED — /etc/hosts declined) |') && str_contains(runlog($b), 'STEP 8 boot-and-verify | END done (browser ACs BLOCKED — /etc/hosts declined)'));
 check('boot-and-verify gate is strict', str_contains((string) file_get_contents($b . '/.ai-dev/evidence/boot-and-verify.md'), 'gate --strict`'));
 [$code, $out] = step($b, ['done', 'cypress-migration']);
@@ -186,12 +186,12 @@ check('resume without answers_confirmed_at: exit 1, the collection restarts', $c
 
 // --- demo-prep.md ---
 $d = project('demo', true);
-[$code, $out] = step($d, ['done', 'build']);
+[$code, $out] = step($d, ['done', 'build', '--expect', '2']);
 check('demo build: `build` finds `build (project track)`; no verifier report → in-progress', $code === 1 && str_contains(row($d, 'build', '.ai-dev/demo-prep.md'), '| 5 | build (project track) | in-progress (verifier report missing) |'));
 file_put_contents($d . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\nVERDICT 2: FAIL cart empty\n");
-[$code, $out] = step($d, ['done', 'build', '--state', 'demo']);
+[$code, $out] = step($d, ['done', 'build', '--expect', '2', '--state', 'demo']);
 check('demo build with a FAIL verdict: in-progress, the AC named', $code === 1 && str_contains($out, 'FAIL or BLOCKED for AC 2'));
-[$code, $out] = step($d, ['done', 'build', '--state', 'demo', '--deviations', 'AC 2 is a known cart defect']);
+[$code, $out] = step($d, ['done', 'build', '--expect', '2', '--state', 'demo', '--deviations', 'AC 2 is a known cart defect']);
 check('demo build with the report: done, PHASE label in run.log, next in run_mode collaborative', $code === 0 && str_contains(runlog($d), 'PHASE 5 build (project track) | END done') && str_contains($out, 'next: rehearsal (pending) — run_mode collaborative'));
 file_put_contents($d . '/.ai-dev/demo-prep.md', (string) file_get_contents($d . '/.ai-dev/demo-prep.md') . "\n## Needs\n\n### B1 — order below the limit\n\n### B2 — approval\n");
 file_put_contents($d . '/.ai-dev/rehearsal.md', "## Beats\n\n| beat | as in the brief | result |\n|---|---|---|\n| B1 | order below the limit | pass |\n| B2 | approval | pending |\n");
@@ -319,20 +319,20 @@ $x = project('stale-build', true);
 file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
 touch($x . '/.ai-dev/verifier-report.md', time() - 3600);
 file_put_contents($x . '/.ai-dev/boot.log', "rebuild\n");
-[$code, $out] = step($x, ['done', 'build']);
+[$code, $out] = step($x, ['done', 'build', '--expect', '1']);
 check('build verifier report older than the last rebuild: in-progress', $code === 1 && str_contains($out, 'verifier report older than the last rebuild'));
 
 $x = project('pipe-status', true);
 file_put_contents($x . '/.ai-dev/verifier-report.md', "# no verdict line\n");
-step($x, ['done', 'build']);
+step($x, ['done', 'build', '--expect', '1']);
 $broken = row($x, 'build', '.ai-dev/demo-prep.md');
 file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
-[$code] = step($x, ['done', 'build']);
+[$code] = step($x, ['done', 'build', '--expect', '1']);
 $fixed = row($x, 'build', '.ai-dev/demo-prep.md');
 check('an in-progress status keeps the row at four cells; done replaces it whole', count(ws_cells($broken)) === 4 && $code === 0 && count(ws_cells($fixed)) === 4 && !str_contains($fixed, 'line)'));
 $x = project('pipe-ac', true);
 file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT a|b: FAIL x\n");
-step($x, ['done', 'build']);
+step($x, ['done', 'build', '--expect', '1']);
 check('an AC id with `|` keeps the row at four cells', count(ws_cells(row($x, 'build', '.ai-dev/demo-prep.md'))) === 4);
 
 $x = demo('gaps-two-lines', "| B1 | order below the limit | pass |\n| B2 | approval | gap: approval mail not sent |\n", "VERDICT B1: PASS ok\nVERDICT B2: FAIL x\n");
@@ -345,13 +345,13 @@ foreach (["gaps_accepted: [B2]", "gaps_accepted: ['B2: x, y', B3]", "gaps_accept
 
 $b = project('hosts-declined');
 file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\nVERDICT 2: BLOCKED /etc/hosts declined, browser AC\n");
-[$code, $out] = step($b, ['done', 'boot-and-verify']);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '2']);
 check('boot-and-verify with a BLOCKED AC and no flag: in-progress', $code === 1);
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '2', '--hosts-declined']);
 check('--hosts-declined alone accepts BLOCKED browser ACs: the terminal state', $code === 0 && str_contains(row($b, 'boot-and-verify'), WS_HOSTS_DECLINED));
 file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: FAIL x\nVERDICT 2: BLOCKED hosts\n");
 step($b, ['start', 'boot-and-verify']);
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '2', '--hosts-declined']);
 check('--hosts-declined does not accept a FAIL', $code === 1 && str_contains($out, 'AC 1'));
 
 // --- paths ---
@@ -388,7 +388,7 @@ check('an unknown option: exit 2', $code === 2);
 // --- recheck cases ---
 $b = project('hosts-other-blocked');
 file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\nVERDICT 2: BLOCKED /etc/hosts declined, browser AC\nVERDICT 3: BLOCKED queues not drained\n");
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '3', '--hosts-declined']);
 check('--hosts-declined: a BLOCKED with another reason keeps the step in-progress, the AC named', $code === 1 && str_contains($out, 'for AC 3') && !str_contains($out, 'AC 2,'));
 foreach (['space before colon' => "VERDICT B1 : FAIL no order\n", 'lower-case word' => "VERDICT B1: Fail no order\n"] as $name => $badLine) {
     $x = demo('unreadable-' . md5($name), "| B1 | order below the limit | pass |\n| B2 | approval | gap: x |\n", $badLine . "VERDICT B1: PASS ok\nVERDICT B2: FAIL x\n");
@@ -408,7 +408,7 @@ check('--state with an absolute path outside the project: exit 2', $code === 2);
 $x = project('evidence-link', true);
 symlink($tmp . '/outside-re', $x . '/.ai-dev/evidence');
 file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
-[$code] = step($x, ['done', 'build']);
+[$code] = step($x, ['done', 'build', '--expect', '1']);
 check('a symlinked .ai-dev/evidence: exit 2, nothing written there', $code === 2 && !is_file($tmp . '/outside-re/build.md'));
 $x = project('runlog-link', true);
 touch($tmp . '/outside-re/run.log');
@@ -423,8 +423,28 @@ foreach (["**Verdict lines.** One line per AC follows.\n", "Verdict: all ACs PAS
 }
 $b = project('build-prose');
 file_put_contents($b . '/.ai-dev/verifier-report.md', "**Verdict lines.**\nVerdict: all ACs PASS\nVERDICT 1: PASS\n");
-[$code] = step($b, ['done', 'boot-and-verify']);
+[$code] = step($b, ['done', 'boot-and-verify', '--expect', '1']);
 check('done boot-and-verify with verdict prose lead-ins: done', $code === 0);
+
+$x = project('expect-missing', true);
+file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
+$before = (string) file_get_contents($x . '/.ai-dev/demo-prep.md');
+[$code, $out] = step($x, ['done', 'build']);
+check('done build without --expect: exit 2, nothing written', $code === 2 && str_contains($out, 'needs --expect') && file_get_contents($x . '/.ai-dev/demo-prep.md') === $before && !is_dir($x . '/.ai-dev/evidence'));
+[$code] = step($x, ['done', 'build', '--expect', '0']);
+check('--expect 0: exit 2', $code === 2);
+[$code, $out] = step($x, ['done', 'build', '--expect', '3']);
+check('--expect 3 with one verdict line: in-progress, the missing ACs named', $code === 1 && str_contains($out, 'no verdict for AC 2, 3'));
+$b = project('expect-extra');
+file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\nVERDICT 2: PASS\nVERDICT store-DE: PASS\n");
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '2']);
+check('--expect 2 with an id outside 1..2: in-progress, the id named', $code === 1 && str_contains($out, 'unexpected AC id(s) store-DE'));
+foreach (['bold' => '**VERDICT 2: FAIL**', 'list item' => '- VERDICT 2: FAIL cart empty', 'indented' => '  VERDICT 2: BLOCKED x', 'mixed case' => 'Verdict 2: FAIL x'] as $case => $line) {
+    $x = project('md-' . md5($case), true);
+    file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n{$line}\nVERDICT 2: PASS\n");
+    [$code, $out] = step($x, ['done', 'build', '--expect', '2']);
+    check("done build with a verdict line in another form ({$case}): in-progress, named", $code === 1 && str_contains($out, 'verdict line of 2 is not readable'));
+}
 
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {

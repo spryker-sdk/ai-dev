@@ -673,12 +673,33 @@ function rebuild_first_finding(array $json): string
     return '';
 }
 
-/** Append one line to `<root>/.ai-dev/hooks.log`. */
+/** Append one line to `<root>/.ai-dev/hooks.log`. Writes nothing when `.ai-dev` or the log is a symlink. */
 function rebuild_log(string $root, string $line): void
 {
-    if (is_dir($root . '/.ai-dev')) {
+    if (is_dir($root . '/.ai-dev') && !is_link($root . '/.ai-dev') && !is_link($root . '/.ai-dev/hooks.log')) {
         @file_put_contents($root . '/.ai-dev/hooks.log', date('Y-m-d H:i:s') . ' guard-rebuild.php ' . $line . "\n", FILE_APPEND);
     }
+}
+
+/**
+ * The `validate.php` to run, or ''. First next to the hook file: the plugin install
+ * (`<plugin>/hooks/`) and the setup install (`<harness folder>/hooks/spryker-ai-dev-sdk/`).
+ * Then the harness skills folders of $root. `AIDEV_HOOK_GATE_SCRIPT` is a test seam:
+ * it counts only when `AIDEV_HOOK_TEST=1` is set too.
+ */
+function rebuild_gate_script(string $root): string
+{
+    if (getenv('AIDEV_HOOK_TEST') === '1' && (string) getenv('AIDEV_HOOK_GATE_SCRIPT') !== '') {
+        return (string) getenv('AIDEV_HOOK_GATE_SCRIPT');
+    }
+    $rel = '/skills/spryker-import-tools/scripts/validate.php';
+    foreach ([dirname(__DIR__) . $rel, dirname(__DIR__, 2) . $rel, $root . '/.claude' . $rel, $root . '/.github' . $rel] as $candidate) {
+        if (is_file($candidate)) {
+            return $candidate;
+        }
+    }
+
+    return '';
 }
 
 function rebuild_main(): never
@@ -692,12 +713,7 @@ function rebuild_main(): never
         exit(0);
     }
     $verb = $found['verb'];
-    $gateScript = (string) getenv('AIDEV_HOOK_GATE_SCRIPT');
-    foreach ([dirname(__DIR__) . '/skills/spryker-import-tools/scripts/validate.php', $root . '/.claude/skills/spryker-import-tools/scripts/validate.php', $root . '/.github/skills/spryker-import-tools/scripts/validate.php'] as $candidate) {
-        if ($gateScript === '' && is_file($candidate)) {
-            $gateScript = $candidate;
-        }
-    }
+    $gateScript = rebuild_gate_script($root);
     $timeout = (int) (getenv('AIDEV_HOOK_GATE_TIMEOUT') ?: 45);
     $gate = rebuild_run_gate($root, $gateScript, max(1, $timeout));
     if (!$gate['ran']) {

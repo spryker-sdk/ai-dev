@@ -8,16 +8,21 @@
  *
  * <report> defaults to .ai-dev/verifier-report.md. A verdict line starts at the line start:
  *   VERDICT <ac>: PASS|FAIL|BLOCKED [<one-line reason>]
+ * <ac> has letters, digits, `.`, `_` and `-` only. A line that reads as a verdict line in another form
+ * (indented, in Markdown such as `**VERDICT 2: FAIL**` or `- VERDICT 2: FAIL`, `Verdict 2: FAIL`, or
+ * `VERDICT <id>` at the line start that does not parse) is an unreadable verdict line.
  * `1`, `AC1` and `01` are one AC, and the last line of an AC counts. --expect <N>: the ACs are numbered 1..N (`AC1` and `01` also mean
  * AC 1), and each of 1..N must have a verdict; any other id is listed as unexpected. Without --expect a missing AC is not
- * detected. Values that look like a password or a token in a reason are printed as ***.
+ * detected. Values that look like a password or a token in a reason are printed as *** (rl_clean() of run-log.php).
  *
  * Exit codes: 0 every AC is PASS (and, with --expect, each of 1..N has a verdict and no other id
- * exists); 1 an AC is FAIL or BLOCKED, an AC of 1..N has no verdict, an unexpected id, or no verdict
- * line exists; 2 the report cannot be read, or usage.
+ * exists); 1 an AC is FAIL or BLOCKED, an AC of 1..N has no verdict, an unexpected id, an unreadable
+ * verdict line, or no verdict line exists; 2 the report cannot be read, or usage.
  */
 
 declare(strict_types=1);
+
+require_once __DIR__ . '/run-log.php';
 
 /**
  * @return array<string, array{0: string, 1: string}> AC => [verdict, reason]
@@ -25,13 +30,57 @@ declare(strict_types=1);
 function vd_parse(string $text): array
 {
     $verdicts = [];
-    if (preg_match_all('/^VERDICT\s+(\S+?):\s*(PASS|FAIL|BLOCKED)\b[ \t]*(.*)$/m', $text, $m, PREG_SET_ORDER)) {
+    if (preg_match_all('/^VERDICT[ \t]+([A-Za-z0-9._-]+):[ \t]*(PASS|FAIL|BLOCKED)\b[ \t]*(.*)$/m', $text, $m, PREG_SET_ORDER)) {
         foreach ($m as $row) {
             $verdicts[$row[1]] = [$row[2], trim($row[3])];
         }
     }
 
     return $verdicts;
+}
+
+/**
+ * The id of a line that reads as a verdict line but does not parse, or null: `VERDICT <id>` at the line
+ * start, or `verdict <id>: pass|fail|blocked` in any case after indent and Markdown decoration
+ * (`**`, `- `, `> `, `#`, a table pipe).
+ */
+function vd_unreadable(string $line): ?string
+{
+    if (vd_parse($line) !== []) {
+        return null;
+    }
+    if (preg_match('/^VERDICT[ \t]+([^\s:]+)/', $line, $m)) {
+        return $m[1];
+    }
+    $bare = (string) preg_replace('/^(?:[\s>*_`#|+-]+|\d+[.)][ \t]+)+/', '', $line);
+    if (preg_match('/^verdict[ \t]+([^\s:*_`]+)[*_`]*[ \t]*:[ \t]*[*_`]*(?:pass|fail|blocked)\b/i', $bare, $m)) {
+        return $m[1];
+    }
+
+    return null;
+}
+
+/**
+ * The --expect check: each AC of 1..N has a verdict, and no other id exists.
+ *
+ * @param list<string> $ids the verdict ids as written
+ *
+ * @return list<string>
+ */
+function vd_expect_problems(array $ids, int $expect): array
+{
+    $wanted = $expect > 0 ? array_map('strval', range(1, $expect)) : [];
+    $missing = array_diff($wanted, array_map('vd_ac_number', $ids));
+    $unexpected = array_filter($ids, static fn (string $id): bool => !in_array(vd_ac_number($id), $wanted, true));
+    $problems = [];
+    if ($missing !== []) {
+        $problems[] = 'no verdict for AC ' . implode(', ', $missing) . " (expected AC 1..{$expect})";
+    }
+    if ($unexpected !== []) {
+        $problems[] = 'unexpected AC id(s) ' . implode(', ', $unexpected) . " (expected AC 1..{$expect})";
+    }
+
+    return $problems;
 }
 
 /** The AC number an id means: `AC1`, `AC-1`, `ac_01` and `01` are AC 1; another id stays as written. */
@@ -42,10 +91,7 @@ function vd_ac_number(string $id): string
 
 function vd_mask(string $text): string
 {
-    $text = (string) preg_replace('#\b([a-z][a-z0-9+.-]*://)[^/\s@]+@#i', '$1***@', $text);
-    $text = (string) preg_replace('/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/i', '$1 ***', $text);
-
-    return (string) preg_replace('/(?<![A-Za-z0-9])([A-Za-z0-9_-]*(?:password|passwd|pwd|token|secret|api[_-]?key|cookie|authorization))(\s*[=:]\s*)(?!\*\*\*)("[^"]*"|\'[^\']*\'|[^\s"\',;&]+)/i', '$1$2***', $text);
+    return rl_clean($text)[0];
 }
 
 /**
@@ -58,11 +104,16 @@ function vd_check(string $file, ?int $expect): array
     }
     // One AC per normalised id (`1`, `AC1`, `01`); the last line of an AC counts.
     $verdicts = [];
-    if (preg_match_all('/^VERDICT\s+(\S+?):\s*(PASS|FAIL|BLOCKED)\b[ \t]*(.*)$/m', (string) file_get_contents($file), $m, PREG_SET_ORDER)) {
-        foreach ($m as $row) {
-            $id = vd_ac_number($row[1]);
+    $unreadable = [];
+    foreach (preg_split('/\R/', (string) file_get_contents($file)) ?: [] as $line) {
+        foreach (vd_parse($line) as $raw => [$verdict, $reason]) {
+            $id = vd_ac_number((string) $raw);
             unset($verdicts[$id]);
-            $verdicts[$id] = [$row[2], trim($row[3])];
+            $verdicts[$id] = [$verdict, $reason];
+        }
+        $id = vd_unreadable($line);
+        if ($id !== null) {
+            $unreadable[] = $id;
         }
     }
     $red = array_filter($verdicts, static fn (array $v): bool => $v[0] !== 'PASS');
@@ -71,24 +122,17 @@ function vd_check(string $file, ?int $expect): array
         $out .= "  AC {$ac}: {$verdict}" . ($reason !== '' ? ' — ' . vd_mask($reason) : '') . "\n";
     }
     $problem = $red !== [];
+    if ($unreadable !== []) {
+        $out .= '  unreadable verdict line(s) for ' . vd_mask(implode(', ', array_unique($unreadable))) . " (the form is `VERDICT <ac>: PASS|FAIL|BLOCKED <reason>` at the line start, no Markdown)\n";
+        $problem = true;
+    }
     if ($verdicts === []) {
         $out .= "  no `VERDICT <ac>: PASS|FAIL|BLOCKED` line in the report\n";
         $problem = true;
     }
     if ($expect !== null) {
-        $wanted = $expect > 0 ? array_map('strval', range(1, $expect)) : [];
-        $ids = array_map(static fn ($id): string => vd_ac_number((string) $id), array_keys($verdicts));
-        $missing = array_diff($wanted, $ids);
-        $unexpected = array_diff(array_map('strval', array_keys($verdicts)), array_keys(array_filter(
-            array_combine(array_map('strval', array_keys($verdicts)), $ids),
-            static fn (string $n): bool => in_array($n, $wanted, true)
-        )));
-        if ($missing !== []) {
-            $out .= '  no verdict for AC ' . implode(', ', $missing) . " (expected AC 1..{$expect})\n";
-            $problem = true;
-        }
-        if ($unexpected !== []) {
-            $out .= '  unexpected AC id(s) ' . implode(', ', $unexpected) . " (expected AC 1..{$expect})\n";
+        foreach (vd_expect_problems(array_map('strval', array_keys($verdicts)), $expect) as $line) {
+            $out .= "  {$line}\n";
             $problem = true;
         }
     }

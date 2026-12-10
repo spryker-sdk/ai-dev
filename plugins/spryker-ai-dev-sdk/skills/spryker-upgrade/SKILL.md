@@ -111,12 +111,12 @@ When something turns up, read the section for its area (the headings name the ar
    php $UP/run-detectors.php phase0             # exit 1 = findings: the Phase 0 baseline, not a stop
    php $YI/yves-integration-scan.php snapshot  # storefront widgets the project already does not render (Phase 6.1)
    cp composer.lock .spryker-upgrade/state/composer.lock.before
-   cp $UP/storage-search-counts.php .spryker-upgrade/state/   # publish baseline: drain the queues first
+   cp $UP/storage-search-counts.php .spryker-upgrade/state/   # publish baseline: workers idle, queues empty
    script -q /dev/null docker/sdk cli php .spryker-upgrade/state/storage-search-counts.php --snapshot before
    ```
-   Phase 0.5 runs `coverage-gaps.php`. Exit 2 names a detector that did not run: run it alone,
-   fix the cause, run it again. A Phase 0 result is not replaced (exit 2): after a fix of a
-   pre-existing break, run `run-detectors.php phase0 --force`.
+   `run-detectors.php` exit 2 names a detector that did not run: run it alone, fix the cause, run it
+   again. A Phase 0 result is not replaced (exit 2): after a fix of a pre-existing break, run
+   `run-detectors.php phase0 --force`. Phase 0.5 runs `coverage-gaps.php`.
 5. MISSING plugins, config problems or unloadable classes in these baselines are pre-existing breaks,
    usually leftovers of a removed feature. Surface them, offer to fix first, at minimum record counts.
    Platform problems (`check-platform-alignment.php`) are fixed before the first composer update;
@@ -161,7 +161,7 @@ the first package change and never after it:
 
 ```bash
 mkdir -p .spryker-upgrade/coverage-gaps
-cp $UP/bootstrap.php .spryker-upgrade/
+cp $UP/bootstrap.php $UP/detector-output.php .spryker-upgrade/
 cp $UP/coverage-gaps/coverage-gaps.php .spryker-upgrade/coverage-gaps/
 script -q /dev/null docker/sdk cli php .spryker-upgrade/coverage-gaps/coverage-gaps.php --section=not-analysed,core-extended
 ```
@@ -169,18 +169,13 @@ script -q /dev/null docker/sdk cli php .spryker-upgrade/coverage-gaps/coverage-g
 The first line is the verdict with the counts, then at most 8 lines per section. In a `more` line,
 `php $UP/coverage-gaps/coverage-gaps.php` stands for the container command above. Flags: `--help`.
 Exit 0: each core-extended class has a tested method. Exit 1: core-extended classes have no test.
-Exit 3: the classes under "Could not analyse" did not load; they are pre-existing breaks (Phase 0
-step 5) and the counts leave them out. Exit 2 or another code: it did not run; stderr names the
-cause (`nikic/php-parser` ^5: `scripts/coverage-gaps/coverage-gaps.md`); fix it, run it again.
+Exit 3 has priority over exit 1: the verdict line and the core-extended section still count and list
+the core-extended classes without a test; handle them as for exit 1. Exit 3: the classes under "Could
+not analyse" did not load; they are pre-existing breaks (Phase 0 step 5) and the counts leave them
+out. Exit 2 or another code: it did not run; stderr names the cause (`nikic/php-parser` ^5:
+`scripts/coverage-gaps/coverage-gaps.md`); fix it, run it again.
 
-A line is `✗` (no method tested) or `◐` (some tested). Its end says what to do:
-
-- `test via <method>`: write the test through that entry point.
-- `unit test of <method>, create it with <factory method>` (Glue, Yves): a unit test of that method,
-  with the object from that factory method.
-- `delete instead of testing`: no production code calls these methods. Write no test; log the methods
-  as dead code in `findings.md`.
-- `test path: run again with --why=<class>`: run with `--why=<class>` (`/` for `\`) for the paths.
+The end of each finding line says what to do ([scripts/coverage-gaps/coverage-gaps.md](scripts/coverage-gaps/coverage-gaps.md) § Output); log `delete instead of testing` methods as dead code in `findings.md`.
 
 Factories, `*Config` and `*DependencyProvider` are wiring and get no test. Shadowed templates are
 `twig-shadow-map.php`'s surface, wired vendor plugins `check-plugin-usage.php`'s (both in Phase 0).
@@ -331,8 +326,8 @@ run the Back Office crawl (Phase 6.5 command): a vendor-to-vendor conflict break
 and this is the cheapest point to find it. "Could not boot" is only acceptable
 after `git submodule status` and `docker info` have been shown; then record which checks it costs.
 **Publish check:** re-run the Phase 0 counts command with `--snapshot after`, then `--compare before after`.
-`--snapshot` exits 1 (`REFUSED`) while a queue holds messages, `--compare` when the `data/import` or store
-inputs changed: drain or fix, repeat. Compare exit 1 is upgrade damage (a lost publisher, plugin or subscriber): trace each table per
+`--snapshot` exits 1 (`REFUSED`) while a queue holds messages (a `*.error` queue only gets a NOTE; never purge a queue),
+`--compare` when the `data/import` or store inputs changed: let the workers finish or fix, repeat. Compare exit 1 is upgrade damage (a lost publisher, plugin or subscriber): trace each table per
 [references/verification.md](references/verification.md), and re-check after Phase 5.5.
 
 ## Phase 5 — Regenerate artifacts & verify

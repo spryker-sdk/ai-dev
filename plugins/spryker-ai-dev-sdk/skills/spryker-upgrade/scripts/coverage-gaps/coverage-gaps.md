@@ -1,8 +1,12 @@
 # coverage-gaps.php
 
-Static analyser that finds project code without meaningful tests. It does not run tests and does not need Xdebug or
-PCOV. It parses `src/` and each `tests/<Org>Test/` directory with `nikic/php-parser` and follows calls the way the
-Spryker kernel wires them.
+Finds project code without meaningful tests. It does not run tests and does not need Xdebug or PCOV. It parses `src/`
+and each `tests/<Org>Test/` directory with `nikic/php-parser` and follows calls the way the Spryker kernel wires them.
+
+It also loads the project classes, so it runs project code. It loads each class first in a child PHP process; the
+classes that load there are then loaded in the main process for Reflection. Code at the top level of a project file
+runs in both processes. A file under `src/<Org>` that declares no class counts as loaded too. A class that gives no
+result within `COVERAGE_GAPS_LOAD_TIMEOUT` seconds (default 120) is reported under "Could not analyse".
 
 It is the Phase 0.5 gate of the `spryker-upgrade` skill: `SKILL.md` has the command of the gate.
 
@@ -45,8 +49,8 @@ source or config tree. Set `SPRYKER_PROJECT_ROOT` to name it explicitly.
 
 Run from the project root. `$UP` is the `scripts/` directory of the `spryker-upgrade` skill. Use a PHP that can load
 the project classes: host PHP, or `docker/sdk cli php <path>` when the script is inside the project tree. A copy
-needs `bootstrap.php` in the parent directory of its `coverage-gaps/` directory, as in the Phase 0.5 command of
-`SKILL.md`.
+needs `bootstrap.php` and `detector-output.php` in the parent directory of its `coverage-gaps/` directory, as in the
+Phase 0.5 command of `SKILL.md`.
 
 ```bash
 php $UP/coverage-gaps/coverage-gaps.php                  # summary of the whole project
@@ -113,10 +117,10 @@ Unused code: 7 methods in 4 classes
 - A finding line has at most 300 characters. It names at most 3 methods, classes or registrations, then `+N more`. A
   core parent that differs from the class only in its namespace root prints as `<Root>\…`, also in the reason of a
   "Could not analyse" line. When the "test via" text does not fit, the line says "test path: run again with
-  --why=<the class of this line>". `--why` prints the full detail of one class.
+  --why=<the class of this line>". `--why` prints the full detail of one class, with the call paths.
 - `✗` = no method of the class is tested; `◐` = some methods are tested.
 - `[unused]` = the method has no caller in production code. When every untested method is unused, the line says
-  "delete instead of testing".
+  "delete instead of testing": write no test for these methods.
 - `[not proven: <reason>]` = a test reaches the method, but the test does not prove it (see
   [Limits](#limits)). The method counts as untested.
 - "test via" names the entry point to write a test through. "directly" = the class is itself an entry point. "unit test
@@ -134,7 +138,7 @@ Unused code: 7 methods in 4 classes
 | 0 | Every class was analysed, and every core-extended class has at least one tested method |
 | 1 | Core-extended classes have no test |
 | 2 | Usage or requirements error |
-| 3 | Classes or files could not be analysed. The report is incomplete |
+| 3 | Classes or files could not be analysed. The report is incomplete. Exit 3 has priority over exit 1: the verdict line still counts the core-extended classes without a test |
 
 ### JSON report
 

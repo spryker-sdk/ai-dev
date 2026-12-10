@@ -66,7 +66,8 @@ up_front:                               # the one sitting (SKILL.md, Run modes) 
   the confirmation.
 - **A step is `done` only with its evidence, and only
   `php $WZ/wizard-step.php done <step>` writes it** (`$WZ`: `SKILL.md` → Locations). It checks
-  `build` → `.ai-dev/verifier-report.md` with its `VERDICT <ac>: PASS|FAIL|BLOCKED` lines (a FAIL or BLOCKED
+  `build` → `--expect <N>`, the count of ACs handed to the verifier (numbered 1..N), and
+  `.ai-dev/verifier-report.md` with a `VERDICT <ac>: PASS|FAIL|BLOCKED` line for each AC of 1..N (a FAIL or BLOCKED
   refuses `done` unless `--deviations` names it as `AC <id>`; two lines that disagree for one AC are a
   finding; a report older than the last rebuild log is out of date), and a `.ai-dev/design-acceptance.md` newer than the newest
   template or style edit and the last rebuild; `rehearsal` → `gate --strict`, `.ai-dev/rehearsal.md`

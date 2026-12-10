@@ -275,8 +275,9 @@ It proves the data exists, not that the story reads well, so the walk follows:
 - Walk each beat in the browser. A `curl | grep` does not count as evidence for a beat: markup shows
   that a string is present, not that the beat looks or works right.
 - **Every beat is run by the `spryker-verifier` agent**, not only paths behind a login: pass it the beat as the
-  AC and use the beat id as the AC id. Its report is `.ai-dev/rehearsal-verifier-report.md`, one
-  `VERDICT <beat id>: PASS|FAIL|BLOCKED` line per beat. `done rehearsal` refuses a `pass` without a PASS verdict.
+  AC and use the beat id as the AC id. Name `.ai-dev/rehearsal-verifier-report.md` as the report path
+  when you delegate: the default path `.ai-dev/verifier-report.md` holds the build verdicts. The report
+  has one `VERDICT <beat id>: PASS|FAIL|BLOCKED` line per beat. `done rehearsal` refuses a `pass` without a PASS verdict.
 
 **Gate:** every beat either passes or is a **named, accepted gap** — named to the preparer, accepted
 by the preparer (in an autonomous run, at the final review; the step is `done` once the walk is

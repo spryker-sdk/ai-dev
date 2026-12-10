@@ -49,7 +49,25 @@ foreach (['AC prefix' => "VERDICT AC1: PASS a\nVERDICT AC2: PASS b\n", 'leading 
     check("--expect 2 accepts the ids written as '$case'", $code === 0);
 }
 
-file_put_contents($dir . '/r8.md', "VERDICT 1: FAIL x\nVERDICT AC1: PASS y\nVERDICT 2: PASS z\n");
+foreach (['bold' => '**VERDICT 2: FAIL**', 'list item' => '- VERDICT 2: FAIL x', 'indented' => '    VERDICT 2: BLOCKED x', 'mixed case' => 'Verdict 2: FAIL x', 'bold id' => '**Verdict 2**: fail', 'template' => 'VERDICT <ac>: PASS|FAIL|BLOCKED'] as $case => $line) {
+    file_put_contents($dir . '/md.md', "VERDICT 1: PASS\n{$line}\n");
+    [$code, $out] = vd_check($dir . '/md.md', null);
+    check("an unreadable verdict line ({$case}) beside a PASS: exit 1, named", $code === 1 && str_contains($out, 'unreadable verdict line'));
+}
+check('the template id `<ac>` is no verdict', vd_parse('VERDICT <ac>: PASS|FAIL|BLOCKED') === []);
+foreach (["**Verdict lines.** One line per AC follows.", 'Verdict: all ACs PASS', '## Verdict', 'verdict B1: see below'] as $prose) {
+    file_put_contents($dir . '/prose.md', "{$prose}\nVERDICT 1: PASS\n");
+    [$code] = vd_check($dir . '/prose.md', 1);
+    check("prose `{$prose}` is no verdict line", $code === 0);
+}
+foreach (['{"password":"Hunter2xyz"}', 'run --password Hunter2xyz', 'https://u:Hunter2@xyz@db.example.com/x'] as $secret) {
+    file_put_contents($dir . '/secret2.md', "VERDICT 1: FAIL {$secret}\n");
+    [, $out] = vd_check($dir . '/secret2.md', null);
+    check("a secret in a reason is printed as *** ({$secret})", !str_contains($out, 'Hunter2'));
+}
+check('vd_expect_problems: a missing AC and an unexpected id', vd_expect_problems(['1', 'AC3', 'x'], 2) === ['no verdict for AC 2 (expected AC 1..2)', 'unexpected AC id(s) AC3, x (expected AC 1..2)']);
+
+file_put_contents($dir . '/r8.md',"VERDICT 1: FAIL x\nVERDICT AC1: PASS y\nVERDICT 2: PASS z\n");
 [$code, $out] = vd_check($dir . '/r8.md', 2);
 check('1 and AC1 are one AC; the later PASS counts', $code === 0 && str_contains($out, 'Verdicts: 2 AC(s), 2 PASS'));
 

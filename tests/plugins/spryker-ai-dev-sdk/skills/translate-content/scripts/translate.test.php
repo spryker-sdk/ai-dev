@@ -28,9 +28,9 @@ $branchCsv = "key,translation,locale\nk1,Sign in,en_US\nk1,Logowanie,pl_PL\nk4,W
 $git = static function (array $a) use ($branchCsv): ?string {
     return match (true) {
         $a[0] === 'rev-parse' => "master\n",
-        $a[0] === 'for-each-ref' => "master\nfeature/pl\norigin/HEAD\n",
-        $a[0] === 'ls-tree' && $a[3] === 'feature/pl' => "data/import/glossary.csv\ndata/import/readme.md\n",
-        $a[0] === 'show' && $a[1] === 'feature/pl:data/import/glossary.csv' => $branchCsv,
+        $a[0] === 'for-each-ref' && $a[1] === '--format=%(refname)' => "refs/heads/master\nrefs/heads/feature/pl\nrefs/remotes/origin/HEAD\n",
+        $a[0] === 'ls-tree' && $a[3] === 'refs/heads/feature/pl' => "data/import/glossary.csv\ndata/import/readme.md\n",
+        $a[0] === 'show' && $a[1] === 'refs/heads/feature/pl:data/import/glossary.csv' => $branchCsv,
         default => null,
     };
 };
@@ -42,6 +42,14 @@ $h = translate_harvest($sources, 'pl_PL', 'en_US');
 check('harvest: column pairs and glossary pairs are harvested', ($h['map']['Shoes']['target'] ?? '') === 'Buty' && ($h['map']['Cart']['target'] ?? '') === 'Koszyk' && ($h['map']['Wishlist']['target'] ?? '') === 'Lista zyczen');
 check('harvest: an untranslated cell, a url and attribute_key_N are not harvested', !isset($h['map']['Hats']) && !isset($h['map']['/en/shoes']) && !isset($h['map']['material']));
 check('harvest: the first source wins, the disagreeing one is listed as a conflict', ($h['map']['Sign in']['target'] ?? '') === 'Logowanie' && count($h['conflicts']) === 1 && $h['conflicts'][0]['target'] === 'Zaloguj' && $h['conflicts'][0]['kept'] === 'Logowanie');
+// a local branch and a remote-tracking branch whose names start with `-` are read as refs, not as options (real git)
+$repo = $root . '/dashrepo';
+@mkdir($repo . '/data/import', 0777, true);
+file_put_contents($repo . '/data/import/glossary.csv', "key,translation,locale\nk1,Sign in,en_US\nk1,Logowanie,pl_PL\n");
+exec('cd ' . escapeshellarg($repo) . ' && git -c init.defaultBranch=main init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -q -m a && git update-ref refs/heads/-pl HEAD && git update-ref refs/remotes/origin/-de HEAD');
+$realGit = static fn (array $a): ?string => (($r = translate_run(array_merge(['git', '-C', $repo], $a))) && $r['code'] === 0) ? $r['out'] : null;
+$dashOrigins = array_column(translate_collect_sources($repo, 'pl_PL', $realGit), 'origin');
+check('harvest: refs/heads/-pl and refs/remotes/origin/-de → read, origins name the branches as before', in_array('branch:-pl:data/import/glossary.csv', $dashOrigins, true) && in_array('branch:origin/-de:data/import/glossary.csv', $dashOrigins, true) && !in_array('branch:main:data/import/glossary.csv', $dashOrigins, true));
 
 ob_start();
 $code = translate_main(['translate.php', 'harvest', '--locale', 'pl_PL'], $root, ['git' => $git]);
@@ -135,7 +143,7 @@ check('harvest: .ai-dev is a symlink to a folder outside the project → exit 2,
 $oldIt = "key,translation,locale\ncart.title,Shopping cart,en_US\ncart.title,Carrello acquisti,it_IT\n";
 $gitOld = static fn (array $a): ?string => match (true) {
     $a[0] === 'rev-parse' => "main\n",
-    $a[0] === 'for-each-ref' => "main\nold-it\n",
+    $a[0] === 'for-each-ref' => "refs/heads/main\nrefs/heads/old-it\n",
     $a[0] === 'ls-tree' => "data/import/glossary.csv\n",
     $a[0] === 'show' => $oldIt,
     default => null,

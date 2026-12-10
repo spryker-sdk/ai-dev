@@ -33,7 +33,9 @@ Follow the decision lines of the plan and the error and closing lines of the run
 **Full refresh (opt-in).** `php $RF/refresh.php full` prints the command; the script never runs it.
 - Use it when a file needs a project step that the table does not have (see **No row matches**), or when the caller asks for it.
 - Command: `docker/sdk up --build --assets`, inside `script`, in the background. It rebuilds the images, runs `composer install` and the `build`, `build-development` and `build-static*` sections of `config/install/docker.yml`, and starts the containers again. It takes much longer than the targeted plan.
-- Data: without `--data` it does not load data when the database has tables. `--data` drops every table and imports the demo data again: it is destructive, so this skill never adds it. It is a decision for the caller under the destructive-command gate of `boot-and-verify`.
+- Before the command, run `php <skill-dir>/../spryker-import-tools/scripts/validate.php gate` from the project root. On a gating finding, do not run the command. Fix the finding and run the gate again.
+- Announce the command and its expected duration before it starts. On a project that already carries real data, ask first, unless the caller already decided. During first setup or on a demo clone, announce the command and run it. The destructive-command gate in `boot-and-verify` §3b has the detail.
+- Data: this skill never adds `--data`. With `--data`, the stock install recipe drops every table and imports the demo data again. That is a decision for the caller under the destructive-command gate of `boot-and-verify`. Whether `up` without `--data` loads data depends on the Docker SDK version of the project: on a project with real data, check it before the command.
 - It does not run CSV imports, the DMS queue drain, a queue worker restart or the phpstan cache clear: the plan's steps of those kinds still apply.
 
 ## Reading the plan

@@ -1280,9 +1280,10 @@ function hv_mode_select(string $root, ?string $file, ?string $beat, ?string $as,
 
 // --- verify ----------------------------------------------------------------------------------------
 
+/** Lower case, letters (any script, with their marks) and digits; every other run of characters is one space. */
 function hv_flat(string $text): string
 {
-    return trim((string) preg_replace('/[^a-z0-9]+/', ' ', mb_strtolower($text)));
+    return trim((string) preg_replace('/[^\p{L}\p{M}\p{N}]+/u', ' ', mb_strtolower($text, 'UTF-8')));
 }
 
 /** Fields of a product record that name the product (after phase 5 the needs list names the import's SKUs and keys; `master`-`variant` is the key of products.csv). */
@@ -1298,9 +1299,10 @@ const HV_NEED_KINDS = ['products' => 'product', 'categories' => 'category', 'fac
  * The needs-list items: kind => list of [beat, item]. A beat id is the first word after `###`, without a
  * trailing `:` (as wizard-step.php reads it). Only the keys of HV_NEED_KINDS are read, also bold
  * (`**products:**`, `**products**:`) or as a list item (`- products:`); every other line is prose.
- * Items are split on `,` and `;` outside brackets; the text in brackets after an item is an attribute
- * and is dropped (`Hero Jacket (navy, €249)` -> `Hero Jacket`). A facet group is `name: v1, v2` or
- * `name (v1, v2)`, groups split on `;`: its values are the items.
+ * Items are split on `,` and `;` outside brackets and quotes; then the quotes of each item are removed
+ * (`Hero Jacket, "Bolt" boots` -> `Hero Jacket`, `Bolt boots`). The text in brackets after an item is
+ * an attribute and is dropped (`Hero Jacket (navy, €249)` -> `Hero Jacket`). A facet group is
+ * `name: v1, v2` or `name (v1, v2)`, groups split on `;`: its values are the items.
  *
  * @return array{items: array<string, list<array{0: string, 1: string}>>, unread: list<string>}
  */
@@ -1328,9 +1330,7 @@ function hv_needs_items(string $markdown): array
         }
         $kind = HV_NEED_KINDS[$key];
         $value = trim($m[2]);
-        if (preg_match_all('/["“]([^"”]+)["”]/u', $value, $q) > 0) {
-            $parts = $q[1];
-        } elseif ($kind === 'facet') {
+        if ($kind === 'facet') {
             $parts = [];
             foreach (hv_split_top($value, ';') as $group) {
                 if (preg_match('/^[^:(]+:\s*(.+)$/u', $group, $g)) {
@@ -1345,7 +1345,7 @@ function hv_needs_items(string $markdown): array
             $parts = hv_split_top($value, ',;');
         }
         foreach ($parts as $part) {
-            $part = trim((string) preg_replace('/\s*[(\[].*$/u', '', (string) $part), " \t\"'`*_");
+            $part = trim((string) preg_replace('/\s*[(\[].*$/u', '', str_replace(['"', '“', '”'], '', (string) $part)), " \t'`*_");
             if ($part !== '') {
                 $items[$kind][] = [$beat, $part];
             }
@@ -1356,7 +1356,8 @@ function hv_needs_items(string $markdown): array
 }
 
 /**
- * The parts of a text split on the given characters outside round and square brackets.
+ * The parts of a text split on the given characters outside round and square brackets and outside
+ * quotes (`"…"`, `“…”`).
  *
  * @return list<string>
  */
@@ -1364,10 +1365,12 @@ function hv_split_top(string $text, string $separators): array
 {
     $parts = [];
     $depth = 0;
+    $quoted = false;
     $current = '';
     foreach (mb_str_split($text) as $char) {
-        $depth += $char === '(' || $char === '[' ? 1 : ($char === ')' || $char === ']' ? -1 : 0);
-        if ($depth <= 0 && str_contains($separators, $char)) {
+        $quoted = $quoted ? !($char === '"' || $char === '”') : ($char === '"' || $char === '“');
+        $depth += $quoted ? 0 : ($char === '(' || $char === '[' ? 1 : ($char === ')' || $char === ']' ? -1 : 0));
+        if (!$quoted && $depth <= 0 && str_contains($separators, $char)) {
             $parts[] = trim($current);
             $current = '';
             $depth = 0;

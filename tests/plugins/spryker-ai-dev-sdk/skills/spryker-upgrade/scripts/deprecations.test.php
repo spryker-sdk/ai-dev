@@ -118,6 +118,7 @@ foreach ([
     'group use with alias' => "<?php\nuse Spryker\\Zed\\X\\Communication\\Plugin\\{FooPlugin as Old};\n",
     'namespace use' => "<?php\nuse Spryker\\Zed\\X\\Communication\\Plugin;\nclass P { function f() { return [new Plugin\\FooPlugin()]; } }\n",
     'same namespace' => "<?php\nnamespace Spryker\\Zed\\X\\Communication\\Plugin;\nclass P { function f() { return [new FooPlugin()]; } }\n",
+    'closure use' => "<?php\nclass P { function f() { \$c = 1; return function () use (\$c) { return [new \\$old()]; }; } }\n",
 ] as $case => $code) {
     put($dir . '/src/Pyz/Zed/A/ADependencyProvider.php', $code);
     [$exit] = run_script('deprecations.php', ['verify'], $dir);

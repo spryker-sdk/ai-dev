@@ -23,7 +23,7 @@ function check(string $name, bool $ok): void
 /** @return array{0:int, 1:string, 2:string} exit, stdout, stderr */
 function run_rebuild(array $payload, string $gateScript, array $env = []): array
 {
-    $proc = proc_open([PHP_BINARY, HOOKS_DIR . '/guard-rebuild.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + ['PATH' => (string) getenv('PATH'), 'AIDEV_HOOK_GATE_SCRIPT' => $gateScript]);
+    $proc = proc_open([PHP_BINARY, HOOKS_DIR . '/guard-rebuild.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + ['PATH' => (string) getenv('PATH'), 'AIDEV_HOOK_TEST' => '1', 'AIDEV_HOOK_GATE_SCRIPT' => $gateScript]);
     fwrite($pipes[0], json_encode($payload));
     fclose($pipes[0]);
     $out = (string) stream_get_contents($pipes[1]);
@@ -287,6 +287,46 @@ check('copilot: a heredoc fed to bash → deny', $exit === 0 && (json_decode($ou
 check('claude: an echo of the command → not blocked', $exit === 0);
 [$exit] = run_rebuild($claude('docker/sdk up', $with), $tmp . '/no-such-gate.php');
 check('claude: no gate script → allowed, the log records it', $exit === 0 && str_contains((string) file_get_contents($with . '/.ai-dev/hooks.log'), 'the gate did not run'));
+// hooks.log: a symlinked log or .ai-dev is not written through
+@mkdir($tmp . '/symlog/.ai-dev', 0777, true);
+file_put_contents($tmp . '/symlog/.ai-dev/gate-baseline.json', '{}');
+symlink($tmp . '/symlog-target.txt', $tmp . '/symlog/.ai-dev/hooks.log');
+@mkdir($tmp . '/symdir-real', 0777, true);
+@mkdir($tmp . '/symdir', 0777, true);
+file_put_contents($tmp . '/symdir-real/gate-baseline.json', '{}');
+symlink($tmp . '/symdir-real', $tmp . '/symdir/.ai-dev');
+[$exit] = run_rebuild($claude('docker/sdk up', $tmp . '/symlog'), $tmp . '/no-such-gate.php');
+[$exit2] = run_rebuild($claude('docker/sdk up', $tmp . '/symdir'), $tmp . '/no-such-gate.php');
+check('a symlinked .ai-dev/hooks.log or .ai-dev → allowed, nothing written through the link', $exit === 0 && $exit2 === 0 && !file_exists($tmp . '/symlog-target.txt') && !file_exists($tmp . '/symdir-real/hooks.log'));
+
+// the gate script: AIDEV_HOOK_GATE_SCRIPT counts only with AIDEV_HOOK_TEST=1; validate.php next to the hook comes first
+putenv('AIDEV_HOOK_TEST');
+putenv('AIDEV_HOOK_GATE_SCRIPT=' . $tmp . '/gate-fail.php');
+check('AIDEV_HOOK_GATE_SCRIPT without AIDEV_HOOK_TEST=1 → ignored, the plugin validate.php is used', rebuild_gate_script($tmp . '/nobase') === realpath(HOOKS_DIR . '/../skills/spryker-import-tools/scripts/validate.php'));
+putenv('AIDEV_HOOK_TEST=1');
+check('AIDEV_HOOK_GATE_SCRIPT with AIDEV_HOOK_TEST=1 → used', rebuild_gate_script($tmp . '/nobase') === $tmp . '/gate-fail.php');
+putenv('AIDEV_HOOK_TEST');
+putenv('AIDEV_HOOK_GATE_SCRIPT');
+$setupHooks = $tmp . '/setup/.claude/hooks/spryker-ai-dev-sdk';
+$setupSkill = $tmp . '/setup/.claude/skills/spryker-import-tools/scripts';
+$otherSkill = $tmp . '/other/.claude/skills/spryker-import-tools/scripts';
+@mkdir($setupHooks, 0777, true);
+@mkdir($setupSkill, 0777, true);
+@mkdir($otherSkill, 0777, true);
+@mkdir($tmp . '/other/.ai-dev', 0777, true);
+file_put_contents($tmp . '/other/.ai-dev/gate-baseline.json', '{}');
+copy(HOOKS_DIR . '/guard-rebuild.php', $setupHooks . '/guard-rebuild.php');
+copy(HOOKS_DIR . '/lib.php', $setupHooks . '/lib.php');
+copy($tmp . '/gate-fail.php', $setupSkill . '/validate.php');
+copy($tmp . '/gate-ok.php', $otherSkill . '/validate.php');
+$proc = proc_open([PHP_BINARY, $setupHooks . '/guard-rebuild.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => (string) getenv('PATH'), 'AIDEV_HOOK_GATE_SCRIPT' => $tmp . '/gate-ok.php']);
+fwrite($pipes[0], (string) json_encode($claude('cd ' . $tmp . '/other && docker/sdk up', $tmp . '/setup')));
+fclose($pipes[0]);
+stream_get_contents($pipes[1]);
+$setupErr = (string) stream_get_contents($pipes[2]);
+$setupExit = proc_close($proc);
+check('setup install: validate.php next to the hook file is used, not the one of the checkout in the command, and AIDEV_HOOK_GATE_SCRIPT alone is ignored', $setupExit === 2 && str_contains($setupErr, realpath($setupSkill) . '/validate.php gate'));
+
 [$exit, $out] = run_rebuild($claude('docker/sdk up', $tmp . '/without'), $tmp . '/gate-fail.php');
 check('no gate baseline in the project → no opinion', $exit === 0 && $out === '');
 [$exit, $out] = run_rebuild($claude('docker/sdk console cache:clear', $with), $tmp . '/gate-fail.php');
@@ -318,7 +358,7 @@ check('the setup install text and hooks/README.md copy the same files', str_cont
 
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $e) {
-    $e->isDir() ? @rmdir($e->getPathname()) : @unlink($e->getPathname());
+    $e->isDir() && !$e->isLink() ? @rmdir($e->getPathname()) : @unlink($e->getPathname());
 }
 @rmdir($tmp);
 echo "\n{$count} checks, {$failures} failed\n";

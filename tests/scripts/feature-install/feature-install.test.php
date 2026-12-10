@@ -434,6 +434,10 @@ check('redis keys are counted per prefix, ids ignored', $redisA === ['kv:product
 check('redis and search schema: equal dumps give no difference', ds_compare(['redis' => $redisA, 'searchSchema' => $schemaA], ['redis' => $redisB, 'searchSchema' => $schemaA]) === []);
 $schemaDiff = ds_compare(['redis' => $redisA, 'searchSchema' => $schemaA], ['redis' => $redisC, 'searchSchema' => $schemaB]);
 check('redis key loss and a changed mapping are named', count($schemaDiff) === 2 && str_contains(implode("\n", $schemaDiff), 'kv:product_abstract: 2 vs 1') && str_contains(implode("\n", $schemaDiff), 'search index idx mappings/settings'));
+$schemaFailed = ds_dump_search_schema($envSearch, ['idx'], static fn (string $url): ?string => str_contains($url, '_mapping') ? null : '{"idx":{"settings":{}}}');
+check('search schema: a failed _mapping fetch gives no hash', $schemaFailed === ['idx' => null]);
+$schemaUnread = ds_compare(['searchSchema' => $schemaFailed], ['searchSchema' => $schemaFailed]);
+check('search schema: unread in both dumps is not compared, never equal', count($schemaUnread) === 1 && str_contains($schemaUnread[0], 'not read in the first dump and the second dump'));
 
 // a changed glossary key and a changed relation (fk) are differences; the same relation under other ids is not
 $relDb = static function (string $file, string $key, int $categoryId, int $categoryKeyOffset = 0): void {

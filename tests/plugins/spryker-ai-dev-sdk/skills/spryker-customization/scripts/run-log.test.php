@@ -382,7 +382,7 @@ check('report: rows come from the AC ids found', str_contains($out, '| 3 |') && 
 $sec = project('d-secrets');
 $sr = 'spryker-customization/sec';
 rl($sec, ['init', $sr, '--title', 't']);
-foreach (['SPRYKER_DB_PASSWORD=Hunter2xyz', 'password: Hunter2xyz', 'mysql -uroot -pHunter2xyz', 'PGPASSWORD=Hunter2xyz psql', 'X-Api-Key: Hunter2xyz', 'curl -u admin:Hunter2xyz http://x', 'run --password Hunter2xyz', '{"db_password": "Hunter2xyz"}'] as $secret) {
+foreach (['SPRYKER_DB_PASSWORD=Hunter2xyz', 'password: Hunter2xyz', 'mysql -uroot -pHunter2xyz', 'PGPASSWORD=Hunter2xyz psql', 'X-Api-Key: Hunter2xyz', 'curl -u admin:Hunter2xyz http://x', 'run --password Hunter2xyz', '{"db_password": "Hunter2xyz"}', 'clone https://deploy:Hunter2xyz@x@git.example.com/shop.git'] as $secret) {
     [, $out] = rl($sec, ['note', $sr, $secret]);
     check("secret masked: $secret", !str_contains($out, 'Hunter2xyz') && !str_contains(implode("\n", logLines($sec, $sr)), 'Hunter2xyz'));
 }
@@ -392,6 +392,7 @@ check('secret masked in decisions.md', !str_contains(decisions($sec, $sr), 'Hunt
 check('an unknown option is not echoed with its value', !str_contains($out, 'Hunter2xyz'));
 [, $out] = rl($sec, ['note', $sr, 'mkdir -p src/Pyz']);
 check('mkdir -p is no password', str_contains(implode("\n", logLines($sec, $sr)), 'mkdir -p src/Pyz'));
+check('a URL password with `@`: the host stays', rl_clean('https://deploy:p@ss@git.example.com/shop.git')[0] === 'https://***@git.example.com/shop.git');
 
 // a symlinked .ai-dev outside the project
 $sym = project('d-sym');

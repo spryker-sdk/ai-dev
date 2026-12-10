@@ -20,7 +20,8 @@
  * `id_category_node` (the name without `_`), `fk_resource_page` to `id_cms_page` (the one id column
  * that ends with the name). A cycle of relations is keyed by the row content, in any row order. Per
  * search index: the document count and a hash of the mappings and settings (creation date, uuid,
- * version and name left out). Per key-value storage (Redis): the number of keys for each key prefix
+ * version and name left out); an index whose mappings or settings are not read has no hash, and
+ * --compare names it as not compared (exit 1, never EQUAL). Per key-value storage (Redis): the number of keys for each key prefix
  * (the first two segments, so the ids in the keys do not matter); SPRYKER_KEY_VALUE_STORE_HOST,
  * SPRYKER_KEY_VALUE_STORE_PORT and SPRYKER_KEY_VALUE_STORE_PASSWORD, left out when the host is not
  * set. The script only reads: SCAN, GET of index metadata. Tables that hold runtime state, not data (sessions, locks, queue
@@ -302,7 +303,7 @@ function ds_dump_search(array $env, ?callable $get = null): ?array
  *
  * @param (callable(string): ?string)|null $get
  *
- * @return array<string, string> index => hash
+ * @return array<string, string|null> index => hash; null when its mappings or settings could not be read
  */
 function ds_dump_search_schema(array $env, array $indexNames, ?callable $get = null): array
 {
@@ -314,10 +315,15 @@ function ds_dump_search_schema(array $env, array $indexNames, ?callable $get = n
         $parts = [];
         foreach (['_mapping', '_settings'] as $part) {
             $decoded = json_decode((string)$get($base . rawurlencode($index) . '/' . $part), true);
-            $body = is_array($decoded) ? (reset($decoded) ?: []) : [];
+            $body = is_array($decoded) ? reset($decoded) : null;
+            if (!is_array($body)) {
+                $parts = null;
+
+                break;
+            }
             $parts[$part] = ds_strip_keys($body, $drop);
         }
-        $result[$index] = md5((string)json_encode($parts));
+        $result[$index] = $parts === null ? null : md5((string)json_encode($parts));
     }
     ksort($result);
 
@@ -475,7 +481,14 @@ function ds_compare(array $a, array $b): array
         foreach ($names as $name) {
             $left = $a[$section][$name] ?? null;
             $right = $b[$section][$name] ?? null;
-            if ($left !== $right) {
+            // A schema hash that is null was not read: the index cannot be compared, also when both are null.
+            $unread = array_filter([
+                'the first dump' => array_key_exists($name, $a[$section] ?? []) && $left === null,
+                'the second dump' => array_key_exists($name, $b[$section] ?? []) && $right === null,
+            ]);
+            if ($unread !== []) {
+                $differences[] = sprintf('search index %s mappings/settings: not read in %s, not compared', $name, implode(' and ', array_keys($unread)));
+            } elseif ($left !== $right) {
                 $differences[] = sprintf($format, $name, $left ?? 'none', $right ?? 'none');
             }
         }
@@ -608,6 +621,10 @@ function ds_main(array $argv): int
     fwrite(STDOUT, sprintf("%s: %d tables, %d search indices, %d key prefixes -> %s\n", $label, count($dump['tables']), count($dump['search']), count($dump['redis']), $file));
     if ($skipped !== []) {
         fwrite(STDOUT, sprintf("not compared (no table has the id column): %s\n", implode(', ', $skipped)));
+    }
+    $unreadSchemas = array_keys(array_filter($dump['searchSchema'], static fn (?string $hash): bool => $hash === null));
+    if ($unreadSchemas !== []) {
+        fwrite(STDOUT, sprintf("not compared (mappings/settings not read): %s\n", implode(', ', $unreadSchemas)));
     }
 
     return 0;

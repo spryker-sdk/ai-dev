@@ -1363,6 +1363,13 @@ check('CLI importer-hazard: the working tree equals HEAD → exit 0', $ihc === 0
 file_put_contents($base . '/data/import/cms_block.csv', "block_key,block_name,template_path,active\nb1,One,@Cms/other.twig,1\n");
 [$ih2, $ih2c] = $cli('importer-hazard h/data/import/local/full.yml --base h');
 check('CLI importer-hazard: a changed template against git HEAD → exit 1', $ih2c === 1 && $ih2['findingCount'] === 1);
+// the project is a subfolder of the git repository
+$w('hs/proj/data/import/local/full.yml', "data_import:\n  version: 1\n  actions:\n    - data_entity: cms-block\n      source: data/import/cms_block.csv\n");
+$w('hs/proj/data/import/cms_block.csv', "block_key,block_name,template_path,active\nb1,One,@Cms/old.twig,1\n");
+exec('cd ' . escapeshellarg($b3 . '/hs') . ' && git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -q -m a');
+$w('hs/proj/data/import/cms_block.csv', "block_key,block_name,template_path,active\nb1,One,@Cms/other.twig,1\n");
+[$ihs, $ihsc] = $cli('importer-hazard hs/proj/data/import/local/full.yml --base hs/proj');
+check('CLI importer-hazard: a project below the repository top → the changed template is found (exit 1)', $ihsc === 1 && ($ihs['findingCount'] ?? 0) === 1);
 
 $w('pr/labels.csv', "name,is_active\nNew,1\nSale,1\n");
 $w('pr/label_store.csv', "name,store_name\nNew,DE\nOld,DE\n");

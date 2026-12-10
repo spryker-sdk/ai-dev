@@ -171,7 +171,8 @@ function rl_clean(string $text): array
     $name = '[A-Za-z0-9_.-]*(?:password|passwd|pwd|pass|token|secret|api[_-]?key|_key|cookie|phpsessid|session[_-]?id|auth)';
     $value = '("[^"]*"|\'[^\']*\'|[^\s"\',;&]+)';
     $patterns = [
-        '#\b([a-z][a-z0-9+.-]*://)[^/\s@]+@#i' => '$1***@',
+        // URL credentials up to the last `@` before the path: a password can hold `@`.
+        '#\b([a-z][a-z0-9+.-]*://)[^/\s]+@#i' => '$1***@',
         '/\b(gh[pousr]_|github_pat_|glpat-|xox[abprs]-|sk-)[A-Za-z0-9_-]{16,}/' => '***',
         // Authorization: <scheme> <token> (any scheme word), and a scheme word alone before a token.
         '/\b((?:proxy-)?authorization)(\s*[:=]\s*)([A-Za-z][A-Za-z0-9_-]*)\s+(?!\*\*\*)(\S+)/i' => '$1$2$3 ***',
