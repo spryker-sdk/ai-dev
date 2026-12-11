@@ -45,6 +45,14 @@
  * is allowed (the check of `verdict.php --expect`). .ai-dev/evidence and .ai-dev/run.log
  * must not be symlinks. An absolute --state inside the project is read as its relative path.
  *
+ * Rehearsal verdicts: .ai-dev/rehearsal-verifier-report.md (the first walk), then
+ * .ai-dev/rehearsal-rewalk-report.md (the re-walk after a fix batch); a re-walk verdict wins, any other
+ * verdict is kept ("not re-walked"). The fix log .ai-dev/rehearsal-fixes.md has one line per fix:
+ * `FIX <beat id>[, <beat id>…]: <what changed>` (`FIX none: …` for a fix that touches no beat). A kept
+ * verdict is refused when its report is older than the last rebuild log; a beat the fix log names needs
+ * its verdict from a re-walk report written after the fix log; a file under src/, config/, data/,
+ * frontend/ or public/ that changed after the oldest report in use needs a fix log written after it.
+ *
  * Exit codes: 0 done, already done, or recorded; 1 a check failed (the row is in-progress), or resume
  * found no confirmed answer set; 2 usage, no state file, no such row, a skipped row, or validate.php not
  * found.
@@ -69,6 +77,10 @@ const WS_VERIFIER_REPORT = '.ai-dev/verifier-report.md';
 const WS_DESIGN_ACCEPTANCE = '.ai-dev/design-acceptance.md';
 const WS_REHEARSAL = '.ai-dev/rehearsal.md';
 const WS_REHEARSAL_REPORT = '.ai-dev/rehearsal-verifier-report.md';
+const WS_REWALK_REPORT = '.ai-dev/rehearsal-rewalk-report.md';
+const WS_FIX_LOG = '.ai-dev/rehearsal-fixes.md';
+/** A working-tree file whose change can touch a beat's pages or data. */
+const WS_BEAT_CHANGE_PATTERN = '#^(src|config|data|frontend|public)/#';
 const WS_DEMO_PREP = '.ai-dev/demo-prep.md';
 const WS_HANDOVER = ['.ai-dev/demo-handover-report.html', '.ai-dev/demo-handover-report.md'];
 const WS_REBUILD_LOGS = ['.ai-dev/boot.log', '.ai-dev/reset.log'];
@@ -118,6 +130,13 @@ done      In this order: runs validate.php gate (define-stores, demo-run-sheet) 
           line in Markdown, indented or not in upper case (`**VERDICT 2: FAIL**`), are findings.
           rehearsal: one beat row per `### <id>` of `## Needs` in .ai-dev/demo-prep.md (no needs
           list is a finding), each result pass, gap: <text> or blocked: <text>, each with its verdict.
+          The verdicts: .ai-dev/rehearsal-verifier-report.md, then .ai-dev/rehearsal-rewalk-report.md
+          (a re-walk verdict wins; the others are kept, "not re-walked"). The fix log
+          .ai-dev/rehearsal-fixes.md has one line per fix: `FIX <beat id>[, <beat id>…]: <what
+          changed>` or `FIX none: <what changed>`. Refused: a kept verdict from a report older than
+          the last rebuild log; a beat the fix log names without a verdict in a re-walk report
+          written after the fix log; a file under src/, config/, data/, frontend/ or public/ changed
+          after the oldest report in use and after the fix log.
           A `skipped` row is refused (exit 2); a `done` row is left as it is (exit 0). Both write
           nothing; `start` reopens a step.
 start     The row becomes `in-progress`; appends `| START run_mode=<mode>` to run.log.
@@ -445,6 +464,16 @@ function ws_last_rebuild(string $root): int
  */
 function ws_frontend_changes(string $root): ?array
 {
+    return ws_changed_files($root, WS_FRONTEND_PATTERN);
+}
+
+/**
+ * The working-tree files git reports as changed or new (not deleted) whose path matches $pattern.
+ *
+ * @return list<string>|null null when git cannot tell
+ */
+function ws_changed_files(string $root, string $pattern): ?array
+{
     [$exit, $output] = ws_run(['git', 'status', '--porcelain', '--untracked-files=all'], $root);
     if ($exit !== 0) {
         return null;
@@ -457,7 +486,7 @@ function ws_frontend_changes(string $root): ?array
         $path = substr($line, 3);
         $path = str_contains($path, ' -> ') ? substr($path, strrpos($path, ' -> ') + 4) : $path;
         $path = trim($path, '"');
-        if (preg_match(WS_FRONTEND_PATTERN, $path) === 1) {
+        if (preg_match($pattern, $path) === 1) {
             $files[] = $path;
         }
     }
@@ -590,14 +619,103 @@ function ws_rehearsal_checks(string $root): array
         $summary .= '; older than the last rebuild';
     }
     $lines[] = WS_REHEARSAL . ": {$summary}";
-    $report = $root . '/' . WS_REHEARSAL_REPORT;
-    if ($rebuild > 0 && is_file($report) && (int) filemtime($report) < $rebuild) {
-        $left[] = WS_REHEARSAL_REPORT . ' older than the last rebuild (run the verifier again)';
-        $lines[] = WS_REHEARSAL_REPORT . ': older than the last rebuild log';
-    }
-    $left = array_merge($left, ws_beat_problems($root, $text), ws_verdict_problems($root, $text));
+    $merged = ws_rehearsal_verdicts($root);
+    $lines = array_merge($lines, $merged['lines']);
+    $left = array_merge($left, ws_beat_problems($root, $text), ws_verdict_problems($merged, $text));
 
     return ['lines' => $lines, 'left' => $left, 'beats' => $beats];
+}
+
+/**
+ * The verdicts of the rehearsal: the first-walk report, then the re-walk report. A re-walk verdict wins;
+ * every other verdict is kept ("not re-walked"). A kept verdict is refused when its report is older than
+ * the last rebuild log, or when a change after it touches its beat: a beat the fix log names needs its
+ * verdict from a re-walk report written after the fix log, and a changed project file newer than the
+ * oldest report in use needs a fix log written after that file.
+ *
+ * @return array{verdicts: array<string, array{0: string, 1: string}>, problems: list<string>, lines: list<string>}
+ */
+function ws_rehearsal_verdicts(string $root): array
+{
+    $verdicts = [];
+    $from = [];
+    $problems = [];
+    $lines = [];
+    $mtimes = [];
+    foreach ([WS_REHEARSAL_REPORT, WS_REWALK_REPORT] as $file) {
+        if (!is_file($root . '/' . $file)) {
+            continue;
+        }
+        $mtimes[$file] = (int) filemtime($root . '/' . $file);
+        $read = ws_verdicts((string) file_get_contents($root . '/' . $file), $file);
+        $problems = array_merge($problems, $read['problems']);
+        foreach ($read['verdicts'] as $id => $verdict) {
+            $verdicts[(string) $id] = $verdict;
+            $from[(string) $id] = $file;
+        }
+    }
+    if (isset($mtimes[WS_REHEARSAL_REPORT], $mtimes[WS_REWALK_REPORT]) && $mtimes[WS_REWALK_REPORT] < $mtimes[WS_REHEARSAL_REPORT]) {
+        $problems[] = WS_REWALK_REPORT . ' older than ' . WS_REHEARSAL_REPORT . ' (a re-walk comes after the first walk: walk the beats again or remove the old re-walk report)';
+    }
+    $rebuild = ws_last_rebuild($root);
+    foreach ($mtimes as $file => $mtime) {
+        $ids = array_map('strval', array_keys($from, $file, true));
+        if ($rebuild > 0 && $mtime < $rebuild && $ids !== []) {
+            $problems[] = "{$file} older than the last rebuild: its verdicts for " . implode(', ', array_slice($ids, 0, 8)) . ' are out of date (walk these beats again)';
+            $lines[] = "{$file}: older than the last rebuild log";
+        }
+    }
+
+    $needs = ws_needs_ids($root);
+    $fixTime = 0;
+    $fixed = [];
+    if (is_file($root . '/' . WS_FIX_LOG)) {
+        $fixTime = (int) filemtime($root . '/' . WS_FIX_LOG);
+        foreach (preg_split('/\R/', (string) file_get_contents($root . '/' . WS_FIX_LOG)) ?: [] as $line) {
+            if (!preg_match('/^\W*FIX\b/', $line)) {
+                continue;
+            }
+            if (!preg_match('/^FIX[ \t]+([^:]+?)[ \t]*:[ \t]*\S/', $line, $m)) {
+                $problems[] = WS_FIX_LOG . ': `' . mb_strimwidth(trim($line), 0, 50, '…') . '` is not `FIX <beat id>[, <beat id>…]: <what changed>`';
+                continue;
+            }
+            $ids = preg_split('/[\s,]+/', trim($m[1]), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            foreach ($ids === ['none'] ? [] : $ids as $id) {
+                if ($needs !== null && !in_array($id, $needs, true)) {
+                    $problems[] = WS_FIX_LOG . ": beat {$id} is not in the needs list";
+                }
+                $fixed[] = $id;
+            }
+        }
+        $fixed = array_values(array_unique($fixed));
+        $lines[] = WS_FIX_LOG . ': beats ' . ($fixed === [] ? 'none' : implode(', ', $fixed));
+    }
+    $rewalkTime = $mtimes[WS_REWALK_REPORT] ?? -1;
+    $notRewalked = array_values(array_filter($fixed, static fn (string $id): bool => ($from[$id] ?? null) !== WS_REWALK_REPORT || $rewalkTime < $fixTime));
+    if ($notRewalked !== []) {
+        $problems[] = 'beat ' . implode(', ', $notRewalked) . ': named in ' . WS_FIX_LOG . ', but no verdict in a ' . WS_REWALK_REPORT . ' written after the fix log (walk these beats again)';
+    }
+
+    $used = array_values(array_unique($from));
+    if ($used !== []) {
+        $oldest = min(array_map(static fn (string $file): int => $mtimes[$file], $used));
+        $newer = [];
+        foreach (ws_changed_files($root, WS_BEAT_CHANGE_PATTERN) ?? [] as $file) {
+            $mtime = is_file($root . '/' . $file) ? (int) filemtime($root . '/' . $file) : 0;
+            if ($mtime > $oldest && $mtime > $fixTime) {
+                $newer[] = $file;
+            }
+        }
+        if ($newer !== []) {
+            $problems[] = count($newer) . ' project file(s) changed after the verifier report and after the fix log (e.g. ' . $newer[0] . '): add `FIX <beat ids>: <what changed>` to ' . WS_FIX_LOG . ', then walk those beats again';
+        }
+        $rewalked = array_map('strval', array_keys($from, WS_REWALK_REPORT, true));
+        $kept = array_map('strval', array_keys($from, WS_REHEARSAL_REPORT, true));
+        $covered = $needs === null ? count($verdicts) . ' beat(s)' : count(array_intersect($needs, array_map('strval', array_keys($verdicts)))) . ' of ' . count($needs) . ' need(s)';
+        $lines[] = 'verdicts: ' . $covered . ($rewalked === [] ? '' : '; re-walked: ' . implode(', ', $rewalked) . '; not re-walked: ' . ($kept === [] ? 'none' : implode(', ', $kept)));
+    }
+
+    return ['verdicts' => $verdicts, 'problems' => array_values(array_unique($problems)), 'lines' => $lines];
 }
 
 /**
@@ -727,15 +845,16 @@ function ws_beat_problems(string $root, string $rehearsal): array
 
 /**
  * Each beat result comes from a verifier verdict. The verifier reports a beat as `VERDICT <beat id>: PASS|FAIL|BLOCKED`
- * in WS_REHEARSAL_REPORT (the format and parser of verdict.php). A `pass` needs PASS; a `gap:` or `blocked:` beat needs
- * FAIL or BLOCKED as its evidence; a `pending` beat is reported by the pending check.
+ * in WS_REHEARSAL_REPORT or WS_REWALK_REPORT (the format and parser of verdict.php; ws_rehearsal_verdicts() merges
+ * them). A `pass` needs PASS; a `gap:` or `blocked:` beat needs FAIL or BLOCKED as its evidence; a `pending` beat is
+ * reported by the pending check.
  *
+ * @param array{verdicts: array<string, array{0: string, 1: string}>, problems: list<string>} $merged
  * @return list<string>
  */
-function ws_verdict_problems(string $root, string $rehearsal): array
+function ws_verdict_problems(array $merged, string $rehearsal): array
 {
-    $path = $root . '/' . WS_REHEARSAL_REPORT;
-    ['verdicts' => $verdicts, 'problems' => $lineProblems] = is_file($path) ? ws_verdicts((string) file_get_contents($path), WS_REHEARSAL_REPORT) : ['verdicts' => [], 'problems' => []];
+    ['verdicts' => $verdicts, 'problems' => $lineProblems] = $merged;
     $problems = [];
     if ($verdicts === []) {
         $problems[] = WS_REHEARSAL_REPORT . ' has no `VERDICT <beat id>: PASS, FAIL or BLOCKED` line (spryker-verifier runs every beat)';

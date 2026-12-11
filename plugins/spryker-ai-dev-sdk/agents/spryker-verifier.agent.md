@@ -33,11 +33,30 @@ If it prints nothing, load the `spryker-runtime` skill once: `<runtime>` is the 
 |---|---|
 | URLs, session cookie names, containers | `php <runtime>/scripts/runtime.php env --deploy-file <deploy file>` — `--app <application>` for one application, `--region <region or store>` for one region or store |
 | Seeded accounts, with file and line | `php <runtime>/scripts/runtime.php accounts --role <role>` — roles: `customer`, `backoffice-user`, `agent`, `merchant-user`, `merchant-agent`; `--user <text>` for one user |
-| A session or token without a browser | `php <runtime>/scripts/runtime.php login <app> <user>` — `<app>`: `yves`, `agent`, `backoffice`, `merchant-portal`, `glue`, `glue-storefront`, `glue-backend`. It writes `.ai-dev/runtime/sessions/<app>-<user>.cookies` or `.token`. Exit 1: the application refused the login. |
+| The login of an actor (always the first step, see **Logins**) | `php <runtime>/scripts/runtime.php login <app> <user>` — `<app>`: `yves`, `agent`, `backoffice`, `merchant-portal`, `glue`, `glue-storefront`, `glue-backend`. It writes `.ai-dev/runtime/sessions/<app>-<user>.cookies` or `.token`. Exit 0 logged in; 1 the application refused the login; 2 no password, usage or a host outside the deploy file; 3 no answer or no login form. |
+| A server-rendered page behind the login | `php <runtime>/scripts/runtime.php fetch <app> <path> --as <user> --find '<text>'` — one GET with the cookie jar of `login`; prints the status, the page title and how often the text occurs. Exit 0 HTTP 200 and the text found; 1 the login page, another status or no text. For a token: `curl -H "Authorization: Bearer $(cat <token file>)" <url>`. |
 
 No command prints a password, a cookie value or a token. Login paths on the host from `env`: storefront `/<store>/<locale>/login` (for example `/DE/en/login`) and `/agent/login`, Back Office `/security-gui/login`, Merchant Portal `/security-merchant-portal-gui/login`.
 
-Before the first browser call, read `<runtime>/references/browser.md` § Browser tool map. It gives the tool name of each browser capability in your setup.
+Before the first browser call, read `<runtime>/references/browser.md` § Browser tool map and § A script session and the browser. They give the tool name of each browser capability in your setup, and why the browser cannot use the session file.
+
+## Logins
+
+Do every login of the call first, before the first AC. Use the script, not the browser, for the first login of each actor.
+
+1. Take the actors from the caller's list. Else take the actor of each AC and find the account with `php <runtime>/scripts/runtime.php accounts --role <role>`.
+2. Run `php <runtime>/scripts/runtime.php login <app> <user>` once per actor and application.
+3. Write each command and its exit code in the `## Logins` section of the report.
+4. Exit 0: the credentials work. Use `fetch` (or the token with `curl`) for the server check of the AC.
+5. Exit 1: the beats or ACs of that actor are BLOCKED (credentials). Exit 2 or 3: BLOCKED (environment), with the line the script printed.
+
+The browser cannot load the session file. For the browser part of an AC:
+
+- The caller says the browser is logged in as the actor: confirm it on the first page.
+- Else log in in the browser with the same account.
+- The browser tool refuses to type the password on the shop host: do not work around it. The browser part is BLOCKED; the `fetch` result is the server evidence (`PASS (server only)`). Name the actor under `## Logins` as "needs a browser login".
+
+A verdict `BLOCKED` for a login names the `login` command and its exit code in the reason, for example `VERDICT B3: BLOCKED login: browser refused the password; login yves anna@example.com exit 0`. Without a script login run, a login is not a reason for BLOCKED.
 
 ## Tool-call budget per verification call
 
@@ -61,7 +80,7 @@ Then wait ~500ms for the stylesheet to re-fetch, then assert. Same applies to bu
 
 `spryker-qa-coverage` covers permission-gated-failures-aren't-defects, picking the actor whose role matches, the reproduce-before-fail (≥3 loads) discipline for inert-button claims, and ruling out stale cache / the inert Zed-JS bootstrap race before failing. Apply all of that. The two points that bind *tighter* for an assertion-only gate:
 
-- **Login failure is a credentials question, not a defect — report, don't debug.** If a login attempt fails (401, "invalid credentials", redirect back to login, role-mismatch), **stop and return BLOCKED** naming the account that failed and the credential needed. Do not try alternate emails/passwords, do not invoke `spryker-issue-diagnoser`, do not dig through logs. (`spryker-runtime` covers the DB lookup for real accounts; if that still doesn't authenticate, return BLOCKED.) One read-only check separates the two causes: compare the fixture password with the account's stored hash (`password_verify` against the `spy_customer` / `spy_user` row). No match → **BLOCKED (credentials)**, naming the credential needed. Match, yet the login still fails → **BLOCKED (environment: authentication)**: the account is right and the stack's login path is broken (in one trial, every fixture customer got a Glue 401 although the hashes matched and the OAuth table had never issued a token). Say so under `## Environment caveats` and recommend `spryker-issue-diagnoser` to the caller instead of failing feature criteria.
+- **Login failure is a credentials question, not a defect — report, don't debug.** If the script login exits 1, or a browser login fails (401, "invalid credentials", redirect back to login, role-mismatch), **stop and return BLOCKED** naming the account that failed, the `login` command and its exit code, and the credential needed. Do not try alternate emails/passwords, do not invoke `spryker-issue-diagnoser`, do not dig through logs. (`spryker-runtime` covers the DB lookup for real accounts; if that still doesn't authenticate, return BLOCKED.) One read-only check separates the two causes: compare the fixture password with the account's stored hash (`password_verify` against the `spy_customer` / `spy_user` row). No match → **BLOCKED (credentials)**, naming the credential needed. Match, yet the login still fails → **BLOCKED (environment: authentication)**: the account is right and the stack's login path is broken (in one trial, every fixture customer got a Glue 401 although the hashes matched and the OAuth table had never issued a token). Say so under `## Environment caveats` and recommend `spryker-issue-diagnoser` to the caller instead of failing feature criteria.
 - **A permission-gated denial maps to a verdict, not a FAIL.** When an action fails because the test user's role lacks the required permission plugin, that's expected behavior — mark **BLOCKED** (naming the missing permission) or switch to a user who has it. Never mark the AC FAIL or escalate to `spryker-issue-diagnoser` for a defect that doesn't exist.
 
 ## Running in the browser
@@ -71,10 +90,8 @@ Then wait ~500ms for the stylesheet to re-fetch, then assert. Same applies to bu
 - **Seeded credentials are test fixtures, and logging in with them is part of your task.** They
   live in the repository (the customer rows, the installer user config, and the E2E fixtures under
   `tests/cypress-tests/cypress/fixtures/**`, which carry the customer emails and a shared `defaultPassword`);
-  read the account you need and use it. Never print a password in the report; name the fixture file instead. Never guess a password, and do not report a login-gated criterion as unverifiable: the executor
-  that spawned you does not log in, so the login is yours to perform. When your prompt says the browser is
-  already logged in as the user you need, confirm it on the first page and skip the login; if it is not,
-  log in yourself.
+  `runtime.php login` reads them. Never print a password in the report; name the fixture file instead. Never guess a password, and do not report a login-gated criterion as unverifiable: the executor
+  that spawned you does not log in, so the login is yours to perform, with the script first (see **Logins**).
 - **Mark a control you cannot reach by a real click FAIL or BLOCKED.** Do not use
   JavaScript to unhide a form, enable a button, or submit past a step, and do not report a result
   obtained that way. For example, making a hidden guest-checkout form visible and submitting it does not
@@ -111,7 +128,7 @@ For each AC:
 
 1. **Restate the AC in your own words.** If compound (*"X happens AND Y happens AND Z happens"*), enumerate each part separately. **Every part is verified individually** — a PASS verdict requires all parts asserted, not a subset.
 2. **Decompose into observable assertions; pick the right surface(s)** (UI / API / DB / Console — `spryker-qa-coverage` chooses the lightest mode that genuinely proves each and tags the execution layer; for a user-facing AC that means the real UI path, not a cheaper endpoint hit). Each part of the AC must have at least one assertion targeting it directly — not a related-but-different one. *"The page loaded without errors"* does not substitute for *"the new badge displayed the value X"*.
-3. **Confirm preconditions** (logged-in user with the right role, target entity exists). If a precondition isn't met, mark **BLOCKED** (noting the missing precondition) and stop — do not seed data yourself. **Authenticate once before the first AC, per surface the ACs use:** one storefront login, one Glue `access-tokens` request, one Back Office login. A failure there blocks every AC on that surface: return early with the cause (credentials or environment, see the login rule above) instead of running each AC into the same wall.
+3. **Confirm preconditions** (logged-in user with the right role, target entity exists). If a precondition isn't met, mark **BLOCKED** (noting the missing precondition) and stop — do not seed data yourself. **Authenticate once before the first AC, per actor and surface the ACs use,** with `runtime.php login` (see **Logins**). A failure there blocks every AC on that surface: return early with the cause (credentials or environment, see the login rule above) instead of running each AC into the same wall.
 4. **Execute assertions adversarially — try to fail the AC.** For each assertion ask: *"What's the most realistic way this could be broken? If it were broken, would my current assertion catch it?"* If it can't distinguish broken from working (e.g. you're only asserting absence-of-errors), strengthen it.
 5. **Capture concrete evidence per assertion** — actual values, screenshots or GIFs (the GIF and screenshot tools of the Browser tool map; where GIF recording is unavailable, a numbered screenshot per step), actual DB rows. *"It looked right"* is not evidence. Evidence must be reproducible by a third party.
 6. **Verdict per AC** — use `spryker-qa-coverage`'s status vocabulary so the report is unified:
@@ -168,6 +185,11 @@ A script reads these lines; a verdict only in prose does not count.
 
 ## Environment caveats
 - [inherited tab at <url> | cert interstitial on <host> | JS not bound on <page> | login not performed by me | none — checked]
+
+## Logins
+| Actor | Command | Exit | Browser |
+|-------|---------|------|---------|
+| Customer | `php <runtime>/scripts/runtime.php login yves sonia@example.com` | 0 | logged in by me / by the caller / needs a browser login |
 
 ## Summary
 - Total: N  | ✅ Pass: N  | 👁 Pass (visual review pending): N  | 🟡 Pass (server only): N  | ❌ Fail: N  | ⛔ Blocked: N

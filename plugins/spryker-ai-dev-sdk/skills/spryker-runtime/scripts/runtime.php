@@ -9,7 +9,17 @@
  *   php runtime.php accounts [--role <role>] [--user <text>] [--limit N]
  *   php runtime.php login <app> <user> [--deploy-file <file>] [--region <region or store>] [--host <host>]
  *                         [--path <login or token path>] [--insecure]
+ *   php runtime.php fetch <app> <path> --as <user> [--find <text>] [--deploy-file <file>] [--region <region or store>]
+ *                         [--host <host>] [--insecure]
  *   php runtime.php smoke [--app backoffice,backend-gateway] [--region <region or store>] [--deploy-file <file>] [--insecure]
+ *
+ * fetch: one GET of <path> on the <app> host with the cookie jar of `login <app> <user>` (yves, agent,
+ *   backoffice, merchant-portal). Read-only: no form, no POST. Redirects are followed as GET requests
+ *   to hosts of the deploy file only, at most 5. Prints one line: the status, the final path, the page
+ *   title, and with --find how often the text occurs in the page. The browser tools cannot load the
+ *   cookie jar, so this is the check of a server-rendered page behind a login. Exit 0 HTTP 200 (and
+ *   the --find text present), 1 the login page (the session is not valid), another status, or no
+ *   --find text, 2 usage, no session file, a path or a host outside the deploy file, 3 no answer.
  *
  * smoke: one GET to a route that needs no login on each named application (default backoffice,
  *   backend-gateway; routes: backoffice /security-gui/login, backend-gateway /health-check, yves /,
@@ -57,22 +67,21 @@ require_once __DIR__ . '/../../spryker-upgrade/scripts/bootstrap.php';
 
 const SR_STATE = '.ai-dev/runtime';
 const SR_HELP = <<<'HELP'
-Usage (from the project root; env, login, smoke take --deploy-file <file>, default deploy.dev.yml):
+Usage (from the project root; env, login, fetch, smoke take --deploy-file <file>, default deploy.dev.yml):
   php runtime.php env [--app <application>] [--region <region or store>]
   php runtime.php accounts [--role <role>] [--user <text>] [--limit N]
   php runtime.php login <app> <user> [--region <region or store>] [--host <host>] [--path <path>] [--insecure]
+  php runtime.php fetch <app> <path> --as <user> [--find <text>] [--region <region or store>] [--host <host>] [--insecure]
   php runtime.php smoke [--app backoffice,backend-gateway] [--region <region or store>] [--insecure]
 
-env       One line per application endpoint of the deploy file: store or region, URL, session
-          cookie, container; then the services and their containers.
-accounts  The seeded Back Office users, agents, merchant users and customers: one line per user,
-          with the file line and where the password is. --role: one role. --user: the names that
-          contain the text. --limit: lines per role (default 20, at most 200).
-login     <app>: yves, agent, backoffice, merchant-portal (cookie jar); glue, glue-storefront,
-          glue-backend (token). --region or --host: a host of the deploy file. --path: another login
-          or token path on that host, with one leading / (no host, no scheme).
-          --insecure: accept a self-signed certificate. The password comes from
-          SPRYKER_RUNTIME_PASSWORD, else from the project's files. Prints the session or token file.
+env       One line per application endpoint: store or region, URL, session cookie, container; then the services.
+accounts  The seeded Back Office users, agents, merchant users and customers, with the file line and where the
+          password is. --role: one role. --user: the names that contain the text. --limit: lines per role (default 20, at most 200).
+login     <app>: yves, agent, backoffice, merchant-portal (cookie jar); glue, glue-storefront, glue-backend (token).
+          --region or --host: a host of the deploy file. --path: another login or token path on that host (one leading /).
+          --insecure: accept a self-signed certificate. The password: SPRYKER_RUNTIME_PASSWORD, else the project's files.
+fetch     One GET of <path> with the cookie jar of `login <app> <user>` (yves, agent, backoffice, merchant-portal);
+          redirects to hosts of the deploy file only. Prints the status and the page title; --find: how often the text occurs.
 smoke     One GET without login per application; no redirects. Writes .ai-dev/runtime/smoke.json.
 No call prints a password, a cookie value, a token or a credential of the deploy file.
 
@@ -80,9 +89,10 @@ Exit codes:
   env, accounts  0; 2 usage, no deploy file or application, a deploy file the reader cannot parse.
   login          0 logged in; 1 the application refused the login (a credentials question); 2 usage,
                  no password, a host outside the deploy file; 3 no answer, no login form, HTTP 4xx/5xx.
+  fetch          0 HTTP 200 (and the --find text); 1 the login page (log in again), another status, no --find text;
+                 2 usage, no session file, a host outside the deploy file; 3 no answer.
   smoke          0 every status is 200; 1 another status or no answer; 2 usage, not the project
                  root, no deploy file, an application the deploy file does not name.
-
 HELP;
 const SR_PASSWORD_ENV = 'SPRYKER_RUNTIME_PASSWORD';
 const SR_DEFAULT_LIMIT = 20;
@@ -696,38 +706,138 @@ function sr_session_file(string $root, string $app, string $user, string $extens
         file_put_contents($root . '/' . SR_STATE . '/.gitignore', "*\n");
     }
 
-    return $dir . '/' . $app . '-' . trim((string)preg_replace('/[^a-z0-9]+/', '-', strtolower($user)), '-') . '.' . $extension;
+    return $root . '/' . sr_session_path($app, $user, $extension);
 }
 
-function sr_login(string $root, array $deploy, string $deployFile, string $app, string $user, ?string $region, ?string $host, ?string $path, bool $insecure): int
+/**
+ * The session or token file of `login <app> <user>`, relative to the project root.
+ */
+function sr_session_path(string $app, string $user, string $extension): string
 {
-    $login = SR_LOGINS[$app];
-    // The path goes after the endpoint URL: one leading slash keeps the host of the endpoint.
-    if ($path !== null && preg_match('#^/(?![/\\\\])[^\x00-\x20\x7f\\\\]*$#', $path) !== 1) {
-        fwrite(STDERR, sprintf("--path %s is not a path on the host: give an absolute path that starts with one /, without a host, a scheme or a space.\n", $path));
+    return SR_STATE . '/sessions/' . $app . '-' . trim((string)preg_replace('/[^a-z0-9]+/', '-', strtolower($user)), '-') . '.' . $extension;
+}
 
-        return 2;
-    }
+/**
+ * Is $path a path on the endpoint host? It goes after the endpoint URL: one leading slash keeps the
+ * host of the endpoint.
+ */
+function sr_is_host_path(string $path): bool
+{
+    return preg_match('#^/(?![/\\\\])[^\x00-\x20\x7f\\\\]*$#', $path) === 1;
+}
+
+/**
+ * The endpoint of $application (the primal one first), or why there is none.
+ *
+ * @return array<string, mixed>|string
+ */
+function sr_endpoint(array $deploy, string $deployFile, string $application, ?string $region, ?string $host): array|string
+{
     $endpoints = array_values(array_filter(
         df_applications($deploy),
-        static fn (array $row): bool => $row['application'] === $login['application']
+        static fn (array $row): bool => $row['application'] === $application
             && ($region === null || strcasecmp((string)$row['region'], $region) === 0 || strcasecmp((string)$row['store'], $region) === 0)
     ));
     if ($host !== null) {
         $endpoints = array_values(array_filter($endpoints, static fn (array $row): bool => strcasecmp($row['host'], $host) === 0 || strcasecmp($row['host'] . ':' . $row['port'], $host) === 0));
         if ($endpoints === []) {
-            fwrite(STDERR, sprintf("%s is not a %s host of %s: this script logs in only to hosts the deploy file names.\n", $host, $login['application'], $deployFile));
-
-            return 2;
+            return sprintf('%s is not a %s host of %s: this script sends requests only to hosts the deploy file names', $host, $application, $deployFile);
         }
     }
     if ($endpoints === []) {
-        fwrite(STDERR, sprintf("%s has no %s application%s.\n", $deployFile, $login['application'], $region === null ? '' : ' in ' . $region));
+        return sprintf('%s has no %s application%s', $deployFile, $application, $region === null ? '' : ' in ' . $region);
+    }
+    usort($endpoints, static fn (array $a, array $b): int => $b['primal'] <=> $a['primal']);
+
+    return $endpoints[0];
+}
+
+/**
+ * One GET of $path with the cookie jar that `login <app> <user>` wrote. Read-only: no form, no POST;
+ * redirects are followed as GET requests to hosts of the deploy file only.
+ */
+function sr_fetch(string $root, array $deploy, string $deployFile, string $app, string $user, string $path, ?string $find, ?string $region, ?string $host, bool $insecure): int
+{
+    $login = SR_LOGINS[$app];
+    if (!sr_is_host_path($path)) {
+        fwrite(STDERR, sprintf("%s is not a path on the host: give an absolute path that starts with one /, without a host, a scheme or a space.\n", $path));
 
         return 2;
     }
-    usort($endpoints, static fn (array $a, array $b): int => $b['primal'] <=> $a['primal']);
-    $endpoint = $endpoints[0];
+    $endpoint = sr_endpoint($deploy, $deployFile, $login['application'], $region, $host);
+    if (is_string($endpoint)) {
+        fwrite(STDERR, $endpoint . ".\n");
+
+        return 2;
+    }
+    $relogin = sprintf('php <runtime>/scripts/runtime.php login %s %s', $app, $user);
+    $jar = sr_session_path($app, $user, 'cookies');
+    if (!is_file($root . '/' . $jar)) {
+        fwrite(STDERR, sprintf("%s %s: no session file %s: log in first with %s.\n", $app, $user, $jar, $relogin));
+
+        return 2;
+    }
+    // curl writes the cookie jar back: the file and every folder on the way stay inside the project.
+    $unsafe = spryker_upgrade_outside_root($root, $root . '/' . $jar);
+    if ($unsafe !== null) {
+        fwrite(STDERR, $unsafe . ": refused; nothing requested.\n");
+
+        return 2;
+    }
+    $url = $endpoint['url'] . $path;
+    if (!sr_host_allowed($deploy, $url)) {
+        fwrite(STDERR, sprintf("%s is on %s, a host that %s does not name. Nothing was requested.\n", $path, sr_host_of($url), $deployFile));
+
+        return 2;
+    }
+    $settings = ['timeout' => 30, 'insecure' => $insecure, 'cookieJar' => $root . '/' . $jar];
+    $result = sr_follow($deploy, sr_request($url, null, null, $settings), $settings);
+    $final = $result['response'];
+    $label = sprintf('%s %s GET %s', $app, $user, $url);
+    if ($result['refused'] !== null) {
+        printf("%s: redirects to %s, a host that %s does not name. The script did not follow it.\n", $label, sr_host_of($result['refused']), $deployFile);
+
+        return 2;
+    }
+    if ($final['error'] !== null || $result['tooMany']) {
+        printf("%s: no answer: %s\n", $label, $final['error'] !== null ? 'the host did not answer (' . $final['error'] . ')' : sprintf('more than %d redirects', SR_MAX_REDIRECTS));
+
+        return 3;
+    }
+    $landed = (string)(parse_url($final['url'], PHP_URL_PATH) ?: '/');
+    if (bo_is_login_url($final['url'], $login['path']) && !bo_is_login_url($url, $login['path'])) {
+        printf("%s: landed on the login page %s (HTTP %d): the session is not valid. Log in again with %s.\n", $label, $landed, $final['status'], $relogin);
+
+        return 1;
+    }
+    $title = preg_match('#<title[^>]*>(.*?)</title>#is', $final['body'], $m) ? trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($m[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8'))) : '';
+    $count = $find === null ? null : substr_count($final['body'], $find);
+    printf(
+        "%s: HTTP %d on %s, title \"%s\"%s\n",
+        $label,
+        $final['status'],
+        $landed,
+        mb_substr($title, 0, 120),
+        $find === null ? '' : ($count > 0 ? sprintf('; "%s" found %d time(s)', $find, $count) : sprintf('; "%s" not found', $find))
+    );
+
+    return $final['status'] === 200 && $count !== 0 ? 0 : 1;
+}
+
+function sr_login(string $root, array $deploy, string $deployFile, string $app, string $user, ?string $region, ?string $host, ?string $path, bool $insecure): int
+{
+    $login = SR_LOGINS[$app];
+    if ($path !== null && !sr_is_host_path($path)) {
+        fwrite(STDERR, sprintf("--path %s is not a path on the host: give an absolute path that starts with one /, without a host, a scheme or a space.\n", $path));
+
+        return 2;
+    }
+    $endpoint = sr_endpoint($deploy, $deployFile, $login['application'], $region, $host);
+    if (is_string($endpoint)) {
+        fwrite(STDERR, $endpoint . ".\n");
+
+        return 2;
+    }
     [$password, $passwordSource] = sr_login_password($root, $user);
     if ($password === null) {
         fwrite(STDERR, "$app $user: not logged in: $passwordSource.\n");
@@ -857,7 +967,7 @@ function sr_main(array $argv): int
         }
         if (str_starts_with($args[$i], '--')) {
             $name = substr($args[$i], 2);
-            if (!in_array($name, ['deploy-file', 'app', 'region', 'role', 'user', 'limit', 'host', 'path'], true) || !isset($args[$i + 1])) {
+            if (!in_array($name, ['deploy-file', 'app', 'region', 'role', 'user', 'limit', 'host', 'path', 'as', 'find'], true) || !isset($args[$i + 1])) {
                 fwrite(STDERR, "Unknown option or missing value: {$args[$i]}\n");
 
                 return 2;
@@ -878,10 +988,13 @@ function sr_main(array $argv): int
 
         return sr_print_accounts($root, sr_accounts($root), $options['role'] ?? null, $options['user'] ?? null, (int)($options['limit'] ?? SR_DEFAULT_LIMIT));
     }
-    if (!in_array($mode, ['env', 'login', 'smoke'], true)) {
+    $sessionApps = implode('|', array_keys(array_filter(SR_LOGINS, static fn (array $l): bool => $l['kind'] === 'session')));
+    $fetchUsage = "php runtime.php fetch <{$sessionApps}> <path> --as <user> [--find <text>] [--deploy-file <file>] [--region <region>] [--host <host>] [--insecure]\n";
+    if (!in_array($mode, ['env', 'login', 'fetch', 'smoke'], true)) {
         fwrite(STDERR, "Usage: php runtime.php env [--deploy-file <file>] [--app <application>] [--region <region>]\n"
             . "       php runtime.php accounts [--role <role>] [--user <text>] [--limit N]\n"
             . "       php runtime.php login <" . implode('|', array_keys(SR_LOGINS)) . "> <user> [--deploy-file <file>] [--region <region>] [--host <host>] [--path <login or token path>] [--insecure]\n"
+            . '       ' . $fetchUsage
             . "       php runtime.php smoke [--app backoffice,backend-gateway] [--region <region>] [--deploy-file <file>] [--insecure]\n"
             . "       php runtime.php --help\n");
 
@@ -929,6 +1042,15 @@ function sr_main(array $argv): int
     }
     if ($mode === 'env') {
         return sr_print_env($deploy, $options['deploy-file'], $options['app'] ?? null, $options['region'] ?? null);
+    }
+    if ($mode === 'fetch') {
+        if (count($positional) !== 2 || !isset($options['as']) || (SR_LOGINS[$positional[0]]['kind'] ?? null) !== 'session') {
+            fwrite(STDERR, 'Usage: ' . $fetchUsage . "A token application (glue, glue-storefront, glue-backend): send the token file of login with curl.\n");
+
+            return 2;
+        }
+
+        return sr_fetch($root, $deploy, $options['deploy-file'], $positional[0], $options['as'], $positional[1], $options['find'] ?? null, $options['region'] ?? null, $options['host'] ?? null, isset($options['insecure']));
     }
     if (count($positional) !== 2 || !isset(SR_LOGINS[$positional[0]])) {
         fwrite(STDERR, 'Usage: php runtime.php login <' . implode('|', array_keys(SR_LOGINS)) . "> <user> [--region <region>] [--host <host>] [--path <login or token path>] [--insecure]\n");

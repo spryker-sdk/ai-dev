@@ -150,7 +150,13 @@ The presenter does not re-check anything in the report, so:
 - **Every login is exercised.** **Delegate the login runs to the `spryker-verifier` agent** rather
   than typing credentials in the main session — hand it the ACs ("persona P can log in, reach
   `<url>`, add `<sku>` to cart, and place the order"), let it return PASS / FAIL / BLOCKED with
-  evidence, and use its verdicts for the status. Treat a verifier FAIL as a hypothesis: cross-check
+  evidence, and use its verdicts for the status. Hand it the list of accounts with their
+  application. It logs each in with `php <skill-dir>/../spryker-runtime/scripts/runtime.php login <app> <user>`
+  first (accounts: `php <skill-dir>/../spryker-runtime/scripts/runtime.php accounts --role <role>`), and its
+  report names each command and exit code. Exit 0 proves the account; the browser cannot load that session
+  (`spryker-runtime/references/browser.md` § A script session and the browser). When the browser refuses
+  the password, ask the person once, before the verifier call, to log in as every account of the list.
+  A status "Not yet tested" for a login names the `login` command and its exit code. Treat a verifier FAIL as a hypothesis: cross-check
   it against the persisted state (`spy_sales_order`, `spy_quote`) before writing it down.
 - **Every facet is clicked** and confirmed to **change the result count**. A facet that leaves the
   count unchanged, or drops it to zero, is not listed as a working filter.
@@ -184,6 +190,18 @@ few sizes", "most filters".
 ## 6. Template
 
 Before you write the report file, in either format, read `references/template.md`: the Markdown form with invented values. The HTML form has the same content: [references/output-format.md](references/output-format.md).
+
+**Start the file with the skeleton.** After the rehearsal, run from the project root:
+
+```bash
+php <skill-dir>/scripts/handover-check.php skeleton
+```
+
+- It writes `.ai-dev/demo-handover-report.html` (`.md` when `handover_format: markdown`; `--out <file>` names another file). An existing file stays unless `--force`.
+- It writes the seven sections, the status legend and one demo point per beat of `.ai-dev/rehearsal.md`.
+- The status comes from the beat result and its verdict. The verdicts are in `.ai-dev/rehearsal-verifier-report.md` (the first walk) and `.ai-dev/rehearsal-rewalk-report.md` (the re-walk, when it exists). A re-walk verdict wins.
+- A need of `## Needs` in `.ai-dev/demo-prep.md` with no beat gets a marker row, and the output names it.
+- Everything else is a `<write: …>` marker. Replace each marker with a value read by § 1 and keep the point text as written. `handover-check.php` refuses a report with a marker.
 
 ## Verify & close
 

@@ -31,28 +31,53 @@ Stop for exactly the three hard-stops in `SKILL.md` §3, and end the turn **on**
 it applies: (a) a `⚠ ACTION NEEDED` prerequisite only the developer can do (a permission they must
 grant included); (b) an irrecoverable action outside the first-setup carve-out; (c) a step failure.
 
-## 2. Sub-agents inherit the work, not the discipline
+## 2. Sub-agents — what runs in one, one item each, and the brief
+
+This section applies in every run mode.
+
+**Delegate a step only when it is large and independent:** the catalogue, each small working version,
+the rehearsal walks, verification. Keep short steps in the main session: the store definition, the
+brand identity, a single fix, bookkeeping (the state file, the decision log, `wizard-step.php done`).
+
+**Give each sub-agent one item:**
+
+- one sub-agent per small working version;
+- one sub-agent per group of related defects: defects on the same page or in the same module;
+- a large catalogue split by its stages, one sub-agent each: the harvest conversion, the catalogue
+  import files, the content.
+
+**Prefer the named agent type over `general-purpose` where one exists:** `spryker-verifier` for
+verification and for anything behind a login, `spryker-data-seeder` for a small seed. A named agent
+keeps its own report format.
 
 A sub-agent starts with **no skill, no project instructions file, and none of this session's conventions.** Every
 constraint you hold exists for that worker only if you wrote it into the prompt, or the prompt tells it to load the skill that holds it.
+For example, a `general-purpose` worker told to "hand-write RFC4180 CSV with the file write tool"
+hand-rolls quoting, uses python to verify it, and produces malformed data and a stream of permission
+prompts.
 
-A parent that uses the named tools consistently still loses that discipline at the dispatch if the
-prompt omits it. For example, a `general-purpose` worker told to "hand-write RFC4180 CSV with the
-file write tool" hand-rolls quoting, reaches for python to verify it, and produces both malformed data and
-a stream of permission prompts.
-
-Every dispatch prompt carries three blocks:
+Every `general-purpose` brief has this format and nothing more:
 
 ```
-TOOLING — by literal command, with a "do not hand-write / do not use python or a heredoc" line.
-SKILL   — "load `<skill>`" naming the SDK skill that owns this work; paste its rules literally when the
-          worker cannot load a skill.
-CLASS   — setup | data | design | customization, plus the exact files this worker may touch.
+TASK     Load the <skill> skill (/<skill>, or /spryker-ai-dev-sdk:<skill> on a plugin install;
+         with no skill tool, read <skill-dir>/../<skill>/SKILL.md) and do this one item: <item>.
+         Run every step and check of that skill.
+FILES    <the files this item reads and the files it may write, one per line>
+TOOLING  <the literal commands>. Do not hand-write CSV. Do not use python or a heredoc.
+LIMITS   Class: setup | data | design | customization. Change only the files above.
+         No commit, no staging, no push. Rebuild or import only when the item names it.
+         When your context passes about 150k tokens, stop and return what is left.
+RETURN   Only these lines:
+         VERDICT: pass | fail | blocked (<reason>)
+         FILES: <files written or changed, comma-separated, or none>
+         FINDINGS: <one line each, at most 5: what — file:line — fixed | open>
+         LEFT: <what is left of the item, or none>
 ```
 
-Prefer dispatching to the **named** sub-agent type over `general-purpose` whenever one exists
-(`spryker-verifier` for anything behind a login). A `general-purpose` worker starts with none of
-these constraints.
+**Check the return in the main session.** A return in another format: send the same brief once more.
+A `LEFT` line other than `none`, or a sub-agent that passed about 150k tokens of context: stop that
+sub-agent and give the rest to a fresh one. Its brief is the same brief with a short hand-over: what
+is done, what is left, the files written so far.
 
 ## 3. Done means every surface checked after the last change
 

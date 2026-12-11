@@ -168,4 +168,66 @@ symlink($outside, $linked . '/.ai-dev');
 [$code, $out] = $cli($linked, ['all', '.ai-dev/report.md']);
 check('a symlinked .ai-dev outside the project: exit 2, nothing written there', $code === 2 && !is_file($outside . '/handover-check.txt'));
 
+// --- markers and the skeleton mode ---
+$write('marker.md', str_replace('| Ready |', '| <write: Ready or Not yet tested> |', $good));
+[$code, $out] = hc_run($dir, 'structure', '.ai-dev/marker.md', null);
+check('structure: a report with a <write: …> marker fails', $code === 1 && str_contains($out, 'marker'));
+$write('marker.html', str_replace('Log in as Anna Buyer', '&lt;write: the clicks&gt;', to_html($good)));
+[$code, $out] = hc_run($dir, 'all', '.ai-dev/marker.html', '.ai-dev/reh3.md');
+check('all: an HTML report with an escaped marker fails', $code === 1 && str_contains($out, 'marker'));
+
+$sk = sys_get_temp_dir() . '/hc-skel-' . bin2hex(random_bytes(4));
+mkdir($sk . '/.ai-dev', 0775, true);
+file_put_contents($sk . '/composer.json', '{}');
+file_put_contents($sk . '/.ai-dev/rehearsal.md', "## Beats\n\n| beat | as in the brief | result |\n|---|---|---|\n"
+    . "| B1 | Anna orders up to €500: placed directly | pass |\n"
+    . "| B2 | Anna orders above €500: approval by Paul | blocked: approver login timed out |\n"
+    . "| B3 | Delivery cost per item | gap: not per item |\n");
+file_put_contents($sk . '/.ai-dev/rehearsal-verifier-report.md', "VERDICT B1: PASS order placed without approval\nVERDICT B2: BLOCKED login timed out\nVERDICT B3: FAIL cost per delivery\n");
+file_put_contents($sk . '/.ai-dev/demo-prep.md', "---\nup_front:\n  handover_format: markdown\n---\n## Needs\n\n### B1 — Direct order\nproducts: X\n\n### B2 — Approval\n\n### B3 — Delivery cost\n");
+/** The skeleton with every marker filled: a status marker with a status, a label marker with a label, any other with text. */
+$fill = static fn (string $text): string => (string) preg_replace(
+    ['/(?:<|&lt;)write: Not built, Not built yet or Ready, with a note(?:>|&gt;)/', '/(?:<|&lt;)write: Ready, or Not yet tested: why(?:>|&gt;)/', '/(?:<|&lt;)write: Standard, Configured[^>&]*(?:>|&gt;)/', '/(?:<|&lt;)write: [^>&]*(?:>|&gt;)/'],
+    ['Not built', 'Ready', 'Configured: x', 'x'],
+    $text,
+);
+[$code, $out] = $cli($sk, ['skeleton']);
+$md = (string) @file_get_contents($sk . '/.ai-dev/demo-handover-report.md');
+check('skeleton: handover_format markdown writes the .md report, exit 0', $code === 0 && $md !== '' && str_contains($out, '3 demo point(s), 1 Ready'));
+check('skeleton: pass with PASS is Ready, blocked is Not yet tested with its reason, the gap is a marker', str_contains($md, '| Anna orders up to €500: placed directly | <write: the clicks') && str_contains($md, '| Not yet tested: approver login timed out |') && str_contains($md, '| <write: Not built, Not built yet or Ready, with a note>: not per item |') && str_contains($md, 'verifier PASS: order placed without approval'));
+[$code, $out] = hc_run($sk, 'all', null, null);
+check('skeleton: the unfilled report fails the check on its markers', $code === 1 && str_contains($out, 'marker'));
+file_put_contents($sk . '/.ai-dev/demo-handover-report.md', $fill($md));
+[$code, $out] = hc_run($sk, 'all', null, null);
+check('skeleton: the filled Markdown report passes structure, points and status', $code === 0);
+[$code, $out] = $cli($sk, ['skeleton']);
+check('skeleton: an existing report is kept without --force (exit 2)', $code === 2 && str_contains($out, '--force') && !str_contains((string) file_get_contents($sk . '/.ai-dev/demo-handover-report.md'), '<write:'));
+[$code, $out] = $cli($sk, ['skeleton', '--out', '.ai-dev/skeleton.html']);
+$html = (string) @file_get_contents($sk . '/.ai-dev/skeleton.html');
+check('skeleton --out .html writes HTML with escaped markers and status spans', $code === 0 && str_contains($html, '&lt;write:') && !str_contains($html, '<write:') && str_contains($html, 'font-weight:bold;padding:2px 6px;">Ready</span>'));
+file_put_contents($sk . '/.ai-dev/skeleton.html', $fill($html));
+[$code, $out] = hc_run($sk, 'all', '.ai-dev/skeleton.html', null);
+check('skeleton: the filled HTML report passes structure, points and status', $code === 0);
+
+file_put_contents($sk . '/.ai-dev/rehearsal-verifier-report.md', "VERDICT B1: FAIL order not placed\n");
+file_put_contents($sk . '/.ai-dev/demo-prep.md', "## Needs\n\n### B1 — Direct order\n### B2 — Approval\n### B3 — Delivery cost\n### B4 — Quick order\n");
+[$code, $out] = $cli($sk, ['skeleton', '--out', '.ai-dev/cover.md']);
+$md = (string) @file_get_contents($sk . '/.ai-dev/cover.md');
+check('skeleton: pass with a FAIL verdict is a status marker', str_contains($md, '| <write: status; the rehearsal result is pass, verifier FAIL: order not placed; walk the beat again> |'));
+check('skeleton: a need with no beat is named and gets a marker row', $code === 0 && str_contains($out, 'need B4 has no beat') && str_contains($md, '<write: the requirement of need B4 Quick order'));
+[$code, $out] = $cli($sk, ['skeleton', '--out', '../x.md']);
+check('skeleton: an --out outside the project is refused (exit 2)', $code === 2 && str_contains($out, 'outside the project'));
+[$code, $out] = $cli($sk, ['skeleton', '--rehearsal', '.ai-dev/none.md', '--out', '.ai-dev/none-out.md']);
+check('skeleton: no rehearsal is exit 2', $code === 2 && !is_file($sk . '/.ai-dev/none-out.md'));
+file_put_contents($sk . '/.ai-dev/rehearsal-verifier-report.md', "VERDICT B1: FAIL order not placed\nVERDICT B2: BLOCKED login timed out\nVERDICT B3: FAIL cost per delivery\n");
+file_put_contents($sk . '/.ai-dev/rehearsal-rewalk-report.md', "VERDICT B1: PASS order placed after the fix\n");
+[$code, $out] = $cli($sk, ['skeleton', '--out', '.ai-dev/rewalk.md']);
+$md = (string) @file_get_contents($sk . '/.ai-dev/rewalk.md');
+check('skeleton: first walk FAIL, re-walk PASS: Ready with the re-walk verdict', $code === 0 && str_contains($md, '| Anna orders up to €500: placed directly | <write: the clicks in order: account and login, page link, values, what the customer sees; verifier re-walk PASS: order placed after the fix> | Ready |'));
+check('skeleton: a beat only in the first walk keeps its verdict', str_contains($md, 'verifier BLOCKED: login timed out') && str_contains($md, 'verifier FAIL: cost per delivery'));
+[$code, $out] = $cli($sk, ['skeleton', '--out', '.ai-dev/rewalk2.md', '--rewalk', '.ai-dev/none.md']);
+check('skeleton: --rewalk names another file; a missing one is not read', $code === 0 && str_contains((string) file_get_contents($sk . '/.ai-dev/rewalk2.md'), 'verifier FAIL: order not placed'));
+[$code, $out] = $cli($sk, ['structure', '--out', 'x.md']);
+check('--out outside the skeleton mode is an unknown option', $code === 2 && str_contains($out, 'Unknown option'));
+
 exit($failures === 0 ? 0 : 1);

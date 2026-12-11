@@ -315,6 +315,63 @@ file_put_contents($x . '/.ai-dev/boot.log', "rebuild\n");
 touch($x . '/.ai-dev/boot.log', time() - 60);
 [$code, $out] = step($x, ['done', 'rehearsal']);
 check('rehearsal verifier report older than the last rebuild: in-progress', $code === 1 && str_contains($out, 'rehearsal-verifier-report.md older than the last rebuild'));
+
+// --- the re-walk after a fix batch: earlier verdicts kept, newer verdicts win ---
+/** A demo project: B1 PASS and B2 FAIL in the first walk, a fix of B2 in src/, the fix log and a re-walk report of $rewalk. */
+function rewalk(string $name, string $fixLog, string $rewalk): string
+{
+    $x = demo($name, "| B1 | order below the limit | pass |\n| B2 | approval | pass |\n", "VERDICT B1: PASS ordered\nVERDICT B2: FAIL no approval mail\n");
+    touch($x . '/.ai-dev/rehearsal-verifier-report.md', time() - 600);
+    mkdir($x . '/src/Pyz/Zed/Approval', 0777, true);
+    file_put_contents($x . '/src/Pyz/Zed/Approval/MailSender.php', "<?php\n");
+    touch($x . '/src/Pyz/Zed/Approval/MailSender.php', time() - 300);
+    if ($fixLog !== '') {
+        file_put_contents($x . '/.ai-dev/rehearsal-fixes.md', "# Fix log\n\n" . $fixLog);
+        touch($x . '/.ai-dev/rehearsal-fixes.md', time() - 200);
+    }
+    if ($rewalk !== '') {
+        file_put_contents($x . '/.ai-dev/rehearsal-rewalk-report.md', $rewalk);
+        touch($x . '/.ai-dev/rehearsal-rewalk-report.md', time() - 100);
+    }
+
+    return $x;
+}
+$x = rewalk('rewalk-kept', "FIX B2: the approval mail sender\n", "VERDICT B2: PASS approval mail sent\n");
+[$code, $out] = step($x, ['done', 'rehearsal']);
+$evidence = (string) @file_get_contents($x . '/.ai-dev/evidence/rehearsal.md');
+check('re-walk: the fixed beat re-walked, the PASS beat kept: done, B1 "not re-walked" in the evidence', $code === 0 && str_contains($evidence, 're-walked: B2; not re-walked: B1'));
+check('re-walk: the merged verdicts give each need of the needs list one verdict (2 of 2)', str_contains($evidence, 'verdicts: 2 of 2 need(s)'));
+file_put_contents($x . '/.ai-dev/demo-prep.md', str_replace('| pending |', '| done |', (string) file_get_contents($x . '/.ai-dev/demo-prep.md')));
+[$code, $out] = step($x, ['close']);
+check('close: the merged verdicts pass line 1', str_contains($out, '1. Every beat rehearsed: OK'));
+$x = rewalk('rewalk-rebuild', "FIX B2: the approval mail sender\n", "VERDICT B2: PASS approval mail sent\n");
+file_put_contents($x . '/.ai-dev/reset.log', "data reset\n");
+touch($x . '/.ai-dev/reset.log', time() - 150);
+[$code, $out] = step($x, ['done', 'rehearsal']);
+check('re-walk: a kept verdict older than a full rebuild or data reset is refused', $code === 1 && str_contains($out, 'rehearsal-verifier-report.md older than the last rebuild: its verdicts for B1 are out of date'));
+$x = rewalk('rewalk-missing', "FIX B1, B2: the approval mail sender and the order flow\n", "VERDICT B2: PASS approval mail sent\n");
+[$code, $out] = step($x, ['done', 'rehearsal']);
+check('re-walk: a beat the fix log names but the re-walk report lacks is refused', $code === 1 && str_contains($out, 'beat B1: named in .ai-dev/rehearsal-fixes.md, but no verdict in a .ai-dev/rehearsal-rewalk-report.md written after the fix log'));
+$x = rewalk('rewalk-no-fix-log', '', "VERDICT B2: PASS approval mail sent\n");
+[$code, $out] = step($x, ['done', 'rehearsal']);
+check('re-walk: a project file changed after the first walk and no fix log: refused', $code === 1 && str_contains($out, 'changed after the verifier report and after the fix log (e.g. src/Pyz/Zed/Approval/MailSender.php)'));
+$x = rewalk('rewalk-late-fix', "FIX B2: the approval mail sender\n", "VERDICT B2: PASS approval mail sent\n");
+file_put_contents($x . '/.ai-dev/rehearsal-fixes.md', "FIX B2: the approval mail sender\nFIX B1: the order button\n");
+[$code, $out] = step($x, ['done', 'rehearsal']);
+check('re-walk: a fix log newer than the re-walk report: every named beat is walked again', $code === 1 && str_contains($out, 'beat B2, B1: named in'));
+$x = rewalk('rewalk-newer-wins', "FIX B1: the order button\n", "VERDICT B1: FAIL order button gone\n");
+[$code, $out] = step($x, ['done', 'rehearsal']);
+check('re-walk: the newer verdict wins over the kept one', $code === 1 && str_contains($out, 'beat B1: result pass, but the verifier verdict is FAIL'));
+$x = rewalk('rewalk-old', "FIX B2: the approval mail sender\nFIX B9: x\n- FIX B2 mail\n", "VERDICT B2: PASS approval mail sent\n");
+touch($x . '/.ai-dev/rehearsal-rewalk-report.md', time() - 700);
+[$code, $out] = step($x, ['done', 'rehearsal']);
+check('re-walk: a re-walk report older than the first walk, an unknown beat and an unreadable fix line are findings', $code === 1 && str_contains($out, 'rehearsal-rewalk-report.md older than .ai-dev/rehearsal-verifier-report.md') && str_contains($out, 'beat B9 is not in the needs list') && str_contains($out, '`- FIX B2 mail` is not'));
+$x = rewalk('rewalk-none', "FIX none: a comment in the mail sender\n", '');
+file_put_contents($x . '/.ai-dev/rehearsal-verifier-report.md', "VERDICT B1: PASS ordered\nVERDICT B2: PASS approval mail sent\n");
+touch($x . '/.ai-dev/rehearsal-verifier-report.md', time() - 600);
+[$code, $out] = step($x, ['done', 'rehearsal']);
+check('re-walk: `FIX none:` covers a change that touches no beat; no re-walk needed', $code === 0);
+
 $x = project('stale-build', true);
 file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
 touch($x . '/.ai-dev/verifier-report.md', time() - 3600);

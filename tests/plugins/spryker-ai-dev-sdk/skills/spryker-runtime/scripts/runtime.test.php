@@ -233,6 +233,7 @@ unlink($project . '/vendor/autoload.php');
 
 [$helpCode, $helpOut] = runtime($project, ['--help']);
 check('--help: exit 0, the output, flags and exit codes of each call', $helpCode === 0 && str_contains($helpOut, 'env       One line per application endpoint') && str_contains($helpOut, '--limit: lines per role') && str_contains($helpOut, '--insecure: accept a self-signed certificate') && str_contains($helpOut, 'Exit codes:') && runtime($project, ['login', '--help'])[0] === 0);
+check('--help: the fetch call and its exit codes', str_contains($helpOut, 'php runtime.php fetch <app> <path> --as <user>') && str_contains($helpOut, 'fetch     One GET') && str_contains($helpOut, "  fetch          0 HTTP 200"));
 check('--help: at most 25 lines', substr_count($helpOut, "\n") <= 25);
 
 // --- login against a local test server ---
@@ -296,6 +297,19 @@ if ($path === "/login_check") {
 }
 if ($path === "/dashboard") {
     echo "Dashboard";
+    return true;
+}
+if ($path === "/customer/overview") {
+    file_put_contents(__DIR__ . "/fetch.log", $_SERVER["REQUEST_METHOD"] . "\n", FILE_APPEND);
+    if (($_COOKIE["backoffice-shop"] ?? "") !== ' . var_export($cookieValue, true) . ') {
+        header("Location: /login", true, 302);
+        return true;
+    }
+    echo "<html><head><title>  My Account &amp;\n Orders </title></head><body><p>Your price: 199.20 EUR</p></body></html>";
+    return true;
+}
+if ($path === "/away") {
+    header("Location: http://127.0.0.1:' . $port2 . '/away", true, 302);
     return true;
 }
 if ($path === "/access-tokens") {
@@ -417,6 +431,34 @@ check('login: no password in the repository -> exit 2, names the variable', $noP
 check('login: an account that is not seeded -> exit 2', $unknownCode === 2 && str_contains($unknownOut, 'stranger@shop.local is not a seeded account'));
 [$noAppLoginCode] = runtime($project, ['login', 'merchant-portal', 'harald@shop.local', '--deploy-file', 'deploy.local.yml']);
 check('login: an application the deploy file does not have -> exit 2', $noAppLoginCode === 2);
+
+// --- fetch: one GET with the session file of a login ---
+$fetchArgs = static fn (string $app, string $path, string $user, array $more = []): array => array_merge(['fetch', $app, $path, '--as', $user, '--deploy-file', 'deploy.local.yml'], $more);
+$postsBeforeFetch = substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post');
+[$fetchCode, $fetchOut] = runtime($project, $fetchArgs('yves', '/customer/overview', 'sonia@shop.local', ['--find', '199.20 EUR']));
+$outputs[] = $fetchOut;
+check('fetch: the session of login yves -> exit 0, one line with status, final path, title and the --find count', $fetchCode === 0 && count(explode("\n", trim($fetchOut))) === 1 && str_contains($fetchOut, "yves sonia@shop.local GET http://$local/customer/overview: HTTP 200 on /customer/overview, title \"My Account & Orders\"; \"199.20 EUR\" found 1 time(s)"));
+[$fetchMissCode, $fetchMissOut] = runtime($project, $fetchArgs('yves', '/customer/overview', 'sonia@shop.local', ['--find', 'Approval pending']));
+$outputs[] = $fetchMissOut;
+check('fetch --find: a text the page does not hold -> exit 1', $fetchMissCode === 1 && str_contains($fetchMissOut, '"Approval pending" not found'));
+[$noJarCode, $noJarOut] = runtime($project, $fetchArgs('yves', '/customer/overview', 'karl@shop.local'));
+check('fetch: no session file -> exit 2, names the login command', $noJarCode === 2 && str_contains($noJarOut, 'no session file .ai-dev/runtime/sessions/yves-karl-shop-local.cookies') && str_contains($noJarOut, 'runtime.php login yves karl@shop.local'));
+write_file($project . '/.ai-dev/runtime/sessions/yves-stale-shop-local.cookies', '');
+[$staleCode, $staleOut] = runtime($project, $fetchArgs('yves', '/customer/overview', 'stale@shop.local'));
+check('fetch: a session the application does not accept -> exit 1, landed on the login page', $staleCode === 1 && str_contains($staleOut, 'landed on the login page /login') && str_contains($staleOut, 'runtime.php login yves stale@shop.local'));
+$probeBeforeFetch = (string)@file_get_contents($tmp . '/server2/requests.log');
+[$awayCode, $awayOut] = runtime($project, $fetchArgs('yves', '/away', 'sonia@shop.local'));
+check('fetch: a redirect to a host outside the deploy file -> exit 2, not followed', $awayCode === 2 && str_contains($awayOut, "127.0.0.1:$port2, a host that deploy.local.yml does not name") && (string)@file_get_contents($tmp . '/server2/requests.log') === $probeBeforeFetch);
+[$badPathCode, $badPathOut] = runtime($project, $fetchArgs('yves', "//127.0.0.1:$port2/x", 'sonia@shop.local'));
+check('fetch: a path that is not a path on the host -> exit 2, no request', $badPathCode === 2 && str_contains($badPathOut, 'is not a path on the host') && (string)@file_get_contents($tmp . '/server2/requests.log') === $probeBeforeFetch);
+[$hostFetchCode, $hostFetchOut] = runtime($project, $fetchArgs('yves', '/customer/overview', 'sonia@shop.local', ['--host', 'evil.example.com']));
+check('fetch: --host outside the deploy file -> exit 2', $hostFetchCode === 2 && str_contains($hostFetchOut, 'evil.example.com is not a yves host of deploy.local.yml'));
+[$tokenAppCode, $tokenAppOut] = runtime($project, $fetchArgs('glue', '/customers', 'karl@shop.local'));
+check('fetch: a token application -> exit 2, names the session applications', $tokenAppCode === 2 && str_contains($tokenAppOut, 'yves|agent|backoffice|merchant-portal'));
+[$noAsCode] = runtime($project, ['fetch', 'yves', '/customer/overview', '--deploy-file', 'deploy.local.yml']);
+check('fetch: without --as -> exit 2', $noAsCode === 2);
+$fetchMethods = array_filter(explode("\n", (string)@file_get_contents($tmp . '/server/fetch.log')));
+check('fetch: read-only: GET requests only, no login POST', $fetchMethods !== [] && array_unique($fetchMethods) === ['GET'] && substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post') === $postsBeforeFetch);
 proc_terminate($server);
 proc_close($server);
 proc_terminate($server2);

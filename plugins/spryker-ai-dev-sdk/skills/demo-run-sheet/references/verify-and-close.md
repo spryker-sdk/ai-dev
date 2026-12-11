@@ -8,7 +8,8 @@ has its reset row; `points` compares the demo points with the `as in the brief` 
 `.ai-dev/rehearsal.md` (the rows of the Environment group are not compared); `status` compares each
 status with its beat result: `pass` gives `Ready` or `Ready, with a note`, `pending` gives
 `Not yet tested`, `gap:` gives `Not built`, `Not built yet` or `Ready, with a note`, `blocked:` gives
-`Not yet tested`, `Not built` or `Not built yet`. The HTML form of `references/output-format.md` and
+`Not yet tested`, `Not built` or `Not built yet`. A `<write: …>` marker of the skeleton is a finding
+in every mode. The HTML form of `references/output-format.md` and
 the Markdown form of `references/template.md` both pass. In a demo run,
 `wizard-step.php done demo-run-sheet` runs it.
 
@@ -19,8 +20,9 @@ Before handing it over, confirm each of these and say so in one line:
 - [ ] Every requirement of the brief has exactly one row in § 2.5, in the brief's order and wording,
       with a status; every status other than `Ready` carries its reason.
 - [ ] Every URL in the report was fetched; every product/category URL rendered ≥ 1 product tile.
-- [ ] Every login was exercised (verifier report referenced), including the order-placing path for
-      every account a demo point asks to transact.
+- [ ] Every login was exercised (verifier report referenced, with the `runtime.php login <app> <user>`
+      command and its exit code per account), including the order-placing path for every account a
+      demo point asks to transact.
 - [ ] Every facet listed was clicked and changed the count; dead facets are named as dead.
 - [ ] Every count in the report enumerates its members.
 - [ ] Stock is per concrete, and out-of-stock variants of every demoed product are named.
