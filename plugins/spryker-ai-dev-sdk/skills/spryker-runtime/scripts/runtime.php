@@ -55,48 +55,30 @@ require_once __DIR__ . '/../../spryker-upgrade/scripts/bootstrap.php';
 
 const SR_STATE = '.ai-dev/runtime';
 const SR_HELP = <<<'HELP'
-Usage (from the project root):
-  php runtime.php env [--app <application>] [--region <region or store>] [--deploy-file <file>]
+Usage (from the project root; env, login, smoke take --deploy-file <file>, default deploy.dev.yml):
+  php runtime.php env [--app <application>] [--region <region or store>]
   php runtime.php accounts [--role <role>] [--user <text>] [--limit N]
-  php runtime.php login <app> <user> [--region <region or store>] [--host <host>] [--path <path>]
-                        [--insecure] [--deploy-file <file>]
+  php runtime.php login <app> <user> [--region <region or store>] [--host <host>] [--path <path>] [--insecure]
   php runtime.php smoke [--app backoffice,backend-gateway] [--region <region or store>] [--insecure]
-                        [--deploy-file <file>]
 
-env       One line per application endpoint of the deploy file (default deploy.dev.yml): application,
-          store or region, URL with scheme and port, session cookie name, container; then the
-          services (broker, database, search, key-value store, ...) with their containers, named by
-          the project's namespace. --app: one application. --region: the applications of one region
-          or store, and the services. No credential of the deploy file is printed.
-accounts  The accounts the repository seeds: Back Office users and agents
-          (src/<Ns>/Zed/User/UserConfig.php, else the vendor UserConfig.php), merchant users and
-          customers (data/import/**, data/import/common first). One line per user name, under one
-          header line per file: the line in the file and where the password is. --role: one role.
-          --user: the user names that contain the text. --limit: lines per role (default 20, at
-          most 200). No password is printed.
-login     <app>: yves, agent, backoffice, merchant-portal (a session in a cookie jar); glue (a token
-          from /access-tokens); glue-storefront, glue-backend (a token from /token). Logs in to a host
-          of the deploy file: --region or --host chooses one; --path: another login or token path;
-          --insecure: accept a self-signed certificate. The password comes from
-          SPRYKER_RUNTIME_PASSWORD, else from the project's files. Posts only to hosts of the deploy
-          file; a redirect after the login form is followed as GET, only to such a host. Writes
-          .ai-dev/runtime/sessions/<app>-<user>.cookies or .token and prints one line: the result and
-          the file. The password, the cookie value and the token are not printed.
-smoke     One GET, without a login, to the route of each application of --app (default
-          backoffice,backend-gateway): backoffice /security-gui/login, backend-gateway /health-check,
-          yves /, merchant-portal /security-merchant-portal-gui/login, glue-backend /health-check.
-          Redirects are not followed. Prints one line per application and writes
-          .ai-dev/runtime/smoke.json.
+env       One line per application endpoint of the deploy file: store or region, URL, session
+          cookie, container; then the services and their containers.
+accounts  The seeded Back Office users, agents, merchant users and customers: one line per user,
+          with the file line and where the password is. --role: one role. --user: the names that
+          contain the text. --limit: lines per role (default 20, at most 200).
+login     <app>: yves, agent, backoffice, merchant-portal (cookie jar); glue, glue-storefront,
+          glue-backend (token). --region or --host: a host of the deploy file. --path: another login
+          or token path. --insecure: accept a self-signed certificate. The password comes from
+          SPRYKER_RUNTIME_PASSWORD, else from the project's files. Prints the session or token file.
+smoke     One GET without login per application; no redirects. Writes .ai-dev/runtime/smoke.json.
+No call prints a password, a cookie value, a token or a credential of the deploy file.
 
 Exit codes:
-  smoke          0 every status is 200; 1 another status or no answer; 2 usage, an empty --app
-                 list, not the project root, no deploy file, an application the deploy file does
-                 not name, or .ai-dev outside the project root.
   env, accounts  0; 2 usage, no deploy file or application, a deploy file the reader cannot parse.
-  login          0 logged in; 1 the application refused the login (a credentials question);
-                 2 usage, no password, a host outside the deploy file (given, or reached by a redirect
-                 or a form action), a deploy file the reader cannot parse; 3 the host did not answer,
-                 showed no login form, or answered HTTP 4xx/5xx on a page that is not the login page.
+  login          0 logged in; 1 the application refused the login (a credentials question); 2 usage,
+                 no password, a host outside the deploy file; 3 no answer, no login form, HTTP 4xx/5xx.
+  smoke          0 every status is 200; 1 another status or no answer; 2 usage, not the project
+                 root, no deploy file, an application the deploy file does not name.
 
 HELP;
 const SR_PASSWORD_ENV = 'SPRYKER_RUNTIME_PASSWORD';

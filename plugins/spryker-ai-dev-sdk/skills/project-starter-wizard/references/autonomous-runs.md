@@ -33,8 +33,8 @@ grant included); (b) an irrecoverable action outside the first-setup carve-out; 
 
 ## 2. Sub-agents inherit the work, not the discipline
 
-A sub-agent loads **no skill, no project instructions file, and none of this session's conventions.** Every
-constraint you hold exists for that worker only if you wrote it into the prompt.
+A sub-agent starts with **no skill, no project instructions file, and none of this session's conventions.** Every
+constraint you hold exists for that worker only if you wrote it into the prompt, or the prompt tells it to load the skill that holds it.
 
 A parent that uses the named tools consistently still loses that discipline at the dispatch if the
 prompt omits it. For example, a `general-purpose` worker told to "hand-write RFC4180 CSV with the
@@ -45,8 +45,8 @@ Every dispatch prompt carries three blocks:
 
 ```
 TOOLING — by literal command, with a "do not hand-write / do not use python or a heredoc" line.
-SKILL   — "per `<skill>`" or "load `<skill>`" naming the SDK skill that owns this work, and its rules
-          pasted literally (the worker cannot read them).
+SKILL   — "load `<skill>`" naming the SDK skill that owns this work; paste its rules literally when the
+          worker cannot load a skill.
 CLASS   — setup | data | design | customization, plus the exact files this worker may touch.
 ```
 

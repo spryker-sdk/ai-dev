@@ -232,6 +232,9 @@ check('usage error: exit 2', $code === 2);
 check('an unknown option: exit 2', $code === 2);
 [$code, $out] = rl($p, ['--help']);
 check('--help: exit 0, the modes and the exit codes', $code === 0 && str_contains($out, 'attempt') && str_contains($out, 'Exit codes'));
+$helpLines = count(explode("\n", rtrim($out, "\n")));
+check('--help: at most 25 lines', $helpLines <= 25);
+check('--help: names the tests phase', str_contains($out, 'design tests refresh'));
 [$code, $out] = rl($p, ['note', $c, '--', '--not-an-option']);
 check('`--` ends the options', $code === 0 && lastLine($p, $c) === 'NOTE --not-an-option');
 
@@ -314,6 +317,20 @@ check('check-phases: an on phase with no STEP line -> exit 1', $code === 1 && st
 rl($pq, ['step', $pqr, '7b', 'static validation', 'skip', 'tiny change']);
 [$code, $out] = rl($pq, ['check-phases', $pqr]);
 check('check-phases: an on phase with a skip line is accepted and listed', $code === 0 && str_contains($out, 'skipped with a reason: static'));
+$pt = project('phases-tests');
+$ptr = 'spryker-customization/phases-tests';
+rl($pt, ['init', $ptr, '--title', 'Phases']);
+[$code] = rl($pt, ['phases', $ptr, '--on', 'tests,verify', '--off', 'static']);
+check('phases: tests is a phase name', $code === 0 && lastLine($pt, $ptr) === 'PHASES on=tests,verify off=static');
+rl($pt, ['step', $ptr, '6', 'verify AC=1', 'end', 'PASS ok']);
+[$code, $out] = rl($pt, ['check-phases', $ptr]);
+check('check-phases: tests on with no STEP 6f line -> exit 1', $code === 1 && str_contains($out, 'phase tests is on, but run.log has no STEP 6f line'));
+rl($pt, ['step', $ptr, '6f', 'functional tests', 'end', 'pass — tests-1.log']);
+[$code] = rl($pt, ['check-phases', $ptr]);
+check('check-phases: a STEP 6f line counts for tests, not for verify', $code === 0);
+rl($pt, ['phases', $ptr, '--on', 'verify', '--off', 'tests']);
+[$code, $out] = rl($pt, ['check-phases', $ptr]);
+check('check-phases: tests off with a STEP 6f line -> exit 1', $code === 1 && str_contains($out, 'phase tests is off'));
 
 // --- defects of the check of the checks ---
 $x = project('d-forge');

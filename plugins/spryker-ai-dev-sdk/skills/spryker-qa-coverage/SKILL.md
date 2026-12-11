@@ -26,8 +26,10 @@ This skill is behavior-first, but reading the implementation to **understand wha
 
 It deliberately stays in the QA lane:
 - **No static analysis.** Never run phpstan/phpcs/`spryker-ci`/`validation.sh`. QA here is about runtime behavior, not code style or types. If asked to "check the code", clarify that this skill tests behavior; static checks live in other skills.
-- **No automated test code.** This is manual/exploratory execution against a live environment. Writing Codeception/Cypress code is `codecept-functional` / `cypress-e2e-test`.
+- **No automated test code.** This is manual/exploratory execution against a live environment. Writing Codeception/Cypress code is `codecept-functional` / `cypress-tests`.
 - **No fixing.** QA observes and reports; it does not change product code (see "On failure").
+
+**References.** Read a reference only when its case occurs, one at a time, with the built-in file read tool. Never read several references at the start.
 
 ## Two modes — pick by the moment
 
@@ -79,7 +81,7 @@ For each user story / acceptance criterion, derive test cases from these five bu
 
 Think explicitly about what could break this *specific* feature — don't just template. If the feature publishes data, a corner case is "does the storefront storage actually reflect it after publish?". If it's a bulk action, "what about a partial failure mid-batch?".
 
-Write each case using the template in [test-case-template.md](test-case-template.md). Each case records: id, title, **actor**, **execution mode** (chosen in Step 2), preconditions, steps, expected result, bucket.
+When you write the cases, read [test-case-template.md](test-case-template.md) and use its structure. Each case records: id, title, **actor**, **execution mode** (chosen in Step 2), preconditions, steps, expected result, bucket.
 
 Save the artifact (checklist + cases) to:
 ```
@@ -147,4 +149,4 @@ Before you write the final report of a full QA run, read [references/report-form
 - "It probably works" / "the code looks right" → NO. QA reports *observed* behavior with evidence, not inferences from code.
 
 ## Supporting files
-- **[test-case-template.md](test-case-template.md)** — the per-case structure and a worked example.
+- **[test-case-template.md](test-case-template.md)** — the per-case structure and a worked example. Read it in Step 1 of a full QA run, when you write the cases.

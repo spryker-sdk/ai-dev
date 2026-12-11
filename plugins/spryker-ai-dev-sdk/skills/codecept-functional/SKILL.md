@@ -5,6 +5,10 @@ description: "Writes, fixes and runs Codeception unit and functional tests in a 
 
 Boundary: for browser E2E tests use `cypress-tests`.
 
+**Delegated run.** A caller can run this skill in a sub-agent with a brief: changed files, acceptance criteria with decisions, run id and result format. The sub-agent runs every step and check of this skill. It returns only the result in the brief's format: verdict, files written, findings. The caller records the result.
+
+**References.** Read a reference only when its case occurs, one at a time, with the built-in file read tool. Never read several references at the start.
+
 **Testing rule**
 Codeception tests MUST follow Spryker conventions: expressive naming, AAA structure, entry point focus, and helpers for reusable logic.
 
@@ -216,7 +220,7 @@ When you test a console command (`--kind console`), read [references/test-kinds.
 - `LocatorHelper` - Access modules: `$this->tester->getLocator()->module()->facade()`
 - `DataCleanupHelper` - Auto cleanup test data
 
-**P&S helpers** (Zed): see [references/test-kinds.md](references/test-kinds.md) § P&S testing (storage/search).
+**P&S helpers** (Zed): when you test P&S (`--kind publish`), read [references/test-kinds.md](references/test-kinds.md) § P&S testing (storage/search).
 
 **Business/Communication** (Zed):
 - `BusinessHelper` - Mock facade: `$this->tester->mockFacadeMethod()`

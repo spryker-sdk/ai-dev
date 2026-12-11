@@ -16,12 +16,22 @@
 
 ## Runtime debugging
 
-- **If you get stuck on *"why is this code doing X at runtime"* during the build** — and the answer isn't in the logs or DB state already — invoke the `ai-runtime-debugging` skill (via the `Skill` tool). It teaches the `[AI-DEBUG]` tagged-log pattern (and optional XDebug step-debug if a debugger MCP is installed) for inspecting runtime state. Use sparingly; remove all instrumentation before Step 7b.
-
-## Reading project files
-
-- When you *do* need to read project files directly (e.g. project namespaces from `composer.json`, install recipes from `config/install/*.yml`), prefer **native tools over `Bash`**: `Read` for files (relative paths from the project root, never absolute `/Users/...`), `Glob` for filename discovery, `Grep` for content search. When the session has no `Grep`/`Glob` tool, a read-only `grep -rn` / `find` from the project root is the fallback — never `sed -i`, `awk` rewrites or a `cd` + `&&` chain into another directory.
+- **If you get stuck on *"why is this code doing X at runtime"* during the build** — and the answer isn't in the logs or DB state already — invoke the `ai-runtime-debugging` skill by its slash command. It teaches the `[AI-DEBUG]` tagged-log pattern (and optional XDebug step-debug if a debugger MCP is installed) for inspecting runtime state. Use sparingly; remove all instrumentation before Step 7b.
 
 ## Re-read the rule
 
 - **Told a rule was not followed → open the rule and read it again before replying.** An answer from a remembered summary tends to defend the mistake instead of correcting it. The same applies after any long research phase: **before emitting a plan, re-read the step that governs it** — a sentence read early is not reliably recalled after a long run of findings.
+
+## Instrumentation cleanup (Step 7b)
+
+Strip every trace of debug instrumentation **before** static validation starts — otherwise phpstan or the reviewer flags it. Run from the project root:
+
+```
+php <skill-dir>/../ai-runtime-debugging/scripts/ai-debug-cleanup.php
+```
+
+Add `--base <the branch point>` when the branch has commits. It prints each `[AI-DEBUG]` line, `@group AITestCase` tag, `ai-debug.log` fallback write and debug-only `LoggerTrait` line in `src/` and `tests/` with `file:line`, then under TO CHECK each file with an added `LoggerTrait` that also logs without the tag, or `clean`. Exit 0 clean; exit 1 hits or a file to check. It deletes nothing.
+
+- A hit → remove that line (or `git checkout --` the file when every change in it was instrumentation), then run the check again until it prints `clean`.
+- A file under TO CHECK → when the trait and its log lines were added for debugging, remove them and run the check again; when they are part of the feature, run it again with `--keep <file>`.
+- Removed code that affects autoload or DI → run Step 5 again.

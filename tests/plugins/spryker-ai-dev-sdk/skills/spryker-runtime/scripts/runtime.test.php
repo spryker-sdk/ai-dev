@@ -233,6 +233,7 @@ unlink($project . '/vendor/autoload.php');
 
 [$helpCode, $helpOut] = runtime($project, ['--help']);
 check('--help: exit 0, the output, flags and exit codes of each call', $helpCode === 0 && str_contains($helpOut, 'env       One line per application endpoint') && str_contains($helpOut, '--limit: lines per role') && str_contains($helpOut, '--insecure: accept a self-signed certificate') && str_contains($helpOut, 'Exit codes:') && runtime($project, ['login', '--help'])[0] === 0);
+check('--help: at most 25 lines', substr_count($helpOut, "\n") <= 25);
 
 // --- login against a local test server ---
 $freePort = static function (): int {

@@ -35,8 +35,59 @@
  * in decisions.md and a `DECISION` or `OPEN` line in run.log. status: the `status:` header line of a
  * spryker-customization decisions.md and a `STATUS` line. note: a `NOTE` line.
  *
+ * Modes:
+ * init      Creates the folder, an empty run.log and decisions.md; keeps the files that exist.
+ *           spryker-customization: decisions.md starts with `title: <--title>` and
+ *           `status: in-progress`, then the OPEN QUESTIONS / RISKS section; --title is required.
+ *           spryker-bugfix: decisions.md has the CRITICAL DECISIONS and the
+ *           OPEN QUESTIONS / RISKS / FURTHER BUGS sections, and .ai-dev/.gitignore (`*`) is
+ *           written when absent, so the run files never make the working tree dirty.
+ * step      Appends `STEP <n> — <name> | START` or `| END <text>` (END needs the text) or
+ *           `| <event> <text>` for another word (for example `probe`). <n> is a number with an
+ *           optional letter (0c, 7b). Each further line of the text becomes `   - <line>`.
+ * iter      A self-correct iteration: appends `STEP 7 — self-correct iter=<k> AC=<ac> | END <outcome>`;
+ *           <k> counts on from the last iteration of that AC. Exit 1 at iteration 10 (the failsafe).
+ *           With --cause (the diagnoser's root-cause id, `insufficient-signal` when it found none),
+ *           --files (the files edited, comma list), --edit (the edit type) and --verdict (PASS|FAIL|
+ *           BLOCKED) the line gets a detail line `meta cause=… files=… edit=… verdict=…`, and the call
+ *           also exits 1 on a stuck signal against the previous iteration of the AC: (1) same cause,
+ *           same edit, verdict not PASS; (2) same files, same edit, same verdict; (3) cause
+ *           `insufficient-signal` twice in a row.
+ * phases    Appends `PHASES on=<list> off=<list>` (Step 0): names from design, tests, refresh, verify,
+ *           selfcorrect, cypress, static, review, screenshots.
+ * check-phases  Compares the last PHASES line with the STEP lines: an on phase needs a START or END
+ *           line (or a `skip` line, which is listed); an off phase must have none (selfcorrect: no
+ *           `iter` line). Exit 0 no finding, 1 findings, 2 cannot run (no PHASES line).
+ * attempt   A loopback to the root-cause step: appends `LOOPBACK attempt=<n> | from STEP <k> — <reason>`;
+ *           <n> counts on from the last loopback (the first is attempt=2). Exit 1 when <n> > 3.
+ * decision  Appends `- <text>` to decisions.md and the first line to run.log as `DECISION`.
+ *           --open: the OPEN QUESTIONS / RISKS section and an `OPEN` line instead.
+ * status    spryker-customization only: sets the `status:` header line to one of in-progress, built,
+ *           checked, `partly: <what is missing>`, `failed: <where it stopped>`; appends `STATUS <status>`.
+ *           `checked` is refused (exit 2) unless the run has `ACs=<N>` with N >= 1 and each AC has a
+ *           `PASS <evidence>` verdict (not `-` or `none`) and no verify step is open again (an event
+ *           after its END); `built` is refused unless the last STEP 5 event is `END exit 0` (a note
+ *           in parentheses allowed). The same status again writes nothing. Only event lines count: a NOTE, a
+ *           detail line or another step that quotes a verdict does not.
+ * report    Prints the Implementation Report from run.log, decisions.md and `git status --porcelain`
+ *           and writes it to <run>/report.md. The purpose of each file and the evidence stay to fill in.
+ * check-report  Checks a report file against run.log: one AC row per AC (a second row is a finding),
+ *           each status (third cell; `\|` stays in a cell) equal to the last verdict, one
+ *           `<X of N> ACs green` line equal to the count, each OPEN bullet (first 25 characters) and
+ *           each skipped phase (`STEP <n>` as a whole token, or its name) in the Caveats block.
+ *           Exit 0 no finding, 1 findings, 2 cannot run.
+ * note      Appends `NOTE <text>`.
+ * rename    Renames the folder to <new-id> (same skill) and appends a NOTE line.
+ * show      Prints the folder, the status, the steps with a START and no END, the iterations per AC,
+ *           the attempt, and the last lines of run.log (--lines, default 10).
+ *
+ * Values that look like a password, a token, a cookie or URL credentials are written as ***:
+ * `NAME_PASSWORD=x`, `*_TOKEN=x`, `*_KEY=x`, `password: x`, `password x`, `Authorization: <scheme> x`
+ * (the scheme word stays), `--password x`, `-u user:x`, `mysql -px`, `redis-cli -a x`. Every file the
+ * mode writes is checked first: a symlink or a path outside the project root is exit 2.
+ *
  * Exit codes: 0 written or shown; 1 written, and a budget is reached (iter: iteration 10 on one AC;
- * attempt: attempt > 3); 2 usage, not the project root, no run folder, or a value the format refuses.
+ * attempt: attempt > 3), or check-phases or check-report found a finding; 2 usage, not the project root, no run folder, or a value the format refuses.
  */
 
 declare(strict_types=1);
@@ -53,6 +104,7 @@ const RL_TS = '^\\[\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\] ';
 /** phase => [step number, name must contain (or null), name must not contain (or null)] */
 const RL_PHASES = [
     'design' => ['3a', null, null],
+    'tests' => ['6f', null, null],
     'refresh' => ['5', null, null],
     'verify' => ['6', null, null],
     'selfcorrect' => ['7', null, null],
@@ -63,77 +115,29 @@ const RL_PHASES = [
 ];
 
 const RL_HELP = <<<'HELP'
-Usage (from the project root):
-  php run-log.php init <run> [--title "<one sentence>"]
-  php run-log.php step <run> <n> "<name>" start|end|<event> ["<text>"]
-  php run-log.php iter <run> <ac> "<outcome>" [--cause <id> --files <a,b> --edit <type> --verdict <v>]
-  php run-log.php phases <run> --on <list> --off <list>
-  php run-log.php check-phases <run>
-  php run-log.php attempt <run> <from-step> "<reason>"
-  php run-log.php decision <run> "<text>" [--open]
-  php run-log.php status <run> <status>
-  php run-log.php note <run> "<text>"
-  php run-log.php rename <run> <new-id>
-  php run-log.php show <run> [--lines <n>]
-  php run-log.php report <run>
-  php run-log.php check-report <run> <report-file>
-
-<run> is spryker-customization/<feature-slug> or spryker-bugfix/<bugfix-id>. The folder is
-.ai-dev/<run>/ under the project root. Every line starts with [YYYY-MM-DD HH:MM:SS] (local time).
-
-init      Creates the folder, an empty run.log and decisions.md; keeps the files that exist.
-          spryker-customization: decisions.md starts with `title: <--title>` and
-          `status: in-progress`, then the OPEN QUESTIONS / RISKS section; --title is required.
-          spryker-bugfix: decisions.md has the CRITICAL DECISIONS and the
-          OPEN QUESTIONS / RISKS / FURTHER BUGS sections, and .ai-dev/.gitignore (`*`) is
-          written when absent, so the run files never make the working tree dirty.
-step      Appends `STEP <n> — <name> | START` or `| END <text>` (END needs the text) or
-          `| <event> <text>` for another word (for example `probe`). <n> is a number with an
-          optional letter (0c, 7b). Each further line of the text becomes `   - <line>`.
-iter      A self-correct iteration: appends `STEP 7 — self-correct iter=<k> AC=<ac> | END <outcome>`;
-          <k> counts on from the last iteration of that AC. Exit 1 at iteration 10 (the failsafe).
-          With --cause (the diagnoser's root-cause id, `insufficient-signal` when it found none),
-          --files (the files edited, comma list), --edit (the edit type) and --verdict (PASS|FAIL|
-          BLOCKED) the line gets a detail line `meta cause=… files=… edit=… verdict=…`, and the call
-          also exits 1 on a stuck signal against the previous iteration of the AC: (1) same cause,
-          same edit, verdict not PASS; (2) same files, same edit, same verdict; (3) cause
-          `insufficient-signal` twice in a row.
-phases    Appends `PHASES on=<list> off=<list>` (Step 0): names from design, refresh, verify,
-          selfcorrect, cypress, static, review, screenshots.
-check-phases  Compares the last PHASES line with the STEP lines: an on phase needs a START or END
-          line (or a `skip` line, which is listed); an off phase must have none (selfcorrect: no
-          `iter` line). Exit 0 no finding, 1 findings, 2 cannot run (no PHASES line).
-attempt   A loopback to the root-cause step: appends `LOOPBACK attempt=<n> | from STEP <k> — <reason>`;
-          <n> counts on from the last loopback (the first is attempt=2). Exit 1 when <n> > 3.
-decision  Appends `- <text>` to decisions.md and the first line to run.log as `DECISION`.
-          --open: the OPEN QUESTIONS / RISKS section and an `OPEN` line instead.
-status    spryker-customization only: sets the `status:` header line to one of in-progress, built,
-          checked, `partly: <what is missing>`, `failed: <where it stopped>`; appends `STATUS <status>`.
-          `checked` is refused (exit 2) unless the run has `ACs=<N>` with N >= 1 and each AC has a
-          `PASS <evidence>` verdict (not `-` or `none`) and no verify step is open again (an event
-          after its END); `built` is refused unless the last STEP 5 event is `END exit 0` (a note
-          in parentheses allowed). The same status again writes nothing. Only event lines count: a NOTE, a
-          detail line or another step that quotes a verdict does not.
-report    Prints the Implementation Report from run.log, decisions.md and `git status --porcelain`
-          and writes it to <run>/report.md. The purpose of each file and the evidence stay to fill in.
-check-report  Checks a report file against run.log: one AC row per AC (a second row is a finding),
-          each status (third cell; `\|` stays in a cell) equal to the last verdict, one
-          `<X of N> ACs green` line equal to the count, each OPEN bullet (first 25 characters) and
-          each skipped phase (`STEP <n>` as a whole token, or its name) in the Caveats block.
-          Exit 0 no finding, 1 findings, 2 cannot run.
-note      Appends `NOTE <text>`.
-rename    Renames the folder to <new-id> (same skill) and appends a NOTE line.
-show      Prints the folder, the status, the steps with a START and no END, the iterations per AC,
-          the attempt, and the last lines of run.log (--lines, default 10).
-
-Values that look like a password, a token, a cookie or URL credentials are written as ***:
-`NAME_PASSWORD=x`, `*_TOKEN=x`, `*_KEY=x`, `password: x`, `password x`, `Authorization: <scheme> x`
-(the scheme word stays), `--password x`, `-u user:x`, `mysql -px`, `redis-cli -a x`. Every file the
-mode writes is checked first: a symlink or a path outside the project root is exit 2.
-
-Exit codes: 0 written or shown; 1 written, and a budget is reached (iteration 10 on one AC, a stuck
-signal, or attempt > 3), or check-phases found a finding; 2 usage, not the project root, no run folder, or a value the format refuses.
-
+Usage (from the project root): php run-log.php <mode> <run> ...
+<run> = spryker-customization/<feature-slug> or spryker-bugfix/<bugfix-id>; the folder is .ai-dev/<run>/.
+  init <run> [--title "<one sentence>"]          the folder, run.log, decisions.md (--title: required for spryker-customization)
+  step <run> <n> "<name>" start|end|<event> ["<text>"]   <n> may end in a letter (7b); end needs the text
+  iter <run> <ac> "<outcome>" [--cause <id> --files <a,b> --edit <type> --verdict <v>]   exit 1: stuck signal or iteration 10
+  phases <run> --on <list> --off <list>          names: design tests refresh verify selfcorrect cypress static review screenshots
+  check-phases <run>                             exit 1: an on phase has no STEP line, or an off phase ran
+  attempt <run> <from-step> "<reason>"           a loopback; exit 1 when the attempt is above 3
+  decision <run> "<text>" [--open]               a bullet in decisions.md (--open: OPEN QUESTIONS / RISKS)
+  status <run> <status>                          in-progress | built | checked | "partly: <...>" | "failed: <...>"
+  note <run> "<text>"
+  rename <run> <new-id>
+  show <run> [--lines <n>]                       open steps, iterations, last lines
+  report <run>                                   prints the Implementation Report, writes <run>/report.md
+  check-report <run> <report-file>               exit 1: the report differs from run.log
+Lines the report modes read:
+  step <run> 1 "acceptance criteria" end "ACs=<N>"
+  step <run> 5 refresh end "exit 0"                         `status built` needs it
+  step <run> 6 "verify AC=<ac>" end "PASS|FAIL|BLOCKED <evidence>"   `status checked` needs PASS for each AC
+  step <run> <n> "<phase>" skip "<reason>"
+Secrets (passwords, tokens, keys, URL credentials) are written as ***.
+Exit codes: 0 written or shown; 1 written and a budget reached, or a check found a finding;
+2 usage, not the project root, no run folder, or a value the format refuses (nothing written).
 HELP;
 
 /**

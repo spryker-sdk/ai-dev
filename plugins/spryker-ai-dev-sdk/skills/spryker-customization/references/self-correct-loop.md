@@ -17,7 +17,7 @@
 
 ### Tests in the loop (when tests phase is on)
 
-Run the project's test suite as part of Step 6's verification pass, and treat failures like red ACs — iterate per test until green using the same loop. "Done" requires *all* AC verdicts green AND all tests green.
+A test the tests sub-agent (SKILL.md "Late phases") returned as `feature defect AC=<n>` is a red AC: iterate on it in the same loop. After the fix, start a new tests sub-agent with the same brief to run the tests again. "Done" requires *all* AC verdicts green AND all tests green.
 
 ### Stuck signals — exit the loop and escalate to the user
 

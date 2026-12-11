@@ -19,7 +19,7 @@ in the back office", or handing over a PRD and asking whether it is correctly im
 Explicitly **not** for:
 
 - **static analysis / CI** — never runs phpstan, phpcs, `spryker-ci`, or `validation.sh`;
-- **writing automated test code** — that's `codecept-functional` / `cypress-e2e-test`;
+- **writing automated test code** — that's `codecept-functional` / `cypress-tests`;
 - **fixing anything** — QA observes and reports, then offers a handoff.
 
 ## Flow schema

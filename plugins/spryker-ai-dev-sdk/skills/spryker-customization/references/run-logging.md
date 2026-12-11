@@ -1,5 +1,7 @@
 # Run logging — what, when, how, where
 
+SKILL.md gives each call at its step. Read this file when a `run-log.php` call exits 2 (refused, nothing written): it has every call, the line it writes and the rules for each value.
+
 A build spans many steps, several subagents, and a self-correct loop that can revisit the same AC more
 than once. The run keeps a written trail so the commit gate is judged on evidence rather than memory,
 and so a resumed or compacted run can re-orient. This **records** the workflow — it does not change any
@@ -39,7 +41,7 @@ php <RUN-LOG> step <run> 4 T3 start                # one boundary per task of th
 php <RUN-LOG> iter <run> <ac> "<outcome>" --cause <id> --files <a,b> --edit <type> --verdict <v>
                                                    # [time] STEP 7 — self-correct iter=<k> AC=<ac> | END <outcome>
                                                    # exit 1 on a stuck signal (same cause+edit, same files+edit, insufficient-signal twice) or iteration 10
-php <RUN-LOG> phases <run> --on <list> --off <list>  # end of Step 0: PHASES line (design,refresh,verify,selfcorrect,cypress,static,review,screenshots)
+php <RUN-LOG> phases <run> --on <list> --off <list>  # end of Step 0: PHASES line (design,tests,refresh,verify,selfcorrect,cypress,static,review,screenshots)
 php <RUN-LOG> check-phases <run>                   # before Step 8: exit 0 on phases ran, off phases did not; 1 findings
 php <RUN-LOG> decision <run> "<text>"              # a bullet in decisions.md + a DECISION line
 php <RUN-LOG> decision <run> "<text>" --open       # a bullet under OPEN QUESTIONS / RISKS + an OPEN line
@@ -57,6 +59,9 @@ php <RUN-LOG> step <run> 1 "acceptance criteria" end "ACs=<N>"      # end of Ste
 php <RUN-LOG> step <run> 5 refresh end "exit 0"                    # `status built` needs this exit 0
 php <RUN-LOG> step <run> 6 "verify AC=<ac>" end "PASS|FAIL|BLOCKED <evidence>"   # the last line of an AC counts
 php <RUN-LOG> step <run> <n> "<phase>" skip "<reason>"             # a skipped phase: it goes into Caveats
+php <RUN-LOG> step <run> 6f "functional tests" end "<verdict> — <log>"  # the tests phase (check-phases: STEP 6f)
+php <RUN-LOG> step <run> 7a cypress end "<verdict> — <log>"           # the Cypress E2E phase
+php <RUN-LOG> step <run> 7b "static validation" end "<verdict> — <log>"  # static; a 7b name with `review` is the review phase
 ```
 
 `status checked` exits 2 until each of the `ACs=<N>` ACs has a PASS line. `check-report` exits 1 when
