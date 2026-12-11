@@ -27,7 +27,8 @@ This skill doesn't edit code. It doesn't decide whether changes are *correct*. I
    - Files: the caller's list is best. Name each one as a path, or with its status: `A:<path>`, `M:<path>`, `D:<path>`, `R:<old>-><new>`. Without files the script takes the working tree and untracked files against `HEAD` (`--base <ref>` for another base, for example `--base HEAD~1` after a commit). When neither gives the list, ask.
    - `--symptom <name>` without files plans the symptom steps only; it does not read git.
    - It prints the commands in run order, each with the file and the mapping row that caused it, and writes `.ai-dev/refresher/plan.json`. `php $RF/refresh.php table` prints the mapping.
-2. **Run.** `php $RF/refresh.php run` runs the written plan one time. Exit 0: every step exited 0 and no decision is open. Exit 1: a step failed. Exit 3: the steps exited 0, but decisions are open, so the refresh is not complete.
+2. **Run.** `php $RF/refresh.php run` runs the written plan one time. Exit 0: every step exited 0 and no decision is open. Exit 1: a step failed, or the data gate stopped the run. Exit 3: the steps exited 0, but decisions are open, so the refresh is not complete.
+   - Data gate: when the project has `.ai-dev/gate-baseline.json`, `run` runs `validate.php gate` of `spryker-import-tools` before the first data import or `docker/sdk up --assets` step. A gating finding stops the run before that step. A gate that does not run (no `validate.php`, no report) also stops the run. Fix the cause, run the gate again, then resume with the `--from <n>` that the run prints.
    - `propel:install` and the frontend builds can run longer than the default timeout of a shell call. Run `run` in the background, or with a long timeout (10 minutes), or step by step with `--only <n>`.
 
 Follow the decision lines of the plan and the error and closing lines of the run: each names its flag or next command.
@@ -60,6 +61,7 @@ Follow the decision lines of the plan and the error and closing lines of the run
 - **DMS queue drain.** In DMS, `queue:worker:start`, `queue:task:start` and `publish:trigger-events` take the store as a prefix: `docker/sdk cli "APPLICATION_STORE=<STORE> vendor/bin/console <command>"`, once per store. A worker that exits at once with only the env banner while the queues stay full is a missing `APPLICATION_STORE`, not a broken publisher. Assert the drain, don't infer it: find the broker container with `docker ps --format '{{.Names}}'` (filter for `broker`; it is `<namespace>_broker_1` — never hardcode `spryker_broker_1`) and confirm `docker exec <broker> rabbitmqctl list_queues -p /<project vhost> name messages` fell to 0.
 - **Data import manual items.** A removed row, or a changed value on `product-price`, `product-price-schedule`, `discount-amount` or `cms-block`, is not re-imported: those importers look rows up by value, so a re-import duplicates the row or fails on a unique key, and no importer deletes. They follow `project-data`'s reset ladder (`boot-and-verify` §3b) — out of scope here, since this skill runs no `reset`; report the file and hand it over.
 - **`propel:install` after a `composer.lock` change** changes the database schema: say so in the report.
+- **A deleted `*.schema.xml`** gives a decision line and no `propel:install`: the command drops the tables and columns that left the schema. Ask the developer: restore the file, or run `propel:install` by hand.
 - **A failed step:** the caller decides retry vs hand-off to `spryker-issue-diagnoser`.
 
 ## Constraints

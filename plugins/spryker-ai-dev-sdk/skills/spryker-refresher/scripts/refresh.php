@@ -32,13 +32,17 @@
  *   At its end it prints the decisions the plan left open and the count of the manual items. A step
  *   that exited 0 is recorded in plan.json and does not run again: a plan runs one time, and a run
  *   that selects a step that already ran exits 2 (plan again, or select the steps that did not run).
+ *   With .ai-dev/gate-baseline.json in the project, the run runs `validate.php gate` (of
+ *   spryker-import-tools) before the first data import or `docker/sdk up` step. A gating finding
+ *   (gate exit 2), or a gate that does not run, stops the run before that step with exit 1.
  * table: prints the mapping for a reader.
  * full: prints the full refresh (docker/sdk up --build --assets) for the caller to run in the
  *   background, what it runs, what it does to data and what it does not cover. It runs nothing and
  *   writes nothing: the command restarts containers and can outlast the timeout of a shell call.
  *
- * Exit codes. plan: 0 written (also with open decisions), 2 usage error or no file. run: 0 every
- * step exited 0 and no decision is open, 1 a step failed, 2 no plan, a step that already ran or a
+ * Exit codes. plan: 0 written (also with open decisions), 2 usage error or no file (also a --base
+ * value that starts with -). run: 0 every step exited 0 and no decision is open, 1 a step failed or
+ * the data gate stopped the run, 2 no plan, a step that already ran or a
  * step outside the mapping, 3 every step exited 0 and the plan has open decisions (the refresh is not
  * complete). table: 0. full: 0, 2 an option given.
  */
@@ -49,6 +53,8 @@ require_once __DIR__ . '/../../spryker-upgrade/scripts/run-tools.php';
 require_once __DIR__ . '/../../spryker-runtime/scripts/deploy-file.php';
 
 const RF_STATE = '.ai-dev/refresher';
+/** With this file in the project, `run` runs `validate.php gate` before a data import or `docker/sdk up` step. */
+const RF_GATE_BASELINE = '.ai-dev/gate-baseline.json';
 const RF_TAIL_LINES = 20;
 const RF_EXIT_OPEN_DECISIONS = 3;
 const RF_GROUPS = [
@@ -129,7 +135,7 @@ const RF_LIST_CAP = 10;
  */
 const RF_ROWS = [
     'transfer' => ['*.transfer.xml changed', 'transfer:generate'],
-    'schema' => ['*.schema.xml changed (project layer)', 'propel:install'],
+    'schema' => ['*.schema.xml changed (project layer)', 'propel:install; a deleted schema file: decision, no propel:install (it drops the tables of the file)'],
     'php-layout' => ['.php added, renamed, moved or deleted under a project namespace in src/', 'composer dumpautoload --apcu'],
     'php-class-resolver' => ['.php added, changed, renamed or deleted under a project namespace in src/ (an override of a vendor class is named)', 'cache:class-resolver:build'],
     'new-module' => ['new module directory under src/<Ns>/{Shared,Zed,Client,Yves,Glue,Service}/<Module>/ (a file added or renamed into it)', 'dev:ide-auto-completion:generate, then vendor/bin/phpstan clear-result-cache (last)'],
@@ -581,7 +587,9 @@ function rf_match_file(array $context, array $file, array $added, array $glue): 
     if (str_ends_with($base, '.transfer.xml')) {
         $hits[] = ['row' => 'transfer', 'steps' => [['transfer:generate']]];
     }
-    if (str_ends_with($base, '.schema.xml') && $parts !== null) {
+    if (str_ends_with($base, '.schema.xml') && $parts !== null && $status === 'D') {
+        $hits[] = ['row' => 'schema', 'schemaDeleted' => true];
+    } elseif (str_ends_with($base, '.schema.xml') && $parts !== null) {
         $hits[] = ['row' => 'schema', 'steps' => [['propel:install']]];
     }
     if ($ext === 'php' && $parts !== null) {
@@ -736,6 +744,7 @@ function rf_plan(array $context, array $files, array $flags, array $unknown = []
     $glueNeeded = false;
     $routerFiles = [];
     $vendorFrontend = [];
+    $deletedSchemas = [];
     $add = static function (array $step, string $reason) use (&$steps): void {
         $key = $step[0] . '|' . ($step[1] ?? '');
         $steps[$key] ??= ['key' => $step[0], 'param' => $step[1] ?? null, 'reasons' => []];
@@ -820,6 +829,9 @@ function rf_plan(array $context, array $files, array $flags, array $unknown = []
             if (!empty($hit['router'])) {
                 $routerFiles[] = $file['path'];
             }
+            if (!empty($hit['schemaDeleted'])) {
+                $deletedSchemas[] = $file['path'];
+            }
             $imports = $imports || !empty($hit['import']);
             $glueNeeded = $glueNeeded || !empty($hit['glue']);
         }
@@ -832,6 +844,16 @@ function rf_plan(array $context, array $files, array $flags, array $unknown = []
         } else {
             $add(['yves-twig-cache:remove'], 'symptom yves-twig-stale [symptom-yves-twig]');
         }
+    }
+    if ($deletedSchemas !== []) {
+        $others = count($steps['propel:install|']['reasons'] ?? []);
+        unset($steps['propel:install|']);
+        $manual = array_filter($manual, static fn (string $text): bool => !str_starts_with($text, 'propel:install runs for '), ARRAY_FILTER_USE_KEY);
+        $decisions[] = sprintf(
+            'propel:install is not planned: %s was deleted, and propel:install drops the tables and columns that left the schema (drops are out of scope for this skill)%s. Decide with the developer: restore the file, or run `docker/sdk console propel:install` by hand.',
+            implode(', ', rf_cap($deletedSchemas)),
+            $others > 0 ? sprintf('; propel:install was also needed for %d other change(s)', $others) : ''
+        );
     }
     if ($routerFiles !== []) {
         $routerList = implode(', ', rf_cap(array_values(array_unique($routerFiles))));
@@ -987,6 +1009,98 @@ function rf_log_unfinished(string $root, string $logFile): bool
 }
 
 /**
+ * The `validate.php` of the data gate, or ''. First next to this skill (`<skill-dir>/../spryker-import-tools`:
+ * the plugin install and the setup install), then the harness skills folders of the project.
+ * `AIDEV_HOOK_GATE_SCRIPT` is a test seam: it counts only when `AIDEV_HOOK_TEST=1` is set too.
+ */
+function rf_gate_script(string $root): string
+{
+    if (getenv('AIDEV_HOOK_TEST') === '1' && (string)getenv('AIDEV_HOOK_GATE_SCRIPT') !== '') {
+        return (string)getenv('AIDEV_HOOK_GATE_SCRIPT');
+    }
+    $rel = '/spryker-import-tools/scripts/validate.php';
+    foreach ([dirname(__DIR__, 2) . $rel, $root . '/.claude/skills' . $rel, $root . '/.github/skills' . $rel] as $candidate) {
+        if (is_file($candidate)) {
+            return $candidate;
+        }
+    }
+
+    return '';
+}
+
+/**
+ * Run `validate.php gate` from the project root; its output goes to $logFile.
+ *
+ * @return array{code: int, count: int, first: string, why: string} why: '' when the gate ran; first: the first
+ *   failing check, '' when none
+ */
+function rf_run_gate(string $root, string $gateScript, string $logFile): array
+{
+    $fail = static fn (string $why, int $code = -1): array => ['code' => $code, 'count' => 0, 'first' => '', 'why' => $why];
+    if ($gateScript === '' || !is_file($gateScript)) {
+        return $fail('no validate.php found');
+    }
+    $proc = @proc_open([PHP_BINARY, $gateScript, 'gate'], [1 => ['pipe', 'w'], 2 => ['file', $logFile, 'w']], $pipes, $root);
+    if (!is_resource($proc)) {
+        return $fail('the gate could not start');
+    }
+    $out = (string)stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    $code = proc_close($proc);
+    file_put_contents($logFile, $out . "\nexit " . $code . "\n", FILE_APPEND);
+    $json = json_decode($out, true);
+    if (!is_array($json)) {
+        return $fail(sprintf('the gate exited %d without a JSON report', $code), $code);
+    }
+    $first = '';
+    foreach ((array)($json['checks'] ?? []) as $name => $check) {
+        if (is_array($check) && ($check['status'] ?? '') === 'error') {
+            $finding = $check['findings'][0] ?? null;
+            $text = is_array($finding) ? (string)json_encode($finding, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : (is_scalar($finding) ? (string)$finding : '');
+            $first = $name . ': ' . ($text !== '' ? $text : (int)($check['findingCount'] ?? 0) . ' finding(s)');
+
+            break;
+        }
+    }
+    $errors = array_values(array_filter((array)($json['errors'] ?? []), 'is_string'));
+    if ($code === 2 && $first === '') {
+        return $fail($errors !== [] ? 'the gate could not run: ' . $errors[0] : 'the gate exited 2 and named no failing check', $code);
+    }
+    if (!in_array($code, [0, 1, 2], true)) {
+        return $fail(sprintf('the gate exited %d', $code), $code);
+    }
+
+    return ['code' => $code, 'count' => (int)($json['gatingCount'] ?? 0), 'first' => $first, 'why' => ''];
+}
+
+/**
+ * The data gate before a data import or `docker/sdk up` step, when the project has
+ * `.ai-dev/gate-baseline.json`. True when the gate passed (exit 0 or 1); false when it has a gating
+ * finding or did not run: the step does not run (no gate, no import).
+ */
+function rf_gate_passes(string $root, int $number): bool
+{
+    $gateScript = rf_gate_script($root);
+    $log = sprintf('%s/logs/%02d-data-gate.log', RF_STATE, $number);
+    $gate = rf_run_gate($root, $gateScript, $root . '/' . $log);
+    $byHand = $gateScript !== '' ? $gateScript : '<skill-dir>/../spryker-import-tools/scripts/validate.php';
+    if ($gate['why'] !== '') {
+        printf("%2d  data gate (validate.php gate)  not run  %s\n", $number, is_file($root . '/' . $log) ? $log : '-');
+        printf("The data gate did not run: %s. The step does not run without the gate (%s exists). Run `php %s gate` from the project root; when it passes, resume with --from %d.\n", $gate['why'], RF_GATE_BASELINE, $byHand, $number);
+
+        return false;
+    }
+    printf("%2d  data gate (validate.php gate)  exit %d  %s\n", $number, $gate['code'], $log);
+    if ($gate['code'] === 2) {
+        printf("The data gate has %d gating finding(s) (first: %s). The step does not run. Run `php %s gate` from the project root, fix the findings, then resume with --from %d.\n", $gate['count'], mb_substr($gate['first'], 0, 200), $byHand, $number);
+
+        return false;
+    }
+
+    return true;
+}
+
+/**
  * Run the selected steps of the plan (step numbers, 1-based). Container checks: console list for
  * importers and translator:generate-cache, /data/node_modules for the Yves build, the vendor frontend
  * dependencies before a build.
@@ -1008,6 +1122,7 @@ function rf_run(string $root, array $plan, array $selected, string $planFile): i
     }
     $consoleList = null;
     $checkedFrontend = false;
+    $gatePassed = false;
     $number = 0;
     $ran = 0;
     foreach ($plan['steps'] as $i => $step) {
@@ -1058,6 +1173,16 @@ function rf_run(string $root, array $plan, array $selected, string $planFile): i
             if ($code !== 0) {
                 $call = ['up', '--assets'];
                 printf("%2d  /data/node_modules is absent in the cli container: running docker/sdk up --assets instead of frontend:yves:build\n", $number);
+            }
+        }
+        $gated = $call[0] === 'up' || in_array($step['key'], ['data:import', 'data:import:glossary'], true);
+        if ($gated && !$gatePassed && is_file($root . '/' . RF_GATE_BASELINE)) {
+            $gatePassed = rf_gate_passes($root, $number);
+            if (!$gatePassed) {
+                $left = array_values(array_filter($selected, static fn (int $n): bool => $n >= $number));
+                printf("Stopped at step %d. Steps %s did not run (resume with --from %d).\n", $number, rf_ranges($left), $number);
+
+                return 1;
             }
         }
         $code = rf_execute($call, $root, $logFile);
@@ -1329,6 +1454,11 @@ function rf_plan_main(string $root, array $args, string $planFile): int
 
             return 2;
         }
+    }
+    if ($base === '' || str_starts_with($base, '-')) {
+        fwrite(STDERR, "--base takes a git ref such as HEAD~1; a value that starts with - is not accepted\n");
+
+        return 2;
     }
     foreach ($flags['router'] as $router) {
         if (!isset(RF_ROUTERS[$router])) {

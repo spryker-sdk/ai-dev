@@ -31,8 +31,10 @@
  *   per role: default 20, 0 or more than 200 = 200.
  * login: <app> is yves, agent, backoffice, merchant-portal (a session: the cookie jar), glue (a token
  *   from /access-tokens), glue-storefront or glue-backend (a token from /token); --path changes the
- *   login or token path. Only hosts the deploy file names (host and port): when the login page, its
- *   form action or a redirect leads to another host, the script stops there. Redirects after the
+ *   login or token path on the same host: it starts with exactly one /, without a host, a scheme or
+ *   a space; another --path is a usage error. Only hosts the deploy file names (host and port): the
+ *   script checks the login URL before the first request, and when the login page, its form action
+ *   or a redirect leads to another host, the script stops there. Redirects after the
  *   login form are followed as GET requests only, at most 5. The password comes from
  *   SPRYKER_RUNTIME_PASSWORD, else from the project's files: a plain password of the account, or,
  *   for a hashed one, a plain password from the project's files that verifies against the hash.
@@ -41,9 +43,9 @@
  *   password, the cookie value or the token.
  *
  * Exit codes. env, accounts: 0, 2 usage, no deploy file / application, or a deploy file the reader
- * cannot parse. login: 0 logged in, 1 the application refused the login, 2 usage, a deploy file the
- * reader cannot parse, a host outside the deploy file (given, or reached by a redirect or a form
- * action), or no password, 3 the host did not answer, showed no login form, or answered HTTP 4xx/5xx
+ * cannot parse. login: 0 logged in, 1 the application refused the login, 2 usage, a --path that is
+ * not a path on the host, a deploy file the reader cannot parse, a host outside the deploy file
+ * (given, or reached by a redirect or a form action), or no password, 3 the host did not answer, showed no login form, or answered HTTP 4xx/5xx
  * on a page that is not the login page.
  */
 
@@ -68,7 +70,8 @@ accounts  The seeded Back Office users, agents, merchant users and customers: on
           contain the text. --limit: lines per role (default 20, at most 200).
 login     <app>: yves, agent, backoffice, merchant-portal (cookie jar); glue, glue-storefront,
           glue-backend (token). --region or --host: a host of the deploy file. --path: another login
-          or token path. --insecure: accept a self-signed certificate. The password comes from
+          or token path on that host, with one leading / (no host, no scheme).
+          --insecure: accept a self-signed certificate. The password comes from
           SPRYKER_RUNTIME_PASSWORD, else from the project's files. Prints the session or token file.
 smoke     One GET without login per application; no redirects. Writes .ai-dev/runtime/smoke.json.
 No call prints a password, a cookie value, a token or a credential of the deploy file.
@@ -699,6 +702,12 @@ function sr_session_file(string $root, string $app, string $user, string $extens
 function sr_login(string $root, array $deploy, string $deployFile, string $app, string $user, ?string $region, ?string $host, ?string $path, bool $insecure): int
 {
     $login = SR_LOGINS[$app];
+    // The path goes after the endpoint URL: one leading slash keeps the host of the endpoint.
+    if ($path !== null && preg_match('#^/(?![/\\\\])[^\x00-\x20\x7f\\\\]*$#', $path) !== 1) {
+        fwrite(STDERR, sprintf("--path %s is not a path on the host: give an absolute path that starts with one /, without a host, a scheme or a space.\n", $path));
+
+        return 2;
+    }
     $endpoints = array_values(array_filter(
         df_applications($deploy),
         static fn (array $row): bool => $row['application'] === $login['application']
@@ -728,6 +737,12 @@ function sr_login(string $root, array $deploy, string $deployFile, string $app, 
     $label = sprintf('%s %s at %s', $app, $user, $endpoint['url']);
     $settings = ['timeout' => 30, 'insecure' => $insecure];
     $loginPath = $path ?? $login['path'];
+    $loginUrl = $endpoint['url'] . $loginPath;
+    if (!sr_host_allowed($deploy, $loginUrl)) {
+        printf("%s: no login: %s is on %s, a host that %s does not name. The password was not sent.\n", $label, $loginPath, sr_host_of($loginUrl), $deployFile);
+
+        return 2;
+    }
 
     if ($login['kind'] === 'session') {
         $jar = sr_session_file($root, $app, $user, 'cookies');
@@ -735,7 +750,7 @@ function sr_login(string $root, array $deploy, string $deployFile, string $app, 
         touch($jar);
         chmod($jar, 0600);
         $settings['cookieJar'] = $jar;
-        $page = sr_follow($deploy, sr_request($endpoint['url'] . $loginPath, null, null, $settings), $settings);
+        $page = sr_follow($deploy, sr_request($loginUrl, null, null, $settings), $settings);
         $loginPage = $page['response'];
         if ($page['refused'] !== null) {
             printf("%s: no login: the login page is on %s, a host that %s does not name. The password was not sent.\n", $label, sr_host_of($page['refused']), $deployFile);
@@ -796,8 +811,8 @@ function sr_login(string $root, array $deploy, string $deployFile, string $app, 
     }
 
     $response = $login['kind'] === 'json-token'
-        ? sr_request($endpoint['url'] . $loginPath, (string)json_encode(['data' => ['type' => 'access-tokens', 'attributes' => ['username' => $user, 'password' => $password]]]), 'application/vnd.api+json', $settings)
-        : sr_request($endpoint['url'] . $loginPath, http_build_query(['grant_type' => 'password', 'username' => $user, 'password' => $password]), 'application/x-www-form-urlencoded', $settings);
+        ? sr_request($loginUrl, (string)json_encode(['data' => ['type' => 'access-tokens', 'attributes' => ['username' => $user, 'password' => $password]]]), 'application/vnd.api+json', $settings)
+        : sr_request($loginUrl, http_build_query(['grant_type' => 'password', 'username' => $user, 'password' => $password]), 'application/x-www-form-urlencoded', $settings);
     if ($response['error'] !== null) {
         printf("%s: no token: the host did not answer (%s)\n", $label, $response['error']);
 

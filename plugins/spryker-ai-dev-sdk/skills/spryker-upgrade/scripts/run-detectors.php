@@ -14,7 +14,9 @@
  *         check-typed-members --baseline, check-constraint-style,
  *         check-vendor-class-replacement, check-constant-overrides --snapshot.
  *         Phase 0.5 runs coverage-gaps in the container. The --baseline detectors refuse (exit 2) to replace
- *         an existing Phase 0 result; --force goes to them and records it again.
+ *         an existing Phase 0 result; --force goes to them and records it again. A snapshot detector
+ *         whose state file exists is skipped with a SKIPPED line, so a run after composer update keeps
+ *         the pre-update snapshot; --force runs it and records the snapshot again.
  * phase3: check-typed-members (first: its fatals abort the console), list-major-bumps,
  *         check-dead-overrides verify, twig-shadow-map diff, check-plugin-usage,
  *         check-config-constants, check-constant-overrides, check-performance.
@@ -71,6 +73,39 @@ function rd_plan(string $phase, array $typedMembersDirs, bool $force = false): a
         ['check-constant-overrides.php', []],
         ['check-performance.php', []],
     ];
+}
+
+/**
+ * The state files of a Phase 0 snapshot detector, relative to the state directory; [] for the others.
+ *
+ * @param list<string> $args
+ *
+ * @return list<string>
+ */
+function rd_snapshot_files(string $script, array $args): array
+{
+    return match (true) {
+        $script === 'check-dead-overrides.php' && in_array('snapshot', $args, true) => ['override-map.json'],
+        $script === 'twig-shadow-map.php' && in_array('snapshot', $args, true) => ['twig-shadow-map.json', 'vendor-baseline'],
+        $script === 'check-constant-overrides.php' && in_array('--snapshot', $args, true) => ['constant-overrides-baseline.json'],
+        default => [],
+    };
+}
+
+/**
+ * The first state file of the snapshot detector that exists, or null.
+ *
+ * @param list<string> $args
+ */
+function rd_existing_snapshot(string $script, array $args, string $stateDir): ?string
+{
+    foreach (rd_snapshot_files($script, $args) as $file) {
+        if (file_exists($stateDir . '/' . $file)) {
+            return $file;
+        }
+    }
+
+    return null;
 }
 
 /**
@@ -149,11 +184,17 @@ function rd_main(array $argv): int
         return 2;
     }
     $root = spryker_upgrade_project_root();
+    $stateDir = spryker_upgrade_state_path($root);
 
     $found = false;
     $notRun = [];
     foreach (rd_plan($phase, $typedMembersDirs, $force) as [$script, $scriptArgs]) {
         $detector = basename($script, '.php');
+        $snapshot = $force ? null : rd_existing_snapshot($script, $scriptArgs, $stateDir);
+        if ($snapshot !== null) {
+            fwrite(STDOUT, sprintf("%s: SKIPPED: %s exists. The Phase 0 snapshot is kept; add --force to record it again.\n", $detector, $snapshot));
+            continue;
+        }
         [$code, $stdout, $stderr] = rd_run($script, array_merge($scriptArgs, ['--limit', (string)$options['limit']]), $root);
         $error = rd_first_line($stderr);
         if (($code !== 0 && $code !== 1) || !rd_has_verdict($detector, $stdout)) {

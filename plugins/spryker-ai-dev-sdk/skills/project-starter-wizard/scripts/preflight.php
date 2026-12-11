@@ -405,9 +405,20 @@ function pc_check_platform(array &$f): void
     }
 }
 
+/**
+ * Removes the user info (`user:password@`) from every URL in the text, so a token in a remote URL
+ * reaches neither the output nor the report. The match runs to the last `@` before the path: a
+ * password can hold `@`.
+ */
+function pc_strip_userinfo(string $text): string
+{
+    return (string) preg_replace('#\b([a-z][a-z0-9+.-]*://)[^/\s]+@#i', '$1', $text);
+}
+
 function pc_check_remote(string $root, array &$f): void
 {
     $remote = pc_probe('git-remote', ['git', 'remote', '-v'], $root);
+    $remote['out'] = pc_strip_userinfo($remote['out']);
     if ($remote['exit'] !== 0) {
         pc_add($f, 'remote', 'not-checked', 'git remote: ' . mb_strimwidth(trim($remote['out']), 0, 100, '…'));
 

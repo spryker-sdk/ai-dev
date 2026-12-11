@@ -13,8 +13,9 @@
  *                       [--schema <file>] [--namespace <Ns>] [--force]
  *
  * The script writes only inside the project, and its detail to .ai-dev/data-import/data-import.md. It
- * refuses to overwrite an existing module file unless --force is given; the registration and the yml entry
- * are added only when absent. It runs no console command.
+ * refuses to overwrite an existing module file unless --force is given. It never replaces an existing
+ * transfer file or CSV, also with --force. The registration and the yml entry are added only when absent.
+ * It runs no console command.
  *
  * Exit codes: 0 everything written; 1 refused (a file exists) or an edit left for a hand edit; 2 the script
  * could not run (usage, no schema for the table, no composer.json in the working folder).
@@ -60,8 +61,10 @@ after the last data_entity entry of that file.
   --type     the import type (default: the entity in kebab-case)
   <Ns>       --namespace, else the first entry of KernelConstants::PROJECT_NAMESPACES, else Pyz
 
-An existing module file stops the run before any write (--force replaces them). Each written PHP file is
-checked with the PHP tokenizer. The CSV gets the header row only: the rows are yours.
+An existing module file stops the run before any write (--force replaces the files of <Module>DataImport).
+The script never replaces an existing transfer file or CSV, also with --force: it keeps them and names the
+transfer properties or the CSV header row to add by hand. Each written PHP file is checked with the PHP
+tokenizer. A new CSV gets the header row only: the rows are yours.
 
 Output: at most 12 lines; the detail goes to .ai-dev/data-import/data-import.md.
 
@@ -358,7 +361,7 @@ function di_finish(string $root, array $lines, array $detail, int $exit): int
 // --- generation ------------------------------------------------------------------------------------
 
 /**
- * @return array{files: array<string, string>, notes: list<string>, plugin: string, csv: string, type: string}|string
+ * @return array{files: array<string, string>, shared: array<string, string>, properties: list<string>, entity: string, notes: list<string>, plugin: string, csv: string, type: string}|string
  */
 function di_build(string $root, array $o): array|string
 {
@@ -522,9 +525,12 @@ function di_build(string $root, array $o): array|string
     foreach ($files as $path => $code) {
         $files[$path] = di_sort_uses($code);
     }
-    $files["src/{$ns}/Shared/{$o['module']}/Transfer/" . strtolower(di_upper($o['module'])) . '.transfer.xml'] = di_render('transfer.xml.tpl', $common + ['{{PROPERTIES}}' => implode("\n", $properties)]);
+    // Files outside the module: written only when absent, never replaced.
     $header = array_values(array_diff(array_values($constants), array_keys($lookups)));
-    $files[$csv] = implode(',', $header) . "\n";
+    $shared = [
+        "src/{$ns}/Shared/{$o['module']}/Transfer/" . strtolower(di_upper($o['module'])) . '.transfer.xml' => di_render('transfer.xml.tpl', $common + ['{{PROPERTIES}}' => implode("\n", $properties)]),
+        $csv => implode(',', $header) . "\n",
+    ];
 
     $notes = ["schema: {$table['file']} ({$table['phpName']}), upsert key {$key}"];
     foreach ($table['fks'] as $fk => $ref) {
@@ -533,7 +539,7 @@ function di_build(string $root, array $o): array|string
         }
     }
 
-    return ['files' => $files, 'notes' => $notes, 'plugin' => "{$ns}\\Zed\\{$module}\\Communication\\Plugin\\{$entity}DataImportPlugin", 'csv' => $csv, 'type' => $type];
+    return ['files' => $files, 'shared' => $shared, 'properties' => $properties, 'entity' => $entity, 'notes' => $notes, 'plugin' => "{$ns}\\Zed\\{$module}\\Communication\\Plugin\\{$entity}DataImportPlugin", 'csv' => $csv, 'type' => $type];
 }
 
 // --- main ------------------------------------------------------------------------------------------
@@ -588,11 +594,20 @@ function di_main(array $argv): int
     }
     $existing = array_values(array_filter(array_keys($build['files']), static fn (string $p): bool => is_file($root . '/' . $p)));
     if ($existing !== [] && !$o['force']) {
-        return di_finish($root, ['refused: ' . count($existing) . ' file(s) exist (first: ' . $existing[0] . ') — nothing written; --force replaces them'], array_map(static fn (string $p): string => "exists: {$p}", $existing), 1);
+        return di_finish($root, ['refused: ' . count($existing) . " module file(s) exist (first: {$existing[0]}) — nothing written; --force replaces the files of {$o['module']}DataImport"], array_map(static fn (string $p): string => "exists: {$p}", $existing), 1);
     }
     foreach ($build['files'] as $path => $code) {
         if (str_ends_with($path, '.php') && !di_parses($code)) {
             return di_finish($root, ["refused: the generated {$path} does not parse — nothing written"], [], 2);
+        }
+    }
+    // The transfer file and the CSV can hold other transfers and rows: an existing one is kept, also with --force.
+    $kept = [];
+    foreach ($build['shared'] as $path => $code) {
+        if (is_file($root . '/' . $path)) {
+            $kept[$path] = (string) file_get_contents($root . '/' . $path);
+        } else {
+            $build['files'][$path] = $code;
         }
     }
     foreach ($build['files'] as $path => $code) {
@@ -604,6 +619,21 @@ function di_main(array $argv): int
         'module: ' . count($build['files']) . " file(s) written for {$o['module']}DataImport (" . ($existing === [] ? 'new' : count($existing) . ' replaced with --force') . "), import type {$build['type']}",
         ...$build['notes'],
     ];
+    $detail = [];
+    foreach ($kept as $path => $text) {
+        if ($path === $build['csv']) {
+            continue;
+        }
+        $defined = str_contains($text, '<transfer name="' . $build['entity'] . '"');
+        $missing = array_values(array_filter(array_map('trim', $build['properties']), static fn (string $p): bool => !$defined || !str_contains($text, $p)));
+        if ($missing === []) {
+            $lines[] = "transfer: {$path} kept, it defines {$build['entity']} already";
+        } else {
+            $lines[] = "transfer: {$path} exists and is kept — add the {$build['entity']} transfer properties by hand (listed in the detail file)";
+            $detail[] = "add to {$path}, in <transfer name=\"{$build['entity']}\">: " . implode(' ', $missing);
+            $exit = 1;
+        }
+    }
 
     // Registration.
     $providers = [];
@@ -645,9 +675,17 @@ function di_main(array $argv): int
             $lines[] = "yml: entry added to {$o['yml']}";
         }
     }
-    $lines[] = "csv: {$build['csv']} has the header row only — add the rows";
+    $header = rtrim($build['shared'][$build['csv']], "\n");
+    if (!isset($kept[$build['csv']])) {
+        $lines[] = "csv: {$build['csv']} has the header row only — add the rows";
+    } elseif (rtrim((string) strtok($kept[$build['csv']], "\n"), "\r") === $header) {
+        $lines[] = "csv: {$build['csv']} kept, its header row matches";
+    } else {
+        $lines[] = "csv: {$build['csv']} exists and is kept — its header row must be: {$header}";
+        $exit = 1;
+    }
 
-    return di_finish($root, $lines, array_map(static fn (string $p): string => "written: {$p}", array_keys($build['files'])), $exit);
+    return di_finish($root, $lines, array_merge($detail, array_map(static fn (string $p): string => "written: {$p}", array_keys($build['files'])), array_map(static fn (string $p): string => "kept: {$p}", array_keys($kept))), $exit);
 }
 
 if (realpath($argv[0] ?? '') === __FILE__) {

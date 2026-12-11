@@ -159,6 +159,23 @@ check('--force rewrites (exit 0)', $code === 0 && str_contains($out, '--force'))
 check('--force: registration and yml entry are not added twice', substr_count((string) file_get_contents("{$p}/src/Pyz/Zed/DataImport/DataImportDependencyProvider.php"), 'new PickerDataImportPlugin()') === 1 && substr_count((string) file_get_contents("{$p}/data/import/common/minimal.yml"), 'data_entity: picker') === 1);
 check('--force: output says both are already there', str_contains($out, 'registration: already') && str_contains($out, 'already has data_entity picker'));
 
+echo "an existing transfer file and CSV are kept, also with --force\n";
+$p = project('kept');
+$transferFile = "{$p}/src/Pyz/Shared/Picker/Transfer/picker.transfer.xml";
+$csvFile = "{$p}/data/import/common/common/picker.csv";
+@mkdir(dirname($transferFile), 0777, true);
+@mkdir(dirname($csvFile), 0777, true);
+$ownTransfer = "<?xml version=\"1.0\"?>\n<transfers xmlns=\"spryker:transfer-01\">\n    <transfer name=\"PickerShift\">\n        <property name=\"idPickerShift\" type=\"int\"/>\n    </transfer>\n</transfers>\n";
+$ownCsv = "picker_key,first_name\npk-1,Anna\npk-2,Ben\n";
+file_put_contents($transferFile, $ownTransfer);
+file_put_contents($csvFile, $ownCsv);
+[$code, $out] = run($p, ['--module', 'Picker', '--table', 'pyz_picker', '--lookup', 'fk_company=key', '--yml', 'data/import/common/minimal.yml']);
+check('only the transfer file and the CSV exist: the module is written, exit 1 for the hand edits', $code === 1 && is_file("{$p}/{$base}/PickerDataImportConfig.php") && !str_contains($out, '--force'));
+check('the transfer file and the CSV are unchanged', (string) file_get_contents($transferFile) === $ownTransfer && (string) file_get_contents($csvFile) === $ownCsv);
+check('output names the transfer properties and the CSV header row to add', str_contains($out, 'transfer properties by hand') && str_contains($out, 'header row must be: picker_key,first_name,middle_name,rating,is_active,date_of_birth,company_key') && str_contains((string) file_get_contents("{$p}/.ai-dev/data-import/data-import.md"), '<property name="idPicker" type="int"/>'));
+[$code, $out] = run($p, ['--module', 'Picker', '--table', 'pyz_picker', '--lookup', 'fk_company=key', '--yml', 'data/import/common/minimal.yml', '--force']);
+check('--force replaces the module files and keeps the transfer file and the CSV', str_contains($out, 'replaced with --force') && (string) file_get_contents($transferFile) === $ownTransfer && (string) file_get_contents($csvFile) === $ownCsv);
+
 echo "yml shapes\n";
 $p = project('yml');
 [$code] = run($p, ['--module', 'Picker', '--table', 'pyz_picker', '--lookup', 'fk_company=key', '--yml', 'data/import/common/two-space.yml']);

@@ -58,7 +58,7 @@ All demo accounts share the **same default password: `change123`**. Each actor h
 | **Merchant user** | `harald@spryker.com` | `<host:merchant-portal>/security-merchant-portal-gui/login` | `merchant-user (<merchant reference>)` | Merchant Portal — **one** merchant only |
 | **Merchant Agent** | from the accounts call | `<host:merchant-portal>/security-merchant-portal-gui/login` | `merchant-agent` (else see the DB lookup below) | Merchant Portal — **across multiple** merchants |
 
-**Log in without a browser:** `php $RT/runtime.php login <app> <user>` first, before a login in the browser. It posts only to hosts of the deploy file and leaves the session or the token in a file under `.ai-dev/runtime/sessions/`. No call prints a password, a cookie value or a token. Exit 1 is a refused login: a credentials question (see the next section).
+**Log in without a browser:** `php $RT/runtime.php login <app> <user>` first, before a login in the browser. It sends requests only to hosts of the deploy file: `--path` takes a path on that host with one leading `/`, never a host or a URL. It leaves the session or the token in a file under `.ai-dev/runtime/sessions/`. No call prints a password, a cookie value or a token. Exit 1 is a refused login: a credentials question (see the next section).
 
 > **Merchant user vs Merchant Agent** share the same login URL; the difference is **scope**. A Merchant user is bound to exactly one merchant via `spy_merchant_user.fk_merchant` (e.g. `harald@spryker.com` → "Spryker", `michele@sony-experts.com` → "Sony Experts") and sees only that seller's data. A Merchant Agent acts across many merchants. Pick the account by the scope the task needs.
 

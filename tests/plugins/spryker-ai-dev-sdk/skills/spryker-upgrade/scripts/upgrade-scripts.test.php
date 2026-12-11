@@ -1586,6 +1586,27 @@ write_file($keyState . '/plugin-usage-baseline.json', "{not json\n");
 check('baseline: a Phase 0 result that is not valid JSON -> a note', str_contains($keyBadOut, 'NOTE: plugin-usage-baseline.json is not valid JSON'));
 check('run-detectors: --force reaches the --baseline detectors only', rd_plan('phase0', [], true)[3] === ['check-plugin-usage.php', ['--baseline', '--force']] && rd_plan('phase0', [], true)[1] === ['check-dead-overrides.php', ['snapshot']]);
 
+// --- run-detectors phase0 keeps the snapshots of an earlier Phase 0 ---
+$snapDir = $tmp . '/detectors-snapshots';
+$snapState = $snapDir . '/.state';
+write_file($snapDir . '/composer.json', "{}\n");
+write_file($snapDir . '/vendor/autoload.php', "<?php\n");
+mkdir($snapDir . '/src/Pyz', 0777, true);
+$snapFiles = ['override-map.json', 'twig-shadow-map.json', 'vendor-baseline/spryker/foo/src/Spryker/Yves/Foo/Theme/default/foo.twig', 'constant-overrides-baseline.json'];
+foreach ($snapFiles as $snapFile) {
+    write_file($snapState . '/' . $snapFile, "pre-update\n");
+}
+$snapKept = static fn (): bool => array_filter($snapFiles, static fn (string $f): bool => @file_get_contents($snapState . '/' . $f) !== "pre-update\n") === [];
+[, $snapOut] = run_script('run-detectors.php', ['phase0'], $snapDir, $snapState);
+check('run-detectors: phase0 over existing snapshots skips the snapshot detectors and keeps their files', $snapKept()
+    && str_contains($snapOut, "check-dead-overrides: SKIPPED: override-map.json exists. The Phase 0 snapshot is kept; add --force to record it again.\n")
+    && str_contains($snapOut, 'twig-shadow-map: SKIPPED: twig-shadow-map.json exists')
+    && str_contains($snapOut, 'check-constant-overrides: SKIPPED: constant-overrides-baseline.json exists'));
+[, $snapForceOut] = run_script('run-detectors.php', ['phase0', '--force'], $snapDir, $snapState);
+check('run-detectors: phase0 --force records the snapshots again', !str_contains($snapForceOut, 'SKIPPED')
+    && (string)@file_get_contents($snapState . '/override-map.json') !== "pre-update\n"
+    && !is_file($snapState . '/' . $snapFiles[2]));
+
 check('run-detectors: Phase 0 order of the skill text, with --baseline on the detectors without a snapshot; coverage-gaps is not in it (Phase 0.5, container)', array_map(static fn (array $c): string => $c[0] . ' ' . implode(' ', $c[1]), rd_plan('phase0', [])) === [
     'check-platform-alignment.php ', 'check-dead-overrides.php snapshot', 'twig-shadow-map.php snapshot', 'check-plugin-usage.php --baseline',
     'check-config-constants.php --baseline', 'check-typed-members.php --baseline', 'check-constraint-style.php ',

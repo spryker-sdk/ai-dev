@@ -115,7 +115,7 @@ When something turns up, read the section for its area (the headings name the ar
    script -q /dev/null docker/sdk cli php .spryker-upgrade/state/storage-search-counts.php --snapshot before
    ```
    `run-detectors.php` exit 2 names a detector that did not run: run it alone, fix the cause, run it
-   again. A Phase 0 result is not replaced (exit 2): after a fix of a pre-existing break, run
+   again. A Phase 0 result or snapshot is not replaced (exit 2 or `SKIPPED`): after a fix of a pre-existing break, run
    `run-detectors.php phase0 --force`. Phase 0.5 runs `coverage-gaps.php`.
 5. MISSING plugins, config problems or unloadable classes in these baselines are pre-existing breaks,
    usually leftovers of a removed feature. Surface them, offer to fix first, at minimum record counts.

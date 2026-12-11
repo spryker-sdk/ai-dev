@@ -127,9 +127,16 @@ if ($doc !== null) {
 }
 [$code, $out] = run($p, ['--module', 'CompanyCatalog', '--table', 'pyz_company_catalog', '--append', '--column', 'name:VARCHAR(64)', '--file', 'src/Acme/Zed/CompanyCatalog/Persistence/Propel/Schema/pyz_company_catalog.schema.xml']);
 check('--append of a table already in the file is refused (exit 1)', $code === 1 && str_contains($out, 'already has table'));
+$before = (string) file_get_contents($file);
+[$code, $out] = run($p, ['--module', 'CompanyCatalog', '--table', 'pyz_company_catalog', '--force', '--column', 'title:VARCHAR(64):required']);
+check('--force on a file with another table is refused (exit 1), the other table and --append named', $code === 1 && str_contains($out, 'holds other tables (pyz_company_catalog_category)') && str_contains($out, '--append') && !str_contains($out, 'replaced'));
+check('the refused --force leaves both tables and their columns', (string) file_get_contents($file) === $before);
+$p = project('force');
+run($p, ['--module', 'CompanyCatalog', '--table', 'pyz_company_catalog', '--column', 'name:VARCHAR(255):required']);
+$file = "{$p}/src/Acme/Zed/CompanyCatalog/Persistence/Propel/Schema/pyz_company_catalog.schema.xml";
 [$code, $out] = run($p, ['--module', 'CompanyCatalog', '--table', 'pyz_company_catalog', '--force', '--column', 'title:VARCHAR(64):required']);
 $doc = xml($file);
-check('--force replaces the file (exit 0, one table)', $code === 0 && $doc !== null && xpath($doc)->query('//s:table')->length === 1 && str_contains($out, 'replaced'));
+check('--force replaces a file that holds only this table (exit 0)', $code === 0 && $doc !== null && xpath($doc)->query('//s:column[@name="title"]')->length === 1 && str_contains($out, 'replaced'));
 
 echo "behaviors and types\n";
 $p = project('types');

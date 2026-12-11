@@ -468,6 +468,51 @@ check('run --from --force: runs the step', refresh($project, ['run', '--from', '
 refresh($project, ['plan', 'M:config/Zed/navigation.xml'], $env);
 check('run --from: a finished log -> runs the step', refresh($project, ['run', '--from', '2'], $env)[0] === 0);
 
+// --base: a value that starts with - is no git option
+$injected = $tmp . '/injected.txt';
+[$dashCode, $dashOut] = refresh($project, ['plan', '--base', '--output=' . $injected, '--print-only'], $env);
+check('plan --base: a value that starts with - -> exit 2, git does not get it', $dashCode === 2 && !is_file($injected) && str_contains($dashOut, '--base takes a git ref'));
+
+// a deleted schema file: a decision, no propel:install
+$schema = 'src/Pyz/Zed/Cart/Persistence/Propel/Schema/spy_cart.schema.xml';
+[, $deletedSchemaOut] = refresh($project, ['plan', 'D:' . $schema, '--print-only'], $env);
+check('plan: a deleted schema file -> a decision, no propel:install', plan_commands($deletedSchemaOut) === [] && str_contains($deletedSchemaOut, "Needs a decision:\n  - propel:install is not planned: $schema was deleted"));
+[, $mixedSchemaOut] = refresh($project, ['plan', 'D:' . $schema, 'M:src/Pyz/Zed/Brand/Persistence/Propel/Schema/pyz_brand.schema.xml', '--print-only'], $env);
+check('plan: a deleted and a changed schema file -> no propel:install, the other file named', plan_commands($mixedSchemaOut) === [] && str_contains($mixedSchemaOut, 'also needed for 1 other change'));
+
+// run: the data gate before a data import and before docker/sdk up --assets
+write_file($stub . '/gate.php', "<?php\nfile_put_contents('" . $stub . "/gate.calls', getcwd() . \"\\n\", FILE_APPEND);\n\$mode = trim((string)@file_get_contents('" . $stub . "/gate.mode'));\nif (\$mode === 'gating') {\n    echo json_encode(['status' => 'error', 'gatingCount' => 1, 'summary' => ['paths: 1 finding(s)'], 'checks' => ['paths' => ['status' => 'error', 'findingCount' => 1, 'findings' => ['data/import/x.csv missing']]]]);\n    exit(2);\n}\nif (\$mode === 'broken') {\n    echo json_encode(['status' => 'error', 'gatingCount' => 1, 'errors' => ['no manifest'], 'checks' => []]);\n    exit(2);\n}\necho json_encode(['status' => 'warning', 'gatingCount' => 0, 'warningCount' => 1, 'checks' => []]);\nexit(1);\n");
+$gateEnv = $env + ['AIDEV_HOOK_TEST' => '1', 'AIDEV_HOOK_GATE_SCRIPT' => $stub . '/gate.php'];
+$gateRun = static function (array $planArgs, string $mode, array $extraEnv = []) use ($project, $stub, $gateEnv): array {
+    file_put_contents($stub . '/gate.mode', $mode);
+    @unlink($stub . '/gate.calls');
+    @unlink($stub . '/calls.log');
+    refresh($project, array_merge(['plan'], $planArgs), $gateEnv);
+
+    return refresh($project, ['run'], array_merge($gateEnv, $extraEnv));
+};
+check('gate lookup: validate.php of spryker-import-tools next to the skill', getenv('AIDEV_HOOK_TEST') === '1' || realpath(rf_gate_script($project)) === realpath(SCRIPT_DIR . '/../../spryker-import-tools/scripts/validate.php'));
+$importPlan = ['M:config/Zed/navigation.xml', 'A:data/import/common/common/category.csv'];
+[$noBaselineCode] = $gateRun($importPlan, 'gating');
+check('run: no .ai-dev/gate-baseline.json -> the gate does not run', $noBaselineCode === 0 && !is_file($stub . '/gate.calls'));
+write_file($project . '/.ai-dev/gate-baseline.json', '{}');
+[$gatedCode, $gatedOut] = $gateRun($importPlan, 'gating');
+$gatedCalls = (string)@file_get_contents($stub . '/calls.log');
+check('run: a gating finding -> exit 1 before the data import, the finding named', $gatedCode === 1 && trim((string)file_get_contents($stub . '/gate.calls')) === $project && str_contains($gatedOut, 'data gate (validate.php gate)  exit 2') && str_contains($gatedOut, '1 gating finding(s) (first: paths: data/import/x.csv missing). The step does not run.') && str_contains($gatedOut, 'Stopped at step 3. Steps 3 did not run (resume with --from 3).') && str_contains($gatedCalls, 'navigation:build-cache') && !str_contains($gatedCalls, 'data:import:category'));
+[$brokenGateCode, $brokenGateOut] = $gateRun($importPlan, 'broken');
+check('run: a gate that cannot run -> exit 1, the step does not run', $brokenGateCode === 1 && str_contains($brokenGateOut, 'The data gate did not run: the gate could not run: no manifest') && !str_contains((string)@file_get_contents($stub . '/calls.log'), 'data:import:category'));
+[$cleanGateCode, $cleanGateOut] = $gateRun($importPlan, 'clean');
+check('run: a gate with warnings only -> the data import runs', $cleanGateCode === 0 && str_contains($cleanGateOut, 'data gate (validate.php gate)  exit 1') && str_contains((string)file_get_contents($stub . '/calls.log'), 'console data:import:category'));
+[$noGateCode, $noGateOut] = $gateRun($importPlan, 'clean', ['AIDEV_HOOK_GATE_SCRIPT' => $stub . '/missing.php']);
+check('run: no validate.php found -> exit 1, the step does not run', $noGateCode === 1 && str_contains($noGateOut, 'The data gate did not run: no validate.php found') && !str_contains((string)@file_get_contents($stub . '/calls.log'), 'data:import:category'));
+file_put_contents($stub . '/node.exit', '2');
+[$upGateCode, $upGateOut] = $gateRun(['M:src/Pyz/Yves/CartPage/Theme/default/components/molecules/cart-item/cart-item.scss'], 'gating');
+check('run: a gating finding -> docker/sdk up --assets does not run', $upGateCode === 1 && str_contains($upGateOut, 'running docker/sdk up --assets instead') && !str_contains((string)@file_get_contents($stub . '/calls.log'), 'up --assets'));
+[$upCleanCode, $upCleanOut] = $gateRun(['M:src/Pyz/Yves/CartPage/Theme/default/components/molecules/cart-item/cart-item.scss'], 'clean');
+check('run: a clean gate -> docker/sdk up --assets runs', $upCleanCode === 0 && str_contains($upCleanOut, 'docker/sdk up --assets  exit 0'));
+unlink($stub . '/node.exit');
+unlink($project . '/.ai-dev/gate-baseline.json');
+
 $cleanup = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($cleanup as $entry) {
     $entry->isDir() && !$entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());

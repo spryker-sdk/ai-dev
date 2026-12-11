@@ -161,7 +161,9 @@ php $UP/run-detectors.php phase3 [--limit N] [--typed-members-dir vendor/<v>/<pk
 
 Runs the detectors of the phase in the order of SKILL.md, each as its own process, and prints their
 summaries. `phase0` does not run `coverage-gaps.php`: Phase 0.5 runs it in the container. `--force` goes to the
-`--baseline` detectors. A detector that exits with another code than 0 or 1, or that prints no
+`--baseline` detectors. `phase0` skips a snapshot detector whose snapshot file exists (`override-map.json`,
+`twig-shadow-map.json` or `vendor-baseline/`, `constant-overrides-baseline.json`) and prints a `SKIPPED` line;
+with `--force` it records the snapshot again. A detector that exits with another code than 0 or 1, or that prints no
 verdict line, is reported as `DID NOT RUN` with its first error line; the others still run. The
 first stderr line of a detector that ran is printed under its output. Exit 0 nothing found,
 1 findings, 2 a detector did not run or usage.

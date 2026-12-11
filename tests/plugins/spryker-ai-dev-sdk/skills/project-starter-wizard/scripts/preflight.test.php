@@ -236,6 +236,14 @@ preflight($t, good_probes($t), ['--only', 'flavor'], ['TZ' => 'Pacific/Kiritimat
 preg_match('/^Date: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)$/m', (string) @file_get_contents($t . '/.ai-dev/preflight-report.md'), $m);
 check('report date in the TZ zone', isset($m[1]) && abs((new DateTimeImmutable($m[1], new DateTimeZone('Pacific/Kiritimati')))->getTimestamp() - time()) < 300);
 
+// --- the origin URL loses its user info before output and report ---
+$o = project('remote-credentials');
+$probes = good_probes($o);
+$probes['commands']['git-remote'] = ['out' => "origin\thttps://deploy:" . SECRET . "@git.example.com/acme/shop.git (fetch)\norigin\thttps://deploy:" . SECRET . "@git.example.com/acme/shop.git (push)\n"];
+[$code, $out] = preflight($o, $probes, ['--only', 'remote']);
+$remoteReport = (string) @file_get_contents($o . '/.ai-dev/preflight-report.md');
+check('remote: the credentials of the origin URL are not printed or written to the report', str_contains($out, 'git remote: origin https://git.example.com/acme/shop.git') && !str_contains($out . $remoteReport, SECRET) && !str_contains($out . $remoteReport, 'deploy:') && str_contains($remoteReport, 'https://git.example.com/acme/shop.git'));
+
 // --- usage ---
 [$code] = preflight($tmp, good_probes($tmp));
 check('no composer.json: exit 2', $code === 2);

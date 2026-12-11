@@ -389,6 +389,20 @@ check('login glue: a refused token -> exit 1', $glueFailCode === 1 && str_contai
 [$hostCode, $hostOut] = runtime($project, ['login', 'backoffice', 'admin@shop.local', '--deploy-file', 'deploy.local.yml', '--host', 'evil.example.com']);
 $outputs[] = $hostOut;
 check('login: a host outside the deploy file -> exit 2, nothing sent', $hostCode === 2 && str_contains($hostOut, 'evil.example.com is not a backoffice host of deploy.local.yml'));
+$pathCases = [
+    'glue-storefront, @host' => ['glue-storefront', 'karl@shop.local', "@127.0.0.1:$port2/token"],
+    'glue, .host' => ['glue', 'karl@shop.local', '.evil.example.com/access-tokens'],
+    'glue-backend, //host' => ['glue-backend', 'admin@shop.local', "//127.0.0.1:$port2/token"],
+    'glue-backend, a URL' => ['glue-backend', 'admin@shop.local', "http://127.0.0.1:$port2/token"],
+    'backoffice, @host' => ['backoffice', 'admin@shop.local', "@127.0.0.1:$port2/security-gui/login"],
+    'yves, .host' => ['yves', 'sonia@shop.local', '.evil.example.com/login'],
+];
+foreach ($pathCases as $case => [$pathApp, $pathUser, $badPath]) {
+    $probeBefore = (string)@file_get_contents($tmp . '/server2/requests.log');
+    [$pathCode, $pathOut] = runtime($project, ['login', $pathApp, $pathUser, '--deploy-file', 'deploy.local.yml', '--path', $badPath]);
+    $outputs[] = $pathOut;
+    check("login --path ($case) -> exit 2, refused before any request", $pathCode === 2 && str_contains($pathOut, "--path $badPath is not a path on the host") && !str_contains($pathOut, 'did not answer') && (string)@file_get_contents($tmp . '/server2/requests.log') === $probeBefore);
+}
 $postsBefore = substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post');
 [$ssoCode, $ssoOut] = runtime($project, ['login', 'backoffice', 'admin@shop.local', '--deploy-file', 'deploy.local.yml', '--path', '/sso/login']);
 $outputs[] = $ssoOut;
