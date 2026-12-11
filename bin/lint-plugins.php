@@ -71,14 +71,34 @@ const ALLOWED_SKILL_KEYS = [
 ];
 
 /**
- * Frontmatter keys both harnesses understand on an agent file. "model" and "tools" are excluded
- * on purpose: the two products name models and tools differently, so either one misleads one harness.
+ * Frontmatter keys allowed on an agent file. "model" and "tools" are excluded on purpose: the
+ * harnesses name models and tools differently, so either one misleads one harness. "disallowedTools"
+ * is the exception: it only removes Claude Code tools, and ai-dev:setup drops it from the agents it
+ * installs for every other harness.
  */
 const ALLOWED_AGENT_KEYS = [
     'name',
     'description',
     'user-invocable',
     'disable-model-invocation',
+    'disallowedTools',
+];
+
+/**
+ * The Claude Code tool names that "disallowedTools" on an agent file may contain.
+ */
+const AGENT_DISALLOWED_TOOLS = [
+    'Agent',
+    'Bash',
+    'Edit',
+    'Glob',
+    'Grep',
+    'NotebookEdit',
+    'Read',
+    'Skill',
+    'WebFetch',
+    'WebSearch',
+    'Write',
 ];
 
 /**
@@ -320,6 +340,29 @@ function countHeadings(string $contents): int
     }
 
     return $headings;
+}
+
+/**
+ * "disallowedTools" must be a comma-separated list on one line, and each entry a known tool name:
+ * Claude Code ignores an unknown name, so a typo would leave the tool enabled without a warning.
+ */
+function checkDisallowedTools(string $path, string $value): void
+{
+    if (trim($value) === '') {
+        error($path, '"disallowedTools" is empty; write the tool names as a comma-separated list on one line');
+
+        return;
+    }
+
+    foreach (array_map('trim', explode(',', $value)) as $tool) {
+        if (!in_array($tool, AGENT_DISALLOWED_TOOLS, true)) {
+            error($path, sprintf(
+                '"disallowedTools" names the unknown tool "%s"; allowed: %s',
+                $tool,
+                implode(', ', AGENT_DISALLOWED_TOOLS),
+            ));
+        }
+    }
 }
 
 $limitAllowances = loadLimitAllowances();
@@ -588,6 +631,10 @@ foreach ($pluginDirs as $pluginDir) {
             }
 
             error($path, sprintf('frontmatter key "%s" is not portable across harnesses', $key));
+        }
+
+        if (array_key_exists('disallowedTools', $fields)) {
+            checkDisallowedTools($path, $fields['disallowedTools']);
         }
     }
 }

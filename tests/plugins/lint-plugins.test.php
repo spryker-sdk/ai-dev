@@ -159,6 +159,21 @@ check('agent body of 30000 characters passes', $exit === 0, $out);
 [$exit, $out] = lint(fixture([$agentPath => agent('helper', 30001)]));
 check('agent body of 30001 characters fails', $exit === 1 && str_contains($out, 'agent body is 30001 characters; the limit is 30000'), $out);
 
+// --- 4a. agent frontmatter: disallowedTools ----------------------------------------
+$agentWith = static fn (string $line): string => sprintf("---\nname: helper\ndescription: Helper agent.\n%s\n---\n", $line) . filler(100);
+
+[$exit, $out] = lint(fixture([$agentPath => $agentWith('disallowedTools: Write, Edit, NotebookEdit, Skill')]));
+check('disallowedTools with known tool names passes', $exit === 0 && str_contains($out, '(0 warnings)'), $out);
+
+[$exit, $out] = lint(fixture([$agentPath => $agentWith('disallowedTools: Write, Delete')]));
+check('disallowedTools with an unknown tool name fails', $exit === 1 && str_contains($out, 'names the unknown tool "Delete"'), $out);
+
+[$exit, $out] = lint(fixture([$agentPath => $agentWith("disallowedTools:\n  - Write")]));
+check('disallowedTools as a YAML block list fails', $exit === 1 && str_contains($out, '"disallowedTools" is empty'), $out);
+
+[$exit, $out] = lint(fixture([$agentPath => $agentWith('tools: Read, Grep')]));
+check('tools stays forbidden on an agent', $exit === 1 && str_contains($out, 'frontmatter key "tools" is not portable'), $out);
+
 // --- 5. headings of large reference files -----------------------------------------
 $reference = 'plugins/demo/skills/alpha/references/big.md';
 $headed = static fn (int $headings, int $bytes, string $prefix = ''): string => $prefix

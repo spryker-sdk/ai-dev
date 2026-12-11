@@ -556,6 +556,40 @@ check('CLI add-row: unknown column is a hard error, file untouched', ($arBad['st
 $orderJson = json_decode((string) shell_exec("{$php} {$lib} columns --plain " . escapeshellarg($ap) . ' 2>/dev/null'), true);
 check('CLI: a flag before the file names the actual problem', ($orderJson['status'] ?? '') === 'error' && str_contains(json_encode($orderJson), 'did you put a --flag before the file'));
 
+// --- --backup-dir: a copy of the file before each write ---
+$bkDir = $tmp . '/bk';
+$bkFile = $tmp . '/seed.csv';
+file_put_contents($bkFile, "key,name\nk1,one\n");
+$bkRun = static function (string $args) use ($php, $lib): array {
+    $out = [];
+    $code = 0;
+    exec("{$php} {$lib} {$args} 2>/dev/null", $out, $code);
+
+    return [json_decode(implode("\n", $out), true), $code];
+};
+[$bkAdd, $bkAddCode] = $bkRun('add-row ' . escapeshellarg($bkFile) . ' --set key=k2 --set name=two --in-place --backup-dir ' . escapeshellarg($bkDir));
+$bkPath = $bkDir . '/' . ltrim($bkFile, '/') . '.bak';
+check('--backup-dir add-row: exit 0, reports the backup path', $bkAddCode === 0 && ($bkAdd['backup'] ?? '') === $bkPath);
+check('--backup-dir add-row: the backup holds the file before the write', (string) @file_get_contents($bkPath) === "key,name\nk1,one\n" && count(csv_read($bkFile)['rows']) === 2);
+[$bkDel, $bkDelCode] = $bkRun('delete ' . escapeshellarg($bkFile) . ' --where key=k2 --in-place --backup-dir ' . escapeshellarg($bkDir));
+check('--backup-dir delete: the backup holds the file before the delete', $bkDelCode === 0 && ($bkDel['matchedRows'] ?? null) === 1 && count(csv_read($bkPath)['rows']) === 2 && count(csv_read($bkFile)['rows']) === 1);
+[$bkPrev] = $bkRun('delete ' . escapeshellarg($bkFile) . ' --where key=k1 --backup-dir ' . escapeshellarg($bkDir));
+check('--backup-dir preview: no write, so no backup', !isset($bkPrev['backup']) && count(csv_read($bkPath)['rows']) === 2);
+file_put_contents($tmp . '/bk_blocker', 'x');
+[$bkFail, $bkFailCode] = $bkRun('add-row ' . escapeshellarg($bkFile) . ' --set key=k9 --in-place --backup-dir ' . escapeshellarg($tmp . '/bk_blocker'));
+check('--backup-dir: a failed backup is exit 2 and the file is not written', $bkFailCode === 2 && ($bkFail['status'] ?? '') === 'error' && count(csv_read($bkFile)['rows']) === 1);
+[, $bkEmptyCode] = $bkRun('add-row ' . escapeshellarg($bkFile) . " --set key=k9 --in-place --backup-dir ''");
+check('--backup-dir with an empty value: exit 2', $bkEmptyCode === 2 && count(csv_read($bkFile)['rows']) === 1);
+
+// --- exit codes: an inspection of a file that cannot be read exits 2 ---
+[, $colsMissCode] = $bkRun('columns ' . escapeshellarg($tmp . '/nope.csv'));
+[, $cntMissCode] = $bkRun('count ' . escapeshellarg($bkFile) . ' ' . escapeshellarg($tmp . '/nope.csv'));
+$plainOut = [];
+$plainMissCode = 0;
+exec("{$php} {$lib} columns " . escapeshellarg($tmp . '/nope.csv') . ' --plain 2>/dev/null', $plainOut, $plainMissCode);
+[, $colsOkCode] = $bkRun('columns ' . escapeshellarg($bkFile));
+check('exit codes: columns/count/--plain with a missing file exit 2; a good file exits 0', $colsMissCode === 2 && $cntMissCode === 2 && $plainMissCode === 2 && $colsOkCode === 0);
+
 // --- CLI: --help / --help <command> ---
 $helpRun = static function (string $args) use ($php, $lib): array {
     $out = [];
@@ -586,6 +620,11 @@ check('CLI --help <unknown>: exit 2 with a JSON error naming the known commands'
 check('CLI with no argument still prints the usage error, exit 2', $noArgCode === 2);
 
 // cleanup
+$bkTree = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($bkDir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+foreach ($bkTree as $bkEntry) {
+    $bkEntry->isDir() ? rmdir($bkEntry->getPathname()) : unlink($bkEntry->getPathname());
+}
+rmdir($bkDir);
 array_map('unlink', glob($tmp . '/*') ?: []);
 @rmdir($tmp);
 

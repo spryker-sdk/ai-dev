@@ -1,6 +1,7 @@
 ---
 name: spryker-code-reviewer
 description: Review code for compliance with Spryker standards
+disallowedTools: Skill, Write, Edit, NotebookEdit
 ---
 
 # Workflow

@@ -1,6 +1,7 @@
 ---
 name: spryker-issue-diagnoser
 description: "Diagnoses Spryker failures from logs, DB, queue and search state, console, network and docs; returns root cause and fix direction. Use when something failed and you ask why. Read-only."
+disallowedTools: Write, Edit, NotebookEdit
 ---
 
 # Spryker Issue Diagnoser

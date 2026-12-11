@@ -102,6 +102,24 @@ function csv_write(string $path, array $header, array $rows): void
 }
 
 /**
+ * Copy $file to `<dir>/<file path>.bak` before a write (`--backup-dir`). The copy keeps
+ * the file's path below $dir, so files of the same name in different folders do not
+ * collide. A later write to the same file replaces the backup. Throws when the copy fails.
+ */
+function csv_backup(string $file, string $dir): string
+{
+    $backup = rtrim($dir, '/') . '/' . ltrim(str_replace('..', '__', $file), '/') . '.bak';
+    if (!is_dir(dirname($backup)) && !@mkdir(dirname($backup), 0777, true) && !is_dir(dirname($backup))) {
+        throw new RuntimeException("csv_backup: cannot create '" . dirname($backup) . "'");
+    }
+    if (!@copy($file, $backup)) {
+        throw new RuntimeException("csv_backup: cannot copy '{$file}' to '{$backup}'");
+    }
+
+    return $backup;
+}
+
+/**
  * Encode one record to an RFC-4180 line (with trailing "\n").
  *
  * @param list<string> $fields
@@ -913,14 +931,21 @@ function csv_cli(array $argv): int
         return csv_report(2, [], ['multiple files require --in-place (--out targets a single file)']);
     }
 
+    $backupDir = $opts['backup-dir'] ?? null;
+    if ($backupDir !== null && (is_array($backupDir) || $backupDir === '')) {
+        return csv_report(2, [], ['--backup-dir takes one directory']);
+    }
+
     $results = [];
     $exit = 0;
     foreach ($files as $f) {
         try {
             $data = csv_read($f);
             $target = $inPlace ? $f : ($opts['out'] ?? null);
+            // The backup comes before the write; a failed backup stops the write.
+            $backup = $backupDir !== null && $target !== null && is_file($target) ? ['backup' => csv_backup($target, $backupDir)] : [];
             $r = csv_apply($command, $data, $opts, $where, $target);
-            $results[] = array_merge(['file' => $f], $r['summary']);
+            $results[] = array_merge(['file' => $f], $r['summary'], $backup);
             $exit = max($exit, $r['exit']);
         } catch (Throwable $e) {
             $results[] = ['file' => $f, 'error' => $e->getMessage()];
@@ -982,7 +1007,7 @@ function csv_usage_lines(): array
         '  columns <file> [<file2>...] [--plain]',
         '  count <file> [<file2>...] [--plain]   (data-row count per file, many files in one call — no for-loop/grep)',
         '  distinct <file> [<file2>...] --column C [--plain]',
-        'Mutation (write with --out <file> for ONE file, or --in-place for one-or-many):',
+        'Mutation (write with --out <file> for ONE file, or --in-place for one-or-many; --backup-dir <dir> copies each file before the write):',
         '  filter <file>... (--where col=val ... [--match exact|prefix|contains] | --in col=v1,v2 | --in-file col=path) [--out f | --in-place]',
         '  delete <file>... (--where col=val ... [--match ...] | --in col=v1,v2 | --in-file col=path) [--out f | --in-place]',
         '  duplicate-columns <file>... --from en_US --to fr_CA[,de_DE,...] [--skip-base url,...] (--out f | --in-place)',
@@ -997,6 +1022,7 @@ function csv_usage_lines(): array
         '  replace <file>... --column url.fr_CA --search /en/ --with /fr/ [--regex] [--where col=val] (--out f | --in-place)',
         '  scale <file>... --column value_gross (--by 1.08 | --rates PLN=4.3,UAH=45 [--currency-column currency]) [--no-round] [--json-keys a,b] [--where col=val] (--out f | --in-place)',
         '  derive <file>... --target value_gross --source value_net --factor 1.19 [--no-round] [--only-empty] [--where col=val] (--out f | --in-place)   (target = source × factor; creates target column; skips empty/non-numeric source)',
+        'Exit codes: 0 ok | 1 written with warnings | 2 error (a failed file is not written)',
         'Help: --help (this list and the general rules) | --help <command> (full explanation and examples)',
     ];
 }
@@ -1019,6 +1045,7 @@ function csv_cli_distinct(array $files, array $opts): int
     $multi = count($files) > 1;
     $lines = [];
     $results = [];
+    $failed = false;
     foreach ($files as $f) {
         try {
             $distinct = csv_distinct(csv_read($f), $col);
@@ -1028,6 +1055,7 @@ function csv_cli_distinct(array $files, array $opts): int
                     $lines[] = '== ' . $f . ' ==';
                 }
                 $lines[] = 'ERROR: ' . $e->getMessage();
+                $failed = true;
                 continue;
             }
             $results[] = ['file' => $f, 'error' => $e->getMessage()];
@@ -1046,7 +1074,7 @@ function csv_cli_distinct(array $files, array $opts): int
     }
 
     if ($plain) {
-        return csv_plain($lines);
+        return csv_plain($lines, $failed ? 2 : 0);
     }
     if (!$multi && count($results) === 1) {
         if (isset($results[0]['error'])) {
@@ -1448,14 +1476,14 @@ function csv_cli_columns(array $files, bool $plain): int
             }
         }
 
-        return csv_plain($lines);
+        return csv_plain($lines, csv_failed_exit($results));
     }
 
     if (count($results) === 1 && !isset($results[0]['error'])) {
         return csv_report(0, [], [], ['header' => $results[0]['header'], 'rowCount' => $results[0]['rowCount']]);
     }
 
-    return csv_report(0, [], [], ['files' => $results]);
+    return csv_report(csv_failed_exit($results), [], [], ['files' => $results]);
 }
 
 /**
@@ -1484,14 +1512,14 @@ function csv_cli_count(array $files, bool $plain): int
             $lines[] = (isset($r['error']) ? 'ERROR' : (string) $r['rowCount']) . "\t" . $r['file'];
         }
 
-        return csv_plain($lines);
+        return csv_plain($lines, csv_failed_exit($results));
     }
 
     if (count($results) === 1 && !isset($results[0]['error'])) {
         return csv_report(0, [], [], ['rowCount' => $results[0]['rowCount']]);
     }
 
-    return csv_report(0, [], [], ['files' => $results]);
+    return csv_report(csv_failed_exit($results), [], [], ['files' => $results]);
 }
 
 /**
@@ -1501,9 +1529,26 @@ function csv_cli_count(array $files, bool $plain): int
  *
  * @param list<string> $lines
  */
-function csv_plain(array $lines): int
+function csv_plain(array $lines, int $exit = 0): int
 {
     echo implode("\n", $lines) . (count($lines) > 0 ? "\n" : '');
+
+    return $exit;
+}
+
+/**
+ * Exit 2 when a file of a many-file inspection could not be read, else 0. The other
+ * files are still reported.
+ *
+ * @param list<array<string,mixed>> $results
+ */
+function csv_failed_exit(array $results): int
+{
+    foreach ($results as $r) {
+        if (isset($r['error'])) {
+            return 2;
+        }
+    }
 
     return 0;
 }
@@ -1653,6 +1698,15 @@ Mutation — write with `--out <file>` for one file, or `--in-place` for one-or-
 several files before the flags and add `--in-place` to apply the same op to all in a single command (per-file
 report in `files[]`) — this is how you avoid a shell `for` loop. Multiple files without `--in-place` is an
 error.
+
+Backup: `--backup-dir <dir>` on a mutation copies each file that the command overwrites to
+`<dir>/<file path>.bak` before the write and reports the copy as `backup`. A later write to the same file
+replaces the copy. When the copy fails, the file is not written. Put the directory outside `data/import`
+(for example `.ai-dev/csv-backup`): the gate reports every file there that no manifest names.
+
+Exit codes (every command): `0` ok; `1` written with warnings (read `warnings`); `2` error (read `errors`,
+or the per-file `error` in `files[]`; a failed file is not written, the other files of a batch are). With
+`--plain`, an `ERROR:` line also gives exit `2`.
 
 Notes: all access is by header name, never index. A missing column returns a clean JSON error with exit `2`.
 Idempotent where sensible. Writes are atomic (temp file + rename — a crash mid-batch never leaves a
