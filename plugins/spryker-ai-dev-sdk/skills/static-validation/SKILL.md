@@ -32,6 +32,10 @@ It replaces fixed, single-base validation scripts with a single flexible engine:
   uses** (see [Frontend surfaces](#frontend-surfaces)). `.twig` has no linter: changed templates are
   listed as *not analysed*. `--scope` does not apply to frontend files (always individual).
 
+**Delegated run.** A caller can run this skill in a sub-agent with a brief: changed files, acceptance criteria with decisions, run id and result format. The sub-agent runs every step and check of this skill. It returns only the result in the brief's format: verdict, files written, findings. The caller records the result. In a delegated run, each "report" or "tell the user" below goes into that result, and the brief can name the base.
+
+**References.** Read a reference only when its case occurs, one at a time, with the built-in file read tool. Never read several references at the start.
+
 ## The command
 
 **Locate the engine:** `<skill-dir>/scripts/static-check-diff.sh`, where `<skill-dir>` is the path

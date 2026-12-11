@@ -36,6 +36,9 @@ flowchart TD
 
     UP --> LOG{"validate.php boot-log<br/>control sequences stripped<br/>verdict + matching lines<br/>+ Known-traps entries"}
     LOG -- "environment limit<br/>(ports · composer auth · disk · OOM)" --> DEV([Developer clears it;<br/>plain docker/sdk up as fallback])
+    LOG -- "incomplete<br/>(log ends with no result)" --> TAIL{"Read the last 15 lines<br/>a project error?"}
+    TAIL -- "yes" --> TRAP
+    TAIL -- "no: a stall" --> DEV
     LOG -- "project failure" --> TRAP["Act on the printed<br/>Known-traps entries, then §3b ladder"]
     TRAP --> LADDER
     LOG -- "demodata skipped [LOADED]" --> CLEAN["clean-data (gated)<br/>then re-boot the same way"]

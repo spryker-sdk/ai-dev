@@ -4,7 +4,8 @@
  * The facts of a Spryker deploy file (deploy.*.yml), read with the project's symfony/yaml in a child
  * process or, without a result from it, with a YAML subset that refuses syntax outside the subset: the applications
  * with their hosts, scheme, port, session cookie name and container, the services, the Glue entry
- * points and the dynamic multi-store mode. Shared by spryker-runtime and spryker-refresher.
+ * points, the dynamic multi-store mode and the hosts that are not local. Shared by spryker-runtime
+ * and spryker-refresher.
  */
 
 declare(strict_types=1);
@@ -187,10 +188,13 @@ const DF_CHILD_MARKER = 'DEPLOY-FILE-RESULT ';
 /** Seconds the child process may take. */
 const DF_CHILD_TIMEOUT = 20;
 
+/** Environment variables that the child process does not get: it runs the project's code. */
+const DF_CHILD_HIDDEN_ENV = ['SPRYKER_RUNTIME_PASSWORD'];
+
 /**
  * Parse $path with Symfony\Component\Yaml\Yaml from the project's vendor/autoload.php in a child
- * PHP process. Null when the child gives no result: no autoloader, no symfony/yaml, an autoloader
- * that exits or fails, a timeout.
+ * PHP process. The child gets the environment without DF_CHILD_HIDDEN_ENV. Null when the child gives
+ * no result: no autoloader, no symfony/yaml, an autoloader that exits or fails, a timeout.
  *
  * @return array{data: array<string, mixed>, error: ?string}|null
  */
@@ -222,7 +226,8 @@ function df_parse_with_project(string $root, string $path): ?array
         [PHP_BINARY, '-d', 'display_errors=stderr', '-r', $code, $autoload, $path, DF_CHILD_MARKER],
         [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']],
         $pipes,
-        $root
+        $root,
+        array_diff_key(getenv(), array_flip(DF_CHILD_HIDDEN_ENV))
     );
     if (!is_resource($process)) {
         return null;
@@ -364,6 +369,30 @@ function df_applications(array $deploy): array
     }
 
     return $rows;
+}
+
+/**
+ * Is $host a local development host: localhost, 127.0.0.1, ::1, or a name under .local, .localhost
+ * or .test?
+ */
+function df_is_local_host(string $host): bool
+{
+    $host = strtolower(trim($host, '[]'));
+
+    return in_array($host, ['localhost', '127.0.0.1', '::1'], true) || preg_match('/\.(local|localhost|test)$/', $host) === 1;
+}
+
+/**
+ * The application hosts of the deploy file that are not local (df_is_local_host()). A caller that
+ * sends requests to the hosts refuses them unless the person gives --allow-remote.
+ *
+ * @return list<string>
+ */
+function df_remote_hosts(array $deploy): array
+{
+    $hosts = array_filter(array_column(df_applications($deploy), 'host'), static fn (string $host): bool => !df_is_local_host($host));
+
+    return array_values(array_unique($hosts));
 }
 
 /**

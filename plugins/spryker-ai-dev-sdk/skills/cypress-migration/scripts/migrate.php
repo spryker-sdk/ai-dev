@@ -8,16 +8,19 @@
  * Usage (from the project root):
  *   php migrate.php scope
  *   php migrate.php composer [--write]
+ *   php migrate.php remove-dir --path <dir> [--confirmed]
  *   php migrate.php vendor (--from <clone-dir> | --clone [--branch <branch>]) [--dest <dir>]
  *   php migrate.php check [--dir <dir>]
- *   php migrate.php render-skill --harness <claude|copilot> --locator <attribute> --ci-jobs <a,b> [--dir <dir>]
+ *   php migrate.php render-skill --harness <claude|copilot|vscode> --locator <attribute> [--ci-jobs <a,b>] [--dir <dir>]
  *
- * The script writes only inside the project: composer.json (composer --write), the vendored folder
+ * The script writes only inside the project: composer.json (composer --write), the deleted leftover
+ * folder (remove-dir --confirmed), the vendored folder
  * (vendor), the clone under .ai-dev/cypress-migration/ (vendor --clone, the only network use), the
  * rendered skill (render-skill), and its detail file .ai-dev/cypress-migration/<mode>.md. It never runs
  * composer or npm: it prints the commands.
  *
- * Test seam: SPRYKER_CYPRESS_MIGRATION_PROBES names a JSON file that replaces every git call; see
+ * Test seam: SPRYKER_CYPRESS_MIGRATION_PROBES names a JSON file that replaces every git call. It counts
+ * only when AIDEV_HOOK_TEST=1 is set too; see
  * tests/plugins/spryker-ai-dev-sdk/skills/cypress-migration/scripts/migrate.test.php.
  *
  * Exit codes: 0 good (nothing left to do in that mode); 1 findings, or work left; 2 the script could not
@@ -47,14 +50,15 @@ const CM_HELP = <<<'HELP'
 Usage (from the project root):
   php migrate.php scope
   php migrate.php composer [--write]
+  php migrate.php remove-dir --path <dir> [--confirmed]
   php migrate.php vendor (--from <clone-dir> | --clone [--branch <branch>]) [--dest <dir>]
   php migrate.php check [--dir <dir>]
-  php migrate.php render-skill --harness <claude|copilot> --locator <attribute> --ci-jobs <a,b> [--dir <dir>]
+  php migrate.php render-skill --harness <claude|copilot|vscode> --locator <attribute> [--ci-jobs <a,b>] [--dir <dir>]
 
 scope         Steps 1, 3, 5, 6, read-only: spryker/cypress-tests and spryker/robotframework-suite-tests
               in composer.json (require, require-dev, repositories, installer-types, installer-paths),
-              composer.lock and vendor/; each installer path and its git state (?? untracked = a stale
-              build artifact, safe to delete; tracked = investigate); old-suite residue in
+              composer.lock and vendor/; each installer path and its git state (untracked or ignored =
+              a stale build artifact, remove it with remove-dir; tracked = investigate); old-suite residue in
               .github/workflows, config/install, .github/deploy (project-ci-generator owns that removal:
               report it); .gitignore lines that name the removed suites (candidates only); the locator
               attributes in use in src/**/*.twig (data-qa, data-testid, data-cy).
@@ -62,9 +66,15 @@ composer      Step 2. The composer.json entries of the two packages: the require
               the repositories entries whose url names them, their installer-paths, and an
               installer-type no other package in composer.lock uses. --write removes them (only when
               composer.json is in Composer's own format) and prints the sync commands; it never runs
-              Composer.
+              Composer. With vendor/ present the sync is a pending step: exit 1 until composer.lock
+              and vendor/ no longer hold the packages.
+remove-dir    Step 2, a leftover installer folder. Without --confirmed it deletes nothing: it lists
+              every file of --path with its git state (untracked or ignored). Show the list to the
+              developer; after the developer's yes, run it again with --confirmed. It refuses a folder
+              that holds a tracked file, a folder outside the project, a symlink and .git.
 vendor        Step 7. Copies <clone>/tests/cypress-boilerplate/ to --dest (default
-              tests/cypress-boilerplate), without .git and node_modules. The destination must be absent
+              tests/cypress-boilerplate), without .git and node_modules; each file keeps its mode
+              (an executable script stays executable). The destination must be absent
               or empty, must not be an installer path of the removed packages, and must not be
               git-ignored. --clone runs `git clone --depth 1` of spryker-shop/b2b-demo-marketplace into
               .ai-dev/cypress-migration/ (network). A clone without the folder prints the commands to
@@ -78,11 +88,13 @@ check         Step 7, adapt: package.json name and description changed from the 
               CURRENCY_CODE and LOCALE_NAME, passes currencyDisplay 'narrowSymbol'; the CurrencyDataHelper
               file and its enable line exist together; the folder is not git-ignored.
 render-skill  Step 10. Renders cypress-tests/SKILL.md into the project skills folder (an existing
-              .claude/skills or .github/skills, else the one of --harness) from the skill's template and
-              the values it reads: the folder, the e2e areas and spec suffix, the npm scripts, the .envs
-              files and key names. --locator is the convention of Step 6, --ci-jobs the jobs of Step 9
-              (each must exist in .github/workflows). An existing file with other content is kept; the
-              rendered file goes to .ai-dev/cypress-migration/ for comparison.
+              .claude/skills or .github/skills, else the one of --harness; vscode uses the copilot
+              folder) from the skill's template and the values it reads: the folder, the e2e areas and
+              spec suffix, the npm scripts, the .envs files and key names. --locator is the convention
+              of Step 6, --ci-jobs the jobs of Step 9: required when .github/workflows has a workflow
+              file, and each must exist there; without a workflow file --ci-jobs is optional and its
+              ids are rendered as given. An existing file with other content is kept; the rendered
+              file goes to .ai-dev/cypress-migration/ for comparison.
 
 Output: at most 12 lines; the detail goes to .ai-dev/cypress-migration/<mode>.md.
 
@@ -102,7 +114,7 @@ HELP;
 function cm_git(string $key, array $command, string $cwd): array
 {
     $path = getenv(CM_PROBE_ENV);
-    if (is_string($path) && $path !== '' && is_file($path)) {
+    if (getenv('AIDEV_HOOK_TEST') === '1' && is_string($path) && $path !== '' && is_file($path)) {
         $canned = ((array) json_decode((string) file_get_contents($path), true))[$key] ?? null;
 
         return is_array($canned) ? ['exit' => (int) ($canned['exit'] ?? 0), 'out' => (string) ($canned['out'] ?? '')] : ['exit' => 127, 'out' => 'git: not available'];
@@ -353,7 +365,7 @@ function cm_mode_scope(string $root): int
         $code = substr(ltrim($status['out']), 0, 2);
         $state = match (true) {
             $status['exit'] !== 0 => 'git state not read (' . mb_strimwidth(trim($status['out']), 0, 80, '…') . ')',
-            in_array($code, ['??', '!!'], true) => ($code === '!!' ? 'untracked and ignored' : 'untracked') . ' — a stale build artifact, safe to delete',
+            in_array($code, ['??', '!!'], true) => ($code === '!!' ? 'untracked and ignored' : 'untracked') . " — a stale build artifact: php migrate.php remove-dir --path {$dir} lists its files; ask the developer before --confirmed",
             trim($status['out']) === '' => 'tracked — investigate before touching it',
             default => 'tracked, changed — investigate before touching it',
         };
@@ -370,7 +382,7 @@ function cm_mode_scope(string $root): int
         }
     }
     foreach (cm_files($root, '.github/workflows', '/\.ya?ml$/') as $file) {
-        foreach (preg_split('/\R/', (string) file_get_contents($root . '/' . $file)) ?: [] as $n => $line) {
+        foreach (preg_split('/\r\n|\r|\n/', (string) file_get_contents($root . '/' . $file)) ?: [] as $n => $line) {
             if (preg_match('/cypress-tests|robotframework|REMOVE FOR PROJECT|\brobot\b/i', $line)) {
                 $residue[] = $file . ':' . ($n + 1) . ' ' . trim($line);
             }
@@ -386,7 +398,7 @@ function cm_mode_scope(string $root): int
         $lines[] = 'old-suite residue: none in .github/workflows, config/install, .github/deploy';
     }
     // Step 5 candidates.
-    $ignore = is_file($root . '/.gitignore') ? (preg_split('/\R/', (string) file_get_contents($root . '/.gitignore')) ?: []) : [];
+    $ignore = is_file($root . '/.gitignore') ? (preg_split('/\r\n|\r|\n/', (string) file_get_contents($root . '/.gitignore')) ?: []) : [];
     $candidates = [];
     foreach ($ignore as $n => $line) {
         foreach (array_merge(['cypress-tests', 'robot'], array_map(static fn (string $p): string => rtrim($p, '/'), array_keys($inv['paths']))) as $needle) {
@@ -452,12 +464,26 @@ function cm_mode_composer(string $root, bool $write): int
         $plan[] = "remove extra.installer-types \"{$type}\" (no other package in composer.lock has it)";
     }
     $lines = [];
+    $sync = 'next (standalone, network): composer update --lock, then composer install — the lock and vendor/ still hold the packages';
     if ($plan === []) {
         $lines[] = 'composer.json: nothing of the two packages left';
+        $pending = false;
+        foreach (CM_PACKAGES as $package) {
+            $pending = $pending || is_dir($root . '/vendor/' . $package);
+        }
+        foreach (['packages', 'packages-dev'] as $section) {
+            foreach ((array) ($lock[$section] ?? []) as $locked) {
+                $pending = $pending || (is_array($locked) && in_array($locked['name'] ?? '', CM_PACKAGES, true));
+            }
+        }
+        $pending = $pending && is_dir($root . '/vendor');
+        if ($pending) {
+            $lines[] = $sync;
+        }
         $path = cm_write_detail($root, 'composer', $lines);
         cm_print($lines, $path);
 
-        return 0;
+        return $pending ? 1 : 0;
     }
     $notes = [];
     foreach ($inv['keepTypes'] as $type) {
@@ -534,12 +560,89 @@ function cm_mode_composer(string $root, bool $write): int
     foreach ($notes as $note) {
         $lines[] = $note;
     }
-    if (is_dir($root . '/vendor')) {
-        $lines[] = 'next (standalone, network): composer update --lock, then composer install — the lock and vendor/ still hold the packages';
-    } else {
-        $lines[] = 'next: nothing now — pre-boot, the first boot\'s composer install syncs composer.lock and vendor/';
-    }
+    $pending = is_dir($root . '/vendor');
+    $lines[] = $pending ? $sync : 'next: nothing now — pre-boot, the first boot\'s composer install syncs composer.lock and vendor/';
     $path = cm_write_detail($root, 'composer', array_merge($lines, $plan));
+    cm_print($lines, $path);
+
+    return $pending ? 1 : 0;
+}
+
+// --- remove-dir ------------------------------------------------------------------------------------
+
+/**
+ * A leftover installer folder: list every file with its git state; delete only with --confirmed.
+ *
+ * @param array<string, string|bool> $options
+ */
+function cm_mode_remove_dir(string $root, array $options): int
+{
+    $given = is_string($options['path'] ?? null) ? rtrim((string) $options['path'], '/') : '';
+    $dir = $given === '' ? null : cm_inside($root, $given);
+    if ($dir === null || is_link(str_starts_with($given, '/') ? $given : $root . '/' . $given) || in_array('.git', explode('/', $dir), true)) {
+        fwrite(STDERR, "remove-dir needs --path <folder> inside the project root (not a symlink, not .git): nothing deleted.\n");
+
+        return 2;
+    }
+    $lines = [];
+    if (!is_dir($root . '/' . $dir)) {
+        $lines[] = "{$dir}/: no such folder — nothing to delete";
+        $path = cm_write_detail($root, 'remove-dir', $lines);
+        cm_print($lines, $path);
+
+        return 0;
+    }
+    $tracked = cm_git('ls-files', ['ls-files', '-z', '--', $dir], $root);
+    $ignoredOut = cm_git('ls-files-ignored', ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', $dir], $root);
+    if ($tracked['exit'] !== 0 || $ignoredOut['exit'] !== 0) {
+        $failed = $tracked['exit'] !== 0 ? $tracked : $ignoredOut;
+        $lines[] = "{$dir}/: git state not read (" . mb_strimwidth(trim($failed['out']), 0, 80, '…') . ') — nothing deleted; investigate by hand';
+        $path = cm_write_detail($root, 'remove-dir', $lines);
+        cm_print($lines, $path);
+
+        return 1;
+    }
+    $trackedFiles = array_values(array_filter(explode("\0", $tracked['out'])));
+    if ($trackedFiles !== []) {
+        $lines[] = "{$dir}/ holds " . count($trackedFiles) . " tracked file(s) (first: {$trackedFiles[0]}) — nothing deleted; investigate before touching it";
+        $path = cm_write_detail($root, 'remove-dir', array_merge($lines, array_map(static fn (string $f): string => "tracked: {$f}", $trackedFiles)));
+        cm_print($lines, $path);
+
+        return 1;
+    }
+    $ignored = array_flip(array_filter(explode("\0", $ignoredOut['out'])));
+    $files = [];
+    $entries = [];
+    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/' . $dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+    foreach ($iterator as $item) {
+        // A symlink is a file here: it is removed, never followed.
+        $leaf = $item->isLink() || !$item->isDir();
+        $entries[] = [$item->getPathname(), $leaf];
+        if ($leaf) {
+            $rel = substr($item->getPathname(), strlen($root) + 1);
+            $files[] = (isset($ignored[$rel]) ? 'ignored: ' : 'untracked: ') . $rel;
+        }
+    }
+    sort($files);
+    $countIgnored = count(array_filter($files, static fn (string $f): bool => str_starts_with($f, 'ignored: ')));
+    $summary = "{$dir}/ holds " . count($files) . ' file(s), none tracked: ' . (count($files) - $countIgnored) . " untracked, {$countIgnored} ignored";
+    if (($options['confirmed'] ?? false) !== true) {
+        $lines[] = "{$summary} — nothing deleted";
+        foreach (array_slice($files, 0, 5) as $file) {
+            $lines[] = "  {$file}";
+        }
+        $lines[] = 'show the list to the developer and ask; after a yes: php migrate.php remove-dir --path ' . $dir . ' --confirmed';
+        $path = cm_write_detail($root, 'remove-dir', array_merge($lines, $files));
+        cm_print($lines, $path);
+
+        return 1;
+    }
+    foreach ($entries as [$entry, $leaf]) {
+        $leaf ? unlink($entry) : rmdir($entry);
+    }
+    rmdir($root . '/' . $dir);
+    $lines[] = "deleted: {$summary}";
+    $path = cm_write_detail($root, 'remove-dir', array_merge($lines, $files));
     cm_print($lines, $path);
 
     return 0;
@@ -634,6 +737,7 @@ function cm_mode_vendor(string $root, array $options): int
             @mkdir($target, 0777, true);
         } else {
             copy($item->getPathname(), $target);
+            @chmod($target, fileperms($item->getPathname()) & 0777);
             $copied++;
         }
     }
@@ -651,7 +755,7 @@ function cm_mode_vendor(string $root, array $options): int
 function cm_env(string $path): array
 {
     $values = [];
-    foreach (preg_split('/\R/', (string) file_get_contents($path)) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', (string) file_get_contents($path)) ?: [] as $line) {
         if (preg_match('/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/', $line, $m)) {
             $values[$m[1]] = trim($m[2], "\"'");
         }
@@ -715,7 +819,7 @@ function cm_mode_check(string $root, string $dir): int
         $text = (string) file_get_contents($root . '/' . $file);
         $at = strpos($text, 'formatDisplayPrice');
         if ($at !== false && !str_ends_with($file, '.d.ts')) {
-            $price = [$file, implode("\n", array_slice(preg_split('/\R/', substr($text, $at)) ?: [], 0, 40))];
+            $price = [$file, implode("\n", array_slice(preg_split('/\r\n|\r|\n/', substr($text, $at)) ?: [], 0, 40))];
             break;
         }
     }
@@ -762,7 +866,7 @@ function cm_job_ids(string $workflow): array
     $ids = [];
     $indent = null;
     $inJobs = false;
-    foreach (preg_split('/\R/', $workflow) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $workflow) ?: [] as $line) {
         if (trim($line) === '' || str_starts_with(ltrim($line), '#')) {
             continue;
         }
@@ -789,11 +893,13 @@ function cm_job_ids(string $workflow): array
  */
 function cm_mode_render(string $root, string $dir, array $options): int
 {
-    $harness = $options['harness'] ?? null;
+    // VS Code Copilot reads the same skills folder as GitHub Copilot.
+    $harness = ($options['harness'] ?? null) === 'vscode' ? 'copilot' : ($options['harness'] ?? null);
     $locator = $options['locator'] ?? null;
     $jobs = is_string($options['ci-jobs'] ?? null) ? array_values(array_filter(array_map('trim', explode(',', (string) $options['ci-jobs'])))) : [];
-    if (!is_string($harness) || !isset(CM_SKILL_DIRS[$harness]) || !is_string($locator) || preg_match('/^data-[a-z0-9-]+$/', $locator) !== 1 || $jobs === []) {
-        fwrite(STDERR, "render-skill needs --harness claude|copilot, --locator data-<name> and --ci-jobs <a,b>.\n");
+    $workflows = cm_files($root, '.github/workflows', '/\.ya?ml$/');
+    if (!is_string($harness) || !isset(CM_SKILL_DIRS[$harness]) || !is_string($locator) || preg_match('/^data-[a-z0-9-]+$/', $locator) !== 1 || ($jobs === [] && $workflows !== [])) {
+        fwrite(STDERR, "render-skill needs --harness claude|copilot|vscode, --locator data-<name> and, when .github/workflows has a workflow file, --ci-jobs <a,b>.\n");
 
         return 2;
     }
@@ -806,10 +912,11 @@ function cm_mode_render(string $root, string $dir, array $options): int
     }
     $lines = [];
     $known = [];
-    foreach (cm_files($root, '.github/workflows', '/\.ya?ml$/') as $file) {
+    foreach ($workflows as $file) {
         $known = array_merge($known, cm_job_ids((string) file_get_contents($root . '/' . $file)));
     }
-    $unknown = array_values(array_diff($jobs, $known));
+    // Without a workflow file the job ids belong to another CI system: they are rendered as given.
+    $unknown = $workflows === [] ? [] : array_values(array_diff($jobs, $known));
     if ($unknown !== []) {
         $lines[] = 'not rendered: no job ' . implode(', ', $unknown) . ' in .github/workflows — pass the job ids of Step 9';
         $path = cm_write_detail($root, 'render-skill', $lines);
@@ -848,7 +955,9 @@ function cm_mode_render(string $root, string $dir, array $options): int
         '{{SCRIPTS}}' => rtrim($scriptRows, "\n"),
         '{{ENV_FILES}}' => $envFiles === [] ? '(none)' : implode(', ', array_map(static fn (string $f): string => "`.envs/{$f}`", $envFiles)),
         '{{ENV_KEYS}}' => $keys === [] ? '(none)' : implode(', ', array_map(static fn (string $k): string => "`{$k}`", $keys)),
-        '{{CI_JOBS}}' => implode(', ', array_map(static fn (string $j): string => "`{$j}`", $jobs)),
+        '{{CI}}' => $jobs === []
+            ? 'No CI job runs this suite yet. When a CI job runs it, name the job here.'
+            : 'The jobs ' . implode(', ', array_map(static fn (string $j): string => "`{$j}`", $jobs)) . " run the lint and format checks and the E2E suite. A failure in one of them blocks\nthe pull request.",
         '{{GATE}}' => $gateText,
         '{{RUN}}' => isset($scripts['cy:run']) ? 'npm run cy:run' : 'npx cypress run',
     ];
@@ -870,7 +979,7 @@ function cm_mode_render(string $root, string $dir, array $options): int
     }
     @mkdir(dirname($root . '/' . $target), 0777, true);
     file_put_contents($root . '/' . $target, $content);
-    $lines[] = "rendered: {$target} — locator {$locator}, " . count($scripts) . ' npm script(s), ' . count($areas) . ' e2e area(s), CI jobs ' . implode(', ', $jobs);
+    $lines[] = "rendered: {$target} — locator {$locator}, " . count($scripts) . ' npm script(s), ' . count($areas) . ' e2e area(s), CI jobs ' . ($jobs === [] ? 'none' : implode(', ', $jobs));
     $lines[] = 'if the other skills of ' . $folder . '/ use another frontmatter or layout, align the file to them';
     $path = cm_write_detail($root, 'render-skill', $lines);
     cm_print($lines, $path);
@@ -892,14 +1001,14 @@ function cm_main(array $argv): int
         return $args === [] ? 2 : 0;
     }
     $mode = array_shift($args);
-    if (!in_array($mode, ['scope', 'composer', 'vendor', 'check', 'render-skill'], true)) {
+    if (!in_array($mode, ['scope', 'composer', 'remove-dir', 'vendor', 'check', 'render-skill'], true)) {
         fwrite(STDERR, "Unknown mode {$mode}. Run: php migrate.php --help\n");
 
         return 2;
     }
     $options = [];
-    $valued = ['--from', '--branch', '--dest', '--dir', '--harness', '--locator', '--ci-jobs'];
-    $flags = ['--write', '--clone'];
+    $valued = ['--from', '--branch', '--dest', '--dir', '--path', '--harness', '--locator', '--ci-jobs'];
+    $flags = ['--write', '--clone', '--confirmed'];
     for ($i = 0, $n = count($args); $i < $n; $i++) {
         if (in_array($args[$i], $valued, true) && isset($args[$i + 1])) {
             $options[substr($args[$i], 2)] = $args[++$i];
@@ -922,6 +1031,7 @@ function cm_main(array $argv): int
     return match ($mode) {
         'scope' => cm_mode_scope($root),
         'composer' => cm_mode_composer($root, ($options['write'] ?? false) === true),
+        'remove-dir' => cm_mode_remove_dir($root, $options),
         'vendor' => cm_mode_vendor($root, $options),
         'check' => cm_mode_check($root, $dir),
         'render-skill' => cm_mode_render($root, $dir, $options),

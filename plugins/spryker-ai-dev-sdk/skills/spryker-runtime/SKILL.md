@@ -58,7 +58,7 @@ All demo accounts share the **same default password: `change123`**. Each actor h
 | **Merchant user** | `harald@spryker.com` | `<host:merchant-portal>/security-merchant-portal-gui/login` | `merchant-user (<merchant reference>)` | Merchant Portal — **one** merchant only |
 | **Merchant Agent** | from the accounts call | `<host:merchant-portal>/security-merchant-portal-gui/login` | `merchant-agent` (else see the DB lookup below) | Merchant Portal — **across multiple** merchants |
 
-**Log in without a browser:** `php $RT/runtime.php login <app> <user>` first, before a login in the browser. It posts only to hosts of the deploy file and leaves the session or the token in a file under `.ai-dev/runtime/sessions/`. No call prints a password, a cookie value or a token. Exit 1 is a refused login: a credentials question (see the next section).
+**Log in without a browser:** `php $RT/runtime.php login <app> <user>` first, before a login in the browser. It sends requests only to hosts of the deploy file: `--path` takes a path on that host with one leading `/`, never a host or a URL. `login`, `fetch` and `smoke` refuse a deploy file with a host that is not local (`localhost`, `127.0.0.1`, `::1`, `*.local`, `*.localhost`, `*.test`). Give `--allow-remote` only when the person names that environment for the task. It leaves the session or the token in a file under `.ai-dev/runtime/sessions/`. No call prints a password, a cookie value or a token. Exit 1 is a refused login: a credentials question (see the next section). The browser cannot load that session: check a server-rendered page with it by `php $RT/runtime.php fetch <app> <path> --as <user> --find '<text>'` (GET only), and read [references/browser.md](references/browser.md) § A script session and the browser before a browser check.
 
 > **Merchant user vs Merchant Agent** share the same login URL; the difference is **scope**. A Merchant user is bound to exactly one merchant via `spy_merchant_user.fk_merchant` (e.g. `harald@spryker.com` → "Spryker", `michele@sony-experts.com` → "Sony Experts") and sees only that seller's data. A Merchant Agent acts across many merchants. Pick the account by the scope the task needs.
 
@@ -143,8 +143,8 @@ Use only when you need rendered UI, JS behavior, or to establish a login session
 Before the first browser call, read [references/browser.md](references/browser.md) § Browser tool map for the tool name of each capability in your setup, and the auth cookie format for Mode 2.
 ## Mode 4 — Browser-seeded curl (hybrid) — FAST PATH for complex scenarios
 When a scenario needs many requests, repeated runs, or auth that is painful to reproduce by hand, read [references/browser-modes.md](references/browser-modes.md) § Mode 4.
-## Mode 5 — Page-context fetch (when curl can't get the credentials)
-When you need a CSRF-protected or session-bound endpoint but cannot read the cookie or token for Mode 4, read [references/browser-modes.md](references/browser-modes.md) § Mode 5.
+## Mode 5 — Page-context fetch (prove the server behind a broken control)
+When a UI control that calls a CSRF-protected or session-bound endpoint is broken and you must prove the server, read [references/browser-modes.md](references/browser-modes.md) § Mode 5. A blocked or denied action is never reached another way: on a blocked cookie or token read, run `runtime.php login` or ask the person.
 ### Instrument the network at the browser layer BEFORE the action
 When you must prove that a click fired a request, read [references/browser.md](references/browser.md) § Instrument the network at the browser layer BEFORE the action.
 ### Chrome safety rules
@@ -160,7 +160,8 @@ After any frontend asset build, read [references/troubleshooting.md](references/
 - "What does this endpoint return / what status?" → **Mode 2**.
 - "How does the UI actually behave / what endpoint does this button call / log me in as actor X" → **Mode 3** (then often hand the cookie to Mode 2).
 - "Complex/multi-step or repeated scenario behind a login or CSRF form, and I want it fast & scriptable" → **Mode 4** — log in once in Chrome, harvest the real headers/cookie/CSRF token, replay with `curl`.
-- "CSRF/session endpoint but the harness won't let me read the cookie/token, or the button that calls it is broken and I need to prove the server" → **Mode 5** — page-context `fetch` (and remember: it proves the server, not the user flow).
+- "The button that calls a CSRF/session endpoint is broken and I need to prove the server" → **Mode 5** — page-context `fetch` (and remember: it proves the server, not the user flow).
+- "The browser blocks or denies reading the cookie/token" → stop that path: `runtime.php login`, or ask the person. Never Mode 5 or another tool for it.
 
 Report what you observed concretely: command output, HTTP status + key response fields, the resolved endpoint path, or the rendered behavior — not a paraphrase.
 

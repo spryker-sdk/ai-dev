@@ -9,7 +9,7 @@ Boundary: this is a one-time migration. For writing or running tests after the m
 
 Failure-signature triage for the E2E steps: `../project-starter-wizard/scripts/pitfalls.php` (from this skill's base directory), run with the error text from the project root, prints the matching Known-traps entries; `--section "E2E / Cypress"` prints the area.
 
-**Locations.** `<MIGRATE>` is `<skill-dir>/scripts/migrate.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the project root. Its modes do the fixed discovery, edits and checks of Steps 1–3, 5–7 and 10 (`scope`, `composer`, `vendor`, `check`, `render-skill`); `php <MIGRATE> --help` gives the flags, output and exit codes (0 good, 1 findings or work left, 2 could not run). It writes only inside the project, each mode's detail to `.ai-dev/cypress-migration/<mode>.md`, and never runs Composer or npm: it prints those commands.
+**Locations.** `<MIGRATE>` is `<skill-dir>/scripts/migrate.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the project root. Its modes do the fixed discovery, edits and checks of Steps 1–3, 5–7 and 10 (`scope`, `composer`, `remove-dir`, `vendor`, `check`, `render-skill`); `php <MIGRATE> --help` gives the flags, output and exit codes (0 good, 1 findings or work left, 2 could not run). It writes only inside the project, each mode's detail to `.ai-dev/cypress-migration/<mode>.md`, and never runs Composer or npm: it prints those commands.
 
 Every step below discovers facts about the **target project** before acting. Do not assume
 file names, job names, hostnames, or conventions from any other project — grep and verify in
@@ -50,12 +50,13 @@ maps other packages too keeps those), and an `extra.installer-types` value that 
 `composer.lock` uses. It refuses to rewrite a `composer.json` that is not in Composer's own format and
 lists the changes to make by hand.
 
-> **Under the project-starter wizard this is pre-boot, where there is no `vendor/` yet.** So Step 2 there **edits `composer.json` only**; the lock-file + `vendor/` sync happens at the first boot's in-container `composer install`. On a **standalone, already-installed** project the script prints the sync: `composer update --lock` rewrites only `composer.lock`, and `composer install` removes the packages from `vendor/`. (`composer remove --dev spryker/cypress-tests spryker/robotframework-suite-tests` does the edit, the lock and `vendor/` in one step instead.) Don't run them pre-boot when `composer`/`vendor/` isn't there. If `composer`/PHP isn't available in your environment, tell the user this step still needs to be run and why (the lock file must reflect the require-dev removal).
+> **Under the project-starter wizard this is pre-boot, where there is no `vendor/` yet.** So Step 2 there **edits `composer.json` only**; the lock-file + `vendor/` sync happens at the first boot's in-container `composer install`. On a **standalone, already-installed** project the script prints the sync and exits 1 until it is done: `composer update --lock` rewrites only `composer.lock`, and `composer install` removes the packages from `vendor/`. (`composer remove --dev spryker/cypress-tests spryker/robotframework-suite-tests` does the edit, the lock and `vendor/` in one step instead.) Don't run them pre-boot when `composer`/`vendor/` isn't there. If `composer`/PHP isn't available in your environment, tell the user this step still needs to be run and why (the lock file must reflect the require-dev removal).
 
 A leftover install directory from a custom installer path (e.g. `tests/cypress-tests/`, checked out
-by Composer via `installer-paths`) is on the `installer dir:` line of `scope`: **untracked** (also when
-ignored) is a stale local build artifact — safe to delete. **Tracked** — investigate before touching
-it; it may be legitimate project content.
+by Composer via `installer-paths`) is on the `installer dir:` line of `scope`. **Tracked** — investigate
+before touching it; it may be legitimate project content. **Untracked** (also when ignored) is a stale
+local build artifact. Do not `rm` it. `php <MIGRATE> remove-dir --path <dir>` lists its files and
+deletes nothing. Show the list to the developer and ask. Only after a yes, add `--confirmed`.
 
 ## Step 3 — CI + deploy/install-pipeline removal is owned by `project-ci-generator`
 
@@ -110,7 +111,7 @@ php <MIGRATE> vendor --clone                  # git clone --depth 1 into .ai-dev
 php <MIGRATE> vendor --from <clone-dir>       # or copy from a clone you already have
 ```
 
-It copies `<clone>/tests/cypress-boilerplate/` without `.git` and `node_modules`. When the clone has no
+It copies `<clone>/tests/cypress-boilerplate/` without `.git` and `node_modules`, and keeps the file modes. When the clone has no
 `tests/cypress-boilerplate/package.json`, the folder is not on that branch yet (it was developed on
 `add-cypress-boilerplate`): the script prints the `git ls-remote` command to find the branch and the
 `--clone --branch <branch>` call. Delete the clone folder after the copy.
@@ -251,17 +252,16 @@ python3 -c "import yaml; yaml.safe_load(open('<workflow-file>')); print('OK')"
 ## Step 10 — Generate the companion day-to-day skill
 
 ```bash
-php <MIGRATE> render-skill --harness <claude|copilot> --locator <the attribute of Step 6> --ci-jobs <the job ids of Step 9>
+php <MIGRATE> render-skill --harness <claude|copilot|vscode> --locator <the attribute of Step 6> [--ci-jobs <the job ids of Step 9>]
 ```
 
 It writes `cypress-tests/SKILL.md` into the target project's skills folder for the harness in use
-(`.claude/skills/` under Claude Code, `.github/skills/` under GitHub Copilot; an existing one of those
+(`.claude/skills/` under Claude Code, `.github/skills/` under Copilot or VS Code; an existing one of those
 folders wins) from the skill's `templates/cypress-tests-skill.md.tpl`, with the values actually
 discovered/decided in this migration: the vendored folder, its e2e areas and spec suffix, the
 **actual** locator convention, the npm scripts of the vendored `package.json`, the `.envs` files and
-key names, the CI jobs (each must exist in `.github/workflows`), and the quality gate CI enforces
-(tests pass; `lint:check` and `prettier:check` as two commands; no raw `cy.get()` outside page objects,
-no positional/XPath selectors; deterministic setup/cleanup; clear/specific assertions). An existing
+key names, the CI jobs, and the quality gate CI enforces. `--ci-jobs` is required when `.github/workflows`
+has a workflow file, and each job must exist there; without one it is optional. An existing
 file with other content is kept and the rendered one goes to `.ai-dev/cypress-migration/` for a
 comparison. If the other skills of the folder use another frontmatter or structure convention, align
 the file to them.

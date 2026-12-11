@@ -131,6 +131,12 @@ check('two sizes with the same byte size: exit 1, "a copy, not a resize"', $code
 check('a gif source becomes png', is_file("{$project}/frontend/static/images/icons/icon-a.png"));
 [$code, $out] = run($project, ['--from', "{$harvest}/images", '--to', 'frontend/static/images/tiny', '--size', 'large=1200x1200:fit', '--budget', '10K']);
 check('over the budget: exit 1, OVER named', $code === 1 && str_contains($out, 'OVER'));
+// A PNG whose header says 30000x30000: GD would need about 3.6 GB to decode it.
+$chunk = static fn (string $type, string $data): string => pack('N', strlen($data)) . $type . $data . pack('N', crc32($type . $data));
+@mkdir("{$tmp}/huge", 0777, true);
+file_put_contents("{$tmp}/huge/huge.png", "\x89PNG\r\n\x1a\n" . $chunk('IHDR', pack('NNCCCCC', 30000, 30000, 8, 2, 0, 0, 0)) . $chunk('IDAT', (string) gzcompress('')) . $chunk('IEND', ''));
+[$code, $out] = run($project, ['--from', "{$tmp}/huge", '--to', 'frontend/static/images/huge', '--size', 'small=300x300:crop', '--budget', '1M']);
+check('a source of more than 40 million pixels: exit 1, skipped before GD decodes it', $code === 1 && str_contains($out, '30000x30000 is more than 40 million pixels'));
 
 echo "refused destinations and input\n";
 $cases = [

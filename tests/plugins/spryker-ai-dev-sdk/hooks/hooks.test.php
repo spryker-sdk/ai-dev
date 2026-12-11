@@ -157,6 +157,12 @@ check('stop guard: a later block on CHANGED open steps states the full end condi
 file_put_contents($proj . '/.ai-dev/project-setup.md', $savedState);
 @unlink($proj . '/.ai-dev/stop-blocks.json');
 
+$utf8Proj = $proj . '/utf8';
+@mkdir($utf8Proj . '/.ai-dev', 0777, true);
+file_put_contents($utf8Proj . '/.ai-dev/project-setup.md', "---\nrun_mode: autonomous\nanswers_confirmed_at: 2026-09-21T10:00:00Z\n---\n\n| # | step | status | notes |\n|---|---|---|---|\n| 1 | Århus-stores | pending | |\n");
+[$d, $r] = run_hook('guard-stop.php', ['hook_event_name' => 'Stop', 'cwd' => $utf8Proj, 'last_assistant_message' => 'Report written.']);
+check('stop guard: a row with "Å" (byte 0x85) stays one row', $d === 'block' && str_contains($r, 'Århus-stores'));
+
 [$d, , , $exit] = run_hook('guard-stop.php', []);
 check('stop guard: empty payload → exit 0, no decision', $d === null && $exit === 0);
 

@@ -10,6 +10,8 @@ workspace of the root repo and not a Composer dependency. It replaces Spryker's 
 demo-shop Cypress/Robot Framework packages, which are for Spryker's own core-feature testing
 and aren't guaranteed to work on a customized project.
 
+**Delegated run.** A caller can run this skill in a sub-agent with a brief: changed files, acceptance criteria with decisions, run id and result format. The sub-agent runs every step and check of this skill. It returns only the result in the brief's format: verdict, files written, findings. The caller records the result.
+
 ## Step 0 — Locate the suite (`<e2e-dir>`)
 
 The suite was vendored in by the `cypress-migration` skill, which is free to choose the
@@ -45,8 +47,8 @@ before you write anything:
 
 ## Reference files
 
-Read the one that matches what you're doing — they hold the detail and the real code examples,
-so this file stays a workflow:
+Read a reference only when its case in the table occurs, one at a time, with the built-in file
+read tool. Never read several references at the start.
 
 | File | Read it when |
 |---|---|
@@ -85,8 +87,8 @@ matching a neighbour is faster than deriving conventions from scratch:
 2. **Declare the test data** as a `dynamic-*.json` / `static-*.json` fixture pair named after
    the spec and sitting beside it under `cypress/fixtures/<app>/<feature>/`. The loader resolves
    them from the spec's own path, so the names must match. Set `"synchronize": true` when the
-   spec browses or searches a catalog, or the data won't be in Redis/Elasticsearch yet. See
-   `references/test-data.md`.
+   spec browses or searches a catalog, or the data won't be in Redis/Elasticsearch yet. When you
+   write the fixture pair, read `references/test-data.md`.
 3. **Type the fixtures** in `cypress/support/types/<app>/` and read them via
    `getFixtures<TDynamic, TStatic>()` in a `before` hook — that turns a fixture typo into a lint
    error instead of a runtime `undefined`. Re-export the new type file from that directory's
@@ -101,7 +103,7 @@ matching a neighbour is faster than deriving conventions from scratch:
 
 ## Step 3 — Run it
 
-From `<e2e-dir>` (see `references/running-and-ci.md` for the full set):
+From `<e2e-dir>`:
 
 ```bash
 cd <e2e-dir>                              # tests/cypress-boilerplate unless renamed — see Step 0
@@ -113,8 +115,8 @@ npm run cy:run                            # headless, everything, local environm
 
 Iterate with `--spec` on the one file rather than full runs. Environment comes from
 `--env environment=<name>` (default `local`), mapping to `.envs/.env.<environment>` — `local`
-and `ci` ship committed; see `references/running-and-ci.md` for the full valid set. No `.env`
-setup needed to start. A failure in the global `before()` rather than inside an `it`
+and `ci` ship committed. For another environment, a CI question or a failure triage, read
+`references/running-and-ci.md`. No `.env` setup needed to start. A failure in the global `before()` rather than inside an `it`
 usually means the stack isn't up: start it with the `spryker-docker-sdk` skill.
 
 ## Step 4 — Review before calling it done
@@ -126,20 +128,22 @@ item yourself — don't report a test as complete without having run these:
   passes the first time is holding state it should be creating). `cypress run` retries a failing
   test twice (`retries.runMode: 2`), so check the report for a test that passed on attempt 2 or 3:
   it's reported green but is really flake, and it will eventually fail CI.
-- [ ] **Lint and formatting clean** — `npm run code:check`, or `npm run code:fix` then re-check.
-  These gate the E2E job, so a formatting slip costs a whole CI cycle.
+- [ ] **Lint and formatting clean** — `npm run lint:check && npm run prettier:check`. After
+  `npm run code:fix`, run both checks again. Do not gate on `code:check`: it is
+  `eslint . ; prettier . --check`, so it returns the prettier exit code and hides an ESLint
+  failure. These checks gate the E2E job, so a formatting slip costs a whole CI cycle.
 - [ ] **No selectors in the spec** — no `cy.get()`/`cy.visit()` in a `.cy.ts` file; no
   positional CSS, generated class hashes, or XPath anywhere.
 - [ ] **No fixed `cy.wait(<number>)`** — raise the timeout on the specific slow getter, or wait
   on an intercepted alias. Fixed sleeps are the main source of CI-only flake. The inverse is
   mandatory too: every **ajax state mutation** (cart quantity, wishlist, shopping list) waits on
-  an intercepted 2xx, and any value money or checkout depends on is re-read after a `visit()` —
-  see `references/conventions.md` § Optimistic UI vs. persisted state. Skipping it produces a
-  passing assertion and a wrong order.
+  an intercepted 2xx, and any value money or checkout depends on is re-read after a `visit()`.
+  Skipping it produces a passing assertion and a wrong order. When the spec has an ajax state
+  mutation, read `references/conventions.md` § Optimistic UI vs. persisted state.
 - [ ] **Data is declared, not assumed** — no data whose existence the spec doesn't control:
   values come from the fixture pair, `.envs/`, or the resolved store context. A project-seeded
-  catalog SKU is allowed only under the three conditions in `references/test-data.md`
-  § Choosing dynamic vs. static, and never inline in the spec.
+  catalog SKU is allowed only under three conditions, and never inline in the spec. When a spec
+  uses one, read `references/test-data.md` § Choosing dynamic vs. static.
 - [ ] **Assertions are specific** — each checks a real value, and a failure message would tell
   you what actually broke.
 - [ ] **Blast radius covered** — a change under `support/cy-commands/`, `support/page-objects/`,
@@ -151,7 +155,7 @@ item yourself — don't report a test as complete without having run these:
 If an item fails, fix it before reporting the test as done.
 
 Then **report the choices, not just the result** — this phase silently decides things that have
-more than one supportable answer, so state them:
+more than one supportable answer, so state them (in a delegated run, as findings of the result):
 
 - The **fixture strategy**: generated data or a project-catalog SKU, and if the latter, the
   coupling risk it carries (a catalog change breaks the spec).

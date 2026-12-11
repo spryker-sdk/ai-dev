@@ -5,6 +5,10 @@ description: "Writes, fixes and runs Codeception unit and functional tests in a 
 
 Boundary: for browser E2E tests use `cypress-tests`.
 
+**Delegated run.** A caller can run this skill in a sub-agent with a brief: changed files, acceptance criteria with decisions, run id and result format. The sub-agent runs every step and check of this skill. It returns only the result in the brief's format: verdict, files written, findings. The caller records the result.
+
+**References.** Read a reference only when its case occurs, one at a time, with the built-in file read tool. Never read several references at the start.
+
 **Testing rule**
 Codeception tests MUST follow Spryker conventions: expressive naming, AAA structure, entry point focus, and helpers for reusable logic.
 
@@ -17,6 +21,7 @@ Codeception tests MUST follow Spryker conventions: expressive naming, AAA struct
 **Data**: Use DataBuilders for transfers, tester helpers for entities
 **Tester**: Access facade via `$this->tester->getFacade()`, factory via `$this->tester->getFactory()`
 **Mocking**: Mock external dependencies only (3rd party APIs), not internal components
+**PHP version**: Match the syntax to the project's PHP version (`config.platform.php` in `composer.json`, else `require.php`). The examples use PHP 8.x syntax: typed constants need PHP 8.3, named arguments PHP 8.0.
 **Focus:** Test **entry points** (Controllers, Facades, Console Commands).
 **Coverage Goal:** Add as **less tests as possible** to cover core functionality.
 **Test Depth:** **Do not test method flows.** Focus on outcomes.
@@ -216,7 +221,7 @@ When you test a console command (`--kind console`), read [references/test-kinds.
 - `LocatorHelper` - Access modules: `$this->tester->getLocator()->module()->facade()`
 - `DataCleanupHelper` - Auto cleanup test data
 
-**P&S helpers** (Zed): see [references/test-kinds.md](references/test-kinds.md) § P&S testing (storage/search).
+**P&S helpers** (Zed): when you test P&S (`--kind publish`), read [references/test-kinds.md](references/test-kinds.md) § P&S testing (storage/search).
 
 **Business/Communication** (Zed):
 - `BusinessHelper` - Mock facade: `$this->tester->mockFacadeMethod()`

@@ -1,6 +1,7 @@
 ---
 name: spryker-feature-expert
 description: "Explains Spryker features, modules and capabilities and surfaces canonical primitives before custom design. Use for how-does-X-work, what-exists or how-should-I-build questions. Advice only."
+disallowedTools: Write, Edit, NotebookEdit
 ---
 
 # Spryker Feature Expert

@@ -61,6 +61,13 @@ your doc"). Never print the report into chat as the deliverable.
 | Status of a demo point | the rehearsal (`.ai-dev/rehearsal.md`) and the tests in § 3 | a status from memory, or "built" taken as "tested" |
 | How each part is built | the project's changes against the demoshop it started from (`git diff`), the decision log in `.ai-dev/demo-prep.md`, and the records of the build steps | a guess from the feature name |
 
+**Run `demo-facts.php` for these four facts** (`<skill-dir>/scripts/demo-facts.php`; `--help` lists the flags):
+
+- `hosts [--deploy-file <f>] [--region <r>]` — the absolute URLs of the storefront per store, Back Office, Merchant Portal and Glue.
+- `products --sku <a,b> --store <S> --currency <C>`, `categories --key <k> --locale <l>` and `accounts --email <e,e>` read the database, so copy the script to `.ai-dev/` and run it as `docker/sdk cli php .ai-dev/demo-facts.php <mode> …`. They print the URL from `spy_url`, the gross price of the default price row (not a merchant-relationship or offer price; two default rows that differ give exit 1), the stock per warehouse per concrete, and the roles with their permission keys; `place-order MISSING` marks an account that cannot check out. No password is printed.
+- Exit 0: every fact found. Exit 1: a fact is missing (named in the last line, full list in `.ai-dev/demo-facts/<mode>.json`). Exit 2: usage or no database.
+- Write the printed values into the report; do not retype or correct them. A cloud URL the person named overrides `hosts`.
+
 **The host is required and is not asked for.** A demo environment host lives in the deploy file for
 that environment; read it. If the demo runs on a cloud/staging env the person named, that URL wins
 over anything local — but it is still read from what they gave, not guessed.
@@ -109,7 +116,8 @@ wording. **Every requirement of the brief appears exactly once.**
   | `Not built` | not part of this demo build; the row says why |
 
 - The last group is **Environment**: how to reset the demo data before the rehearsal and before the
-  meeting, and what the reset restores.
+  meeting, and what the reset restores. Its rows are not requirements of the brief and need no beat
+  in the rehearsal.
 
 **2.6 Watch out during the demo.** A list: everything found while testing that would derail a live
 run — the account that cannot check out, the filter that empties the page, the slow cart, the
@@ -142,7 +150,13 @@ The presenter does not re-check anything in the report, so:
 - **Every login is exercised.** **Delegate the login runs to the `spryker-verifier` agent** rather
   than typing credentials in the main session — hand it the ACs ("persona P can log in, reach
   `<url>`, add `<sku>` to cart, and place the order"), let it return PASS / FAIL / BLOCKED with
-  evidence, and use its verdicts for the status. Treat a verifier FAIL as a hypothesis: cross-check
+  evidence, and use its verdicts for the status. Hand it the list of accounts with their
+  application. It logs each in with `php <skill-dir>/../spryker-runtime/scripts/runtime.php login <app> <user>`
+  first (accounts: `php <skill-dir>/../spryker-runtime/scripts/runtime.php accounts --role <role>`), and its
+  report names each command and exit code. Exit 0 proves the account; the browser cannot load that session
+  (`spryker-runtime/references/browser.md` § A script session and the browser). When the browser refuses
+  the password, ask the person once, before the verifier call, to log in as every account of the list.
+  A status "Not yet tested" for a login names the `login` command and its exit code. Treat a verifier FAIL as a hypothesis: cross-check
   it against the persisted state (`spy_sales_order`, `spy_quote`) before writing it down.
 - **Every facet is clicked** and confirmed to **change the result count**. A facet that leaves the
   count unchanged, or drops it to zero, is not listed as a working filter.
@@ -176,6 +190,18 @@ few sizes", "most filters".
 ## 6. Template
 
 Before you write the report file, in either format, read `references/template.md`: the Markdown form with invented values. The HTML form has the same content: [references/output-format.md](references/output-format.md).
+
+**Start the file with the skeleton.** After the rehearsal, run from the project root:
+
+```bash
+php <skill-dir>/scripts/handover-check.php skeleton
+```
+
+- It writes `.ai-dev/demo-handover-report.html` (`.md` when `handover_format: markdown`; `--out <file>` names another file). An existing file stays unless `--force`.
+- It writes the seven sections, the status legend and one demo point per beat of `.ai-dev/rehearsal.md`.
+- The status comes from the beat result and its verdict. The verdicts are in `.ai-dev/rehearsal-verifier-report.md` (the first walk) and `.ai-dev/rehearsal-rewalk-report.md` (the re-walk, when it exists). A re-walk verdict wins.
+- A need of `## Needs` in `.ai-dev/demo-prep.md` with no beat gets a marker row, and the output names it.
+- Everything else is a `<write: …>` marker. Replace each marker with a value read by § 1 and keep the point text as written. `handover-check.php` refuses a report with a marker.
 
 ## Verify & close
 

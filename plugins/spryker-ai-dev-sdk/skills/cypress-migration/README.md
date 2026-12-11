@@ -44,7 +44,7 @@ flowchart TD
     WIZ -- "no — standalone, installed" --> S2B["Step 2 — migrate.php composer --write<br/>require-dev, repositories, installer-types/paths<br/>then composer update --lock<br/>+ composer install (printed)"]
 
     S2A --> S2C
-    S2B --> S2C["Leftover installer dir (scope)<br/>untracked = stale artifact, safe to delete<br/>tracked = investigate"]
+    S2B --> S2C["Leftover installer dir (scope)<br/>untracked = stale artifact: remove-dir lists it,<br/>--confirmed after the developer's yes<br/>tracked = investigate"]
 
     S2C --> S3{"Step 3 — CI + deploy/install removal<br/>owned by project-ci-generator<br/>did it run?"}
     S3 -- "wizard: ci-generator ran" --> S3A["VERIFY, don't redo<br/>scope: old-suite residue in .github/workflows,<br/>config/install, .github/deploy must be none"]
@@ -179,7 +179,7 @@ doesn't take them with it.
   at CI or runtime.
 - Two CI jobs: a fast Docker-independent lint/format job, and an E2E job that `needs:` it.
 - `cypress-tests/SKILL.md` in the target project's skills folder for the harness in use
-  (`.claude/skills/` under Claude Code, `.github/skills/` under GitHub Copilot), documenting the *actual* discovered
+  (`.claude/skills/` under Claude Code, `.github/skills/` under Copilot or VS Code), documenting the *actual* discovered
   paths, locator convention, npm scripts, and CI job names — plus an executable quality gate (tests
   pass, lint/format clean, no raw `cy.get()` outside page objects, no positional/XPath selectors,
   deterministic setup/cleanup, specific assertions).

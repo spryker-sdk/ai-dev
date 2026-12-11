@@ -49,7 +49,7 @@ function project(string $name): string
 function preflight(string $project, array $probes, array $args = [], array $extraEnv = []): array
 {
     file_put_contents($project . '/../probes-' . basename($project) . '.json', json_encode($probes));
-    $env = ['PATH' => (string) getenv('PATH'), 'SPRYKER_PREFLIGHT_PROBES' => $project . '/../probes-' . basename($project) . '.json'] + $extraEnv;
+    $env = ['PATH' => (string) getenv('PATH'), 'AIDEV_HOOK_TEST' => '1', 'SPRYKER_PREFLIGHT_PROBES' => $project . '/../probes-' . basename($project) . '.json'] + $extraEnv;
     $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/preflight.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -125,6 +125,20 @@ foreach ($calls as $call) {
 }
 check('every probe is a reading command (no rm, sudo, clone, prune, stop, checkout)', count($calls) >= 12 && $writers === []);
 
+// --- the probe seam counts only with AIDEV_HOOK_TEST=1 (pc_fixture() in a child process; no probe runs) ---
+file_put_contents($tmp . '/seam-probes.json', json_encode(['env' => ['HOME' => '/seam']]));
+$seam = static function (array $env) use ($tmp): string {
+    $process = proc_open([PHP_BINARY, '-r', 'require $argv[1]; echo json_encode(pc_fixture());', SCRIPT_DIR . '/preflight.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, ['PATH' => (string) getenv('PATH'), 'SPRYKER_PREFLIGHT_PROBES' => $tmp . '/seam-probes.json'] + $env);
+    $output = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($process);
+
+    return $output;
+};
+check('SPRYKER_PREFLIGHT_PROBES without AIDEV_HOOK_TEST=1: ignored', $seam([]) === 'null');
+check('SPRYKER_PREFLIGHT_PROBES with AIDEV_HOOK_TEST=1: used', $seam(['AIDEV_HOOK_TEST' => '1']) === '{"env":{"HOME":"\/seam"}}');
+
 // --- a machine with nothing to do ---
 $p = project('good');
 mkdir($p . '/docker');
@@ -149,6 +163,10 @@ check('evidence: namespaces as committed, the decision left to the model', str_c
 check('baseline: a sound baseline is reported with its counts', str_contains((string) file_get_contents($p . '/.ai-dev/preflight-report.md'), 'gate baseline: sound (3 gating, 2 warning findings recorded)'));
 check('not checked: real business data needs a database query', str_contains(bucket($out, 'NOT CHECKED'), 'real business data'));
 check('the report file holds every bucket', str_contains((string) file_get_contents($p . '/.ai-dev/preflight-report.md'), '## INFO'));
+check('.ai-dev/.gitignore `*` is written; the project .gitignore is not', (string) @file_get_contents($p . '/.ai-dev/.gitignore') === "*\n" && !is_file($p . '/.gitignore'));
+file_put_contents($p . '/.ai-dev/.gitignore', "*\n!keep\n");
+preflight($p, good_probes($p));
+check('an existing .ai-dev/.gitignore is kept', file_get_contents($p . '/.ai-dev/.gitignore') === "*\n!keep\n");
 
 // --- a machine with work for the developer and for the model ---
 $q = project('work');
@@ -188,9 +206,11 @@ check('--namespace: the interview\'s namespace is checked instead', str_contains
 $n = project('offline');
 [$code, $out] = preflight($n, ['commands' => [], 'files' => [], 'env' => [], 'platform' => ['os' => 'Linux', 'wsl' => true]], ['--only', 'docker,composer,disk,platform,remote,evidence']);
 $notChecked = bucket($out, 'NOT CHECKED');
-check('no Docker CLI: an up-front ask to install it', str_contains(bucket($out, 'DEVELOPER'), 'the Docker CLI is not installed'));
+check('no Docker CLI: an up-front ask to install it, for the developer only', str_contains(bucket($out, 'DEVELOPER'), 'the Docker CLI is not installed') && !str_contains(bucket($out, 'FIX MYSELF') . $notChecked, 'Docker CLI'));
 check('no network, no df, no git: "not checked" with the reason, not a script failure', str_contains($notChecked, 'github rate limit: curl exit 127') && str_contains($notChecked, 'disk: df -Pk / gave no free space') && str_contains($notChecked, 'git remote:') && str_contains($notChecked, 'evidence: git status failed'));
 check('WSL2: the Windows hosts file is named', str_contains($out, 'platform: WSL2'));
+[$code, $out] = preflight($n, ['commands' => [], 'files' => ['/.dockerenv' => ''], 'env' => [], 'platform' => ['os' => 'Linux', 'wsl' => false]], ['--only', 'docker']);
+check('no Docker CLI inside the Docker PHP fallback container: not checked, no ask to install Docker', $code === 0 && str_contains(bucket($out, 'NOT CHECKED'), 'runs inside a container') && !str_contains($out, 'not installed'));
 
 // --- the evidence of a customized clone ---
 $c = project('customized');
@@ -235,6 +255,77 @@ $t = project('zone');
 preflight($t, good_probes($t), ['--only', 'flavor'], ['TZ' => 'Pacific/Kiritimati']);
 preg_match('/^Date: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)$/m', (string) @file_get_contents($t . '/.ai-dev/preflight-report.md'), $m);
 check('report date in the TZ zone', isset($m[1]) && abs((new DateTimeImmutable($m[1], new DateTimeZone('Pacific/Kiritimati')))->getTimestamp() - time()) < 300);
+
+// --- the origin URL loses its user info before output and report ---
+$o = project('remote-credentials');
+$probes = good_probes($o);
+$probes['commands']['git-remote'] = ['out' => "origin\thttps://deploy:" . SECRET . "@git.example.com/acme/shop.git (fetch)\norigin\thttps://deploy:" . SECRET . "@git.example.com/acme/shop.git (push)\n"];
+[$code, $out] = preflight($o, $probes, ['--only', 'remote']);
+$remoteReport = (string) @file_get_contents($o . '/.ai-dev/preflight-report.md');
+check('remote: the credentials of the origin URL are not printed or written to the report', str_contains($out, 'git remote: origin https://git.example.com/acme/shop.git') && !str_contains($out . $remoteReport, SECRET) && !str_contains($out . $remoteReport, 'deploy:') && str_contains($remoteReport, 'https://git.example.com/acme/shop.git'));
+
+// --- values from .git.docker and the deploy file reach a printed command only as plain names ---
+$e = project('unsafe-values');
+file_put_contents($e . '/.git.docker', "1.76.0; touch pwned\n");
+file_put_contents($e . '/deploy.dev.yml', str_replace('yves.eu.shop.local:', 'yves.eu.shop.local$(touch pwned):', (string) file_get_contents($e . '/deploy.dev.yml')));
+$probes = good_probes($e);
+$probes['files']['/etc/hosts'] = "127.0.0.1 localhost\n";
+[$code, $out] = preflight($e, $probes, ['--only', 'sdk,hosts']);
+$developer = bucket($out, 'DEVELOPER');
+check('sdk: a pin with other characters is a finding without a command', $code === 1 && str_contains($developer, 'docker sdk: the .git.docker pin is not a tag or commit name') && !str_contains($out, 'git clone') && !str_contains($out, 'checkout'));
+check('hosts: a host name with other characters is a finding; the command holds only the plain names', str_contains($developer, '1 host name(s) of deploy.dev.yml are not plain host names') && str_contains($developer, 'echo "127.0.0.1 backoffice.eu.shop.local mail.shop.local queue.shop.local" | sudo tee') && !str_contains($out, 'pwned'));
+
+// --- a line break inside a UTF-8 character (byte 0x85) is not a line break ---
+$h = project('utf8-hosts');
+$probes = good_probes($h);
+$probes['files']['/etc/hosts'] = "127.0.0.1 localhost yves.eu.shop.local backoffice.eu.shop.local queue.shop.local\n# Å 127.0.0.1 mail.shop.local\n";
+[$code, $out] = preflight($h, $probes, ['--only', 'hosts']);
+check('hosts: a comment with "Å" stays one comment line', $code === 1 && str_contains(bucket($out, 'DEVELOPER'), 'echo "127.0.0.1 mail.shop.local" | sudo tee'));
+
+// --- inside the Docker PHP fallback the hosts file is the container's: not checked, never missing ---
+$k = project('container-hosts');
+$probes = good_probes($k);
+$probes['files']['/etc/hosts'] = "127.0.0.1 localhost\n";
+$probes['files']['/.dockerenv'] = '';
+[$code, $out] = preflight($k, $probes, ['--only', 'hosts']);
+check('hosts inside a container: not checked with the reason, no command', $code === 0 && str_contains(bucket($out, 'NOT CHECKED'), 'hosts: the script runs inside a container') && !str_contains($out, 'sudo tee'));
+
+// --- a host file that passes is_file() and is_readable() but fails to read: null, not an empty file ---
+$failingRead = 'stream_wrapper_register("fail", get_class(new class {
+    public $context;
+    public function url_stat(string $path, int $flags): array { return ["mode" => 0100444, "size" => 10]; }
+    public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool { return false; }
+}));
+require $argv[1];
+echo json_encode(pc_host_file("/etc/hosts", "fail://hosts"));';
+$process = proc_open([PHP_BINARY, '-r', $failingRead, SCRIPT_DIR . '/preflight.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, ['PATH' => (string) getenv('PATH')]);
+$readResult = (string) stream_get_contents($pipes[1]);
+fclose($pipes[1]);
+fclose($pipes[2]);
+proc_close($process);
+check('a host file whose read fails: null ("cannot be read"), not an empty file', $readResult === 'null');
+
+// --- --only baseline: the check of the saved file, without reading it into the conversation ---
+$g = project('preflight-baseline');
+mkdir($g . '/.ai-dev');
+file_put_contents($g . '/.ai-dev/project-setup.md', "---\nrun_mode: autonomous\n---\n");
+file_put_contents($g . '/.ai-dev/preflight-baseline.json', json_encode(['check' => 'preflight', 'problemCount' => 4, 'warningCount' => 1, 'urlDuplicates' => [], 'errors' => []]));
+[$code, $out] = preflight($g, good_probes($g), ['--only', 'baseline']);
+check('--only baseline: a sound preflight-baseline.json is accepted', $code === 0 && str_contains($out, 'gate baseline: sound — .ai-dev/preflight-baseline.json (5 preflight findings recorded'));
+file_put_contents($g . '/.ai-dev/preflight-baseline.json', json_encode(['check' => 'preflight', 'problemCount' => 0, 'warningCount' => 0, 'errors' => []]));
+[$code, $out] = preflight($g, good_probes($g), ['--only', 'baseline']);
+check('--only baseline: an all-empty preflight-baseline.json is unsound, named', $code === 0 && str_contains($out, 'gate baseline: .ai-dev/preflight-baseline.json: 0 findings in every group') && str_contains($out, 'do not capture one now'));
+
+// --- the detail lists of the report are capped; --full-detail writes every line ---
+$l = project('long-detail');
+$probes = good_probes($l);
+$probes['commands']['git-status'] = ['out' => implode('', array_map(static fn (int $i): string => sprintf(" M src/Pyz/Zed/F%02d.php\n", $i), range(1, 30)))];
+preflight($l, $probes, ['--only', 'evidence']);
+$report = (string) @file_get_contents($l . '/.ai-dev/preflight-report.md');
+check('report: a detail list stops at 20 lines and says how to get the rest', str_contains($report, 'src/Pyz/Zed/F20.php') && !str_contains($report, 'src/Pyz/Zed/F21.php') && str_contains($report, '… 10 more lines: run again with --full-detail'));
+[$code, $out] = preflight($l, $probes, ['--only', 'evidence', '--full-detail']);
+$report = (string) @file_get_contents($l . '/.ai-dev/preflight-report.md');
+check('--full-detail: every detail line in the report', $code === 0 && str_contains($report, 'src/Pyz/Zed/F30.php') && !str_contains($report, 'more lines'));
 
 // --- usage ---
 [$code] = preflight($tmp, good_probes($tmp));

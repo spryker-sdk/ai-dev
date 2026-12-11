@@ -62,6 +62,7 @@ php <SCHEMA> --module CompanyCatalog --table pyz_company_catalog \
   --fk fk_company=spy_company.id_company --behavior timestampable
 ```
 
-- The file is `src/<Ns>/Zed/<Module>/Persistence/Propel/Schema/<table>.schema.xml` (`<Ns>` is the first project namespace). An existing file is kept: `--append` adds the table to it, `--force` replaces it.
+- The file is `src/<Ns>/Zed/<Module>/Persistence/Propel/Schema/<table>.schema.xml` (`<Ns>` is the first project namespace). An existing file is kept: `--append` adds the table to it, `--force` replaces it with a file that holds only this table. The script refuses `--force` when the file holds another table: change an existing table of that file by hand.
 - Many-to-many: add the junction table to the parent's file with `--append --file <the parent's schema file>`, both `--fk` (`:cascade` on the side whose rows go with the parent) and `--unique fk_a,fk_b`.
 - The `synchronization` behavior, other behaviors and changes to an existing table are hand edits that follow the same conventions; the XML header of a new file is `templates/schema.xml.tpl`.
+- PHP code that uses the generated Propel classes matches the syntax to the project's PHP version (composer.json `config.platform.php`, else `require.php`).

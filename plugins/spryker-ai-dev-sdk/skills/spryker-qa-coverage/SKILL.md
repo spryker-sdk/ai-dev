@@ -15,7 +15,7 @@ The bar is **the real user flow**: act as the actor through the rendered UI (cli
 
 A **workaround** (hitting the endpoint directly via Mode 4/5, invoking a facade/console path, seeding state in the DB) tests a *layer below the UI*. It is legitimate and valuable — but it is **not** E2E, and a green workaround must never be reported as if the user flow works. Use a workaround only when true E2E is genuinely blocked, e.g.:
 - a client control is broken (dead button) but you still want to prove the server independently,
-- the harness can't supply what the UI path needs (e.g. it blocks reading the CSRF token — see `spryker-runtime` Mode 5),
+- the case needs a session that the UI login cannot give: log in with `runtime.php login` or ask the person. A step the harness blocks or the person denies is never reached another way (not with Mode 5, another tool or a copied request): mark the case BLOCKED,
 - the case is inherently below the UI (a console command, a queue worker, a Glue contract with no UI).
 
 When you fall back, **state which layer you actually exercised** and keep the UI-flow case itself honest (FAIL/BLOCKED if the UI couldn't be driven). Tag every result with its execution layer (see Step 4) so "server works" can never masquerade as "feature works". When a workaround passes but the real flow is broken or unverified, the case is **not** a clean PASS — record it as `PASS (server only)` / FAIL / BLOCKED as appropriate.
@@ -26,8 +26,10 @@ This skill is behavior-first, but reading the implementation to **understand wha
 
 It deliberately stays in the QA lane:
 - **No static analysis.** Never run phpstan/phpcs/`spryker-ci`/`validation.sh`. QA here is about runtime behavior, not code style or types. If asked to "check the code", clarify that this skill tests behavior; static checks live in other skills.
-- **No automated test code.** This is manual/exploratory execution against a live environment. Writing Codeception/Cypress code is `codecept-functional` / `cypress-e2e-test`.
+- **No automated test code.** This is manual/exploratory execution against a live environment. Writing Codeception/Cypress code is `codecept-functional` / `cypress-tests`.
 - **No fixing.** QA observes and reports; it does not change product code (see "On failure").
+
+**References.** Read a reference only when its case occurs, one at a time, with the built-in file read tool. Never read several references at the start.
 
 ## Two modes — pick by the moment
 
@@ -79,7 +81,7 @@ For each user story / acceptance criterion, derive test cases from these five bu
 
 Think explicitly about what could break this *specific* feature — don't just template. If the feature publishes data, a corner case is "does the storefront storage actually reflect it after publish?". If it's a bulk action, "what about a partial failure mid-batch?".
 
-Write each case using the template in [test-case-template.md](test-case-template.md). Each case records: id, title, **actor**, **execution mode** (chosen in Step 2), preconditions, steps, expected result, bucket.
+When you write the cases, read [test-case-template.md](test-case-template.md) and use its structure. Each case records: id, title, **actor**, **execution mode** (chosen in Step 2), preconditions, steps, expected result, bucket.
 
 Save the artifact (checklist + cases) to:
 ```
@@ -96,7 +98,7 @@ Each case names how it will be exercised. **The lightest mode that genuinely pro
 | Rendered UI, client JS, a real user flow, "does the button work" | **Chrome** (Mode 3) — log in as the actor, drive the UI |
 | Endpoint contract: status, response shape, fields (Glue, or a Zed/Yves URL) | **HTTP/API** (Mode 2) — curl with a real session/token |
 | Multi-step or CSRF-protected flow, repeated runs, fast iteration | **Browser-seeded curl** (Mode 4) — log in once, harvest cookie/CSRF, replay with curl |
-| CSRF/session endpoint where the harness blocks reading the token, or proving the server when a UI control is broken | **Page-context fetch** (Mode 5) — run the page's own `fetch`; proves the server, **not** the user flow |
+| Proving the server when a UI control is broken (never to get past a blocked or denied step) | **Page-context fetch** (Mode 5) — run the page's own `fetch`; proves the server, **not** the user flow |
 | Data created/changed, config applied, command behavior | **Console/CLI** (Mode 1) — `docker/sdk cli console …` |
 | Data actually persisted / published | **Storage checks** — DB (`mariadb`), Redis (`key_value_store`), Elasticsearch, queues — via Mode 1 |
 
@@ -147,4 +149,4 @@ Before you write the final report of a full QA run, read [references/report-form
 - "It probably works" / "the code looks right" → NO. QA reports *observed* behavior with evidence, not inferences from code.
 
 ## Supporting files
-- **[test-case-template.md](test-case-template.md)** — the per-case structure and a worked example.
+- **[test-case-template.md](test-case-template.md)** — the per-case structure and a worked example. Read it in Step 1 of a full QA run, when you write the cases.

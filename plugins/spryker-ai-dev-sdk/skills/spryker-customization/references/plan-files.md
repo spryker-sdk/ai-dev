@@ -3,7 +3,7 @@
 ## Custom namespace
 
   - **Overriding something that already exists** → `src/<Ns>/…` **extending** the `Pyz` counterpart (extend core only when no Pyz counterpart exists). Editing the `Pyz` class in place fails silently: the higher-precedence namespace still resolves first, so **the Pyz overrides you just wrote are silently dropped** — nothing errors, the app keeps the old behaviour.
-  - **Adding a method to a core facade that another module consumes through a bridge**, or wiring a new dependency → follow [references/core-facade-extension.md](references/core-facade-extension.md) (no new Bridge classes).
+  - **Adding a method to a core facade that another module consumes through a bridge**, or wiring a new dependency → read [references/core-facade-extension.md](references/core-facade-extension.md) before that edit, and follow it (no new Bridge classes).
   - **Brand-new project code with no counterpart anywhere** (a new plugin, a new service, a new DependencyProvider override that `Pyz` never had) → also `src/<Ns>/…`. This is not an override case and has no `Pyz` sibling by definition; **the absence of a counterpart is not a reason to fall back to `src/Pyz`.**
   - **A sparse or near-empty `src/<Ns>/` is not evidence the namespace is unused.** On a new project it is *expected* to hold only a handful of files. Likewise, research output in which most verified paths are `src/Pyz/…` reflects what the demoshop shipped, not where *your* new code belongs.
 

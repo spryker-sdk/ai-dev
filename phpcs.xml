@@ -22,4 +22,7 @@
     <!-- The tests of the plugin scripts and their fixtures are standalone scripts and copies of
          project files, not module code. -->
     <exclude-pattern>*/tests/plugins/*</exclude-pattern>
+
+    <!-- Example projects of the script tests: parsed by the scripts, never run, some with errors on purpose. -->
+    <exclude-pattern>*/tests/scripts/*/fixture*/*</exclude-pattern>
 </ruleset>

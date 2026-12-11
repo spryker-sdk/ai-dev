@@ -66,13 +66,60 @@ up_front:                               # the one sitting (SKILL.md, Run modes) 
   the confirmation.
 - **A step is `done` only with its evidence, and only
   `php $WZ/wizard-step.php done <step>` writes it** (`$WZ`: `SKILL.md` → Locations). It checks
-  `build` → `.ai-dev/verifier-report.md`, and a `.ai-dev/design-acceptance.md` newer than the newest
+  `build` → `--expect <N>`, the count of ACs handed to the verifier (numbered 1..N), and
+  `.ai-dev/verifier-report.md` with a `VERDICT <ac>: PASS|FAIL|BLOCKED` line for each AC of 1..N (a FAIL or BLOCKED
+  refuses `done` unless `--deviations` names it as `AC <id>`; two lines that disagree for one AC are a
+  finding; a report older than the last rebuild log is out of date), and a `.ai-dev/design-acceptance.md` newer than the newest
   template or style edit and the last rebuild; `rehearsal` → `gate --strict`, `.ai-dev/rehearsal.md`
-  with no pending beat, written after the last rebuild (and the same design-acceptance rule);
-  `demo-run-sheet` → `gate` and `.ai-dev/demo-handover-report.html` or `.md`. It appends the evidence to
+  with no pending beat, one row for each `### <id>` of `## Needs` and no other row, each result `pass`,
+  `pending`, `gap: <text>` or `blocked: <text>`, written after the last rebuild, each with its verdict in
+  `.ai-dev/rehearsal-verifier-report.md` or `.ai-dev/rehearsal-rewalk-report.md` under the rules of
+  § Rehearsal re-walk (no `## Needs` section is a
+  finding; and the same design-acceptance rule); `demo-run-sheet` → `gate`, `.ai-dev/demo-handover-report.html` or `.md` and
+  `handover-check.php` (structure, points, status), and each `gap:` or `blocked:` beat id in `gaps_accepted`
+  (an entry starts with the beat id, for example `B2: approval mail`; a flow list `[…]`, also over several
+  lines, or a `- ` block list). `--state` names a file inside `.ai-dev/` only. It appends the evidence to
   `.ai-dev/evidence/<step>.md` and the END line to `.ai-dev/run.log`; a failed check leaves the row
   `in-progress (<what is left>)`.
 - **An autonomous run does not end its turn early.** While `run_mode: autonomous` and the Steps table
   has a row that is not `done` or `skipped`, the Stop guard (`hooks/guard-stop.php`,
   [`hooks/README.md`](../../../hooks/README.md)) keeps the turn going; it lets the turn end on a question
   only the preparer can answer, a `NEEDS YOU:` line, or a structured question.
+
+## Rehearsal re-walk
+
+The first walk writes `.ai-dev/rehearsal-verifier-report.md`. After a fix batch, a re-walk covers
+only the beats that can have changed. Three files hold the record:
+
+| file | written by | content |
+|---|---|---|
+| `.ai-dev/rehearsal-verifier-report.md` | the verifier, first walk | one `VERDICT <beat id>: …` line per beat |
+| `.ai-dev/rehearsal-fixes.md` | this skill, one line per fix | `FIX <beat id>[, <beat id>…]: <what changed>`, or `FIX none: <what changed>` |
+| `.ai-dev/rehearsal-rewalk-report.md` | the verifier, re-walk | one verdict line per re-walked beat |
+
+Record the fix batch:
+
+- Write one `FIX` line for each fix, at the line start, with no Markdown. Name every beat whose pages
+  or data the fix touches. Use `FIX none:` only for a fix that touches no beat.
+- Add lines to the fix log. Never remove a line: a later re-walk covers every beat the log names.
+
+Brief the re-walk:
+
+- Hand the verifier the beats that are not PASS in the first-walk report, plus every beat the fix log
+  names. List the other beats as "not re-walked"; they keep their earlier verdict.
+- Name `.ai-dev/rehearsal-rewalk-report.md` as the report path. Each re-walk writes the file anew.
+- After the walk, update the beat rows in `.ai-dev/rehearsal.md`. Below the table, list the
+  "not re-walked" beats.
+
+`done rehearsal` and `close` merge the verdicts: a re-walk verdict wins, and every other verdict is
+kept. The evidence file names the re-walked and the "not re-walked" beats, and the count of needs
+with a verdict. They refuse:
+
+- a kept verdict from a report older than the last rebuild log (`.ai-dev/boot.log`,
+  `.ai-dev/reset.log`). A full rebuild or a data reset makes all earlier verdicts out of date: walk
+  every beat again;
+- a beat the fix log names without a verdict in a re-walk report written after the fix log;
+- a file under `src/`, `config/`, `data/`, `frontend/` or `public/` that changed after the oldest
+  report in use and after the fix log: add its `FIX` line, then re-walk the beats it names;
+- a re-walk report older than the first-walk report, a `FIX` line in another form, and a beat id
+  that is not in the needs list.

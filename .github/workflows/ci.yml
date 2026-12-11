@@ -43,6 +43,23 @@ jobs:
             - name: Tests
               run: composer test
 
+            - name: Coverage gaps analyser
+              run: vendor/bin/phpunit --no-configuration tests/scripts/coverage-gaps/CoverageGapsTest.php
+
+            - name: PHP 7.4 checker and the code the generators write into a project
+              run: |
+                  for test in tests/bin/php74-*.test.php; do
+                      php "$test" || exit 1
+                  done
+
+            - name: PHP 7.4 code of the scripts that run in the project container
+              run: |
+                  S=plugins/spryker-ai-dev-sdk/skills
+                  php bin/php74-check.php $S/spryker-upgrade/scripts/coverage-gaps/coverage-gaps.php $S/spryker-upgrade/scripts/bootstrap.php \
+                      $S/spryker-upgrade/scripts/storage-search-counts.php $S/spryker-feature-install/scripts/dump-state.php \
+                      $S/demo-run-sheet/scripts/demo-facts.php $S/spryker-profiler/scripts/profiler-read.php
+                  php bin/php74-check.php --polyfills $S/spryker-upgrade/scripts/bootstrap.php $S/spryker-upgrade/scripts/detector-output.php
+
     plugins:
         name: Plugins
         runs-on: ubuntu-latest
@@ -90,6 +107,33 @@ jobs:
             - name: Run folder of customization and bugfix runs
               run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-customization/scripts/run-log.test.php
 
+            - name: Upgrade report checks
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/check-upgrade-report.test.php
+
+            - name: Upgrade deprecation decisions
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/deprecations.test.php
+
+            - name: Upgrade security fix checks
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/check-security-fixes.test.php
+
+            - name: Upgrade Glue API smoke check
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/api-smoke.test.php
+
+            - name: Verifier verdict lines
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-customization/scripts/verdict.test.php
+
+            - name: Project facts of customization runs
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-customization/scripts/project-facts.test.php
+
+            - name: Demo handover report check
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/scripts/handover-check.test.php
+            - name: Demo facts
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/scripts/demo-facts.test.php
+            - name: Profiler reader
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-profiler/scripts/profiler-read.test.php
+            - name: Upgrade scripts
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/upgrade-scripts.test.php
+
             - name: Debug instrumentation cleanup check
               run: php tests/plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/scripts/ai-debug-cleanup.test.php
 
@@ -125,6 +169,60 @@ jobs:
 
             - name: Both hook files declare the same hooks
               run: php bin/lint-hook-parity.php
+
+            - name: Translate-content helpers (harvest, url-map, kv-check)
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/translate-content/scripts/translate.test.php
+
+            - name: Rebuild guard, under both harnesses
+              run: php tests/plugins/spryker-ai-dev-sdk/hooks/guard-rebuild.test.php
+
+    limits-growth:
+        name: Size allowances do not grow
+        runs-on: ubuntu-latest
+
+        steps:
+            - uses: actions/checkout@v3
+
+            - name: Setup PHP
+              uses: shivammathur/setup-php@v2
+              with:
+                  php-version: '8.5'
+                  coverage: none
+
+            - name: Growth check script
+              run: php tests/plugins/lint-plugins-limits-growth.test.php
+
+            - name: Size allowances against the base branch
+              if: github.event_name == 'pull_request'
+              run: |
+                  git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
+                  php bin/lint-plugins-limits-growth.php --base=FETCH_HEAD
+
+    php74-lint:
+        name: PHP 7.4 lint
+        runs-on: ubuntu-latest
+
+        steps:
+            - uses: actions/checkout@v3
+
+            - name: Setup PHP
+              uses: shivammathur/setup-php@v2
+              with:
+                  php-version: '7.4'
+                  coverage: none
+
+            - name: Scripts that run in the project container
+              run: |
+                  for file in \
+                      plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/coverage-gaps/coverage-gaps.php \
+                      plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/bootstrap.php \
+                      plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/detector-output.php \
+                      plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/storage-search-counts.php \
+                      plugins/spryker-ai-dev-sdk/skills/spryker-feature-install/scripts/dump-state.php \
+                      plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/scripts/demo-facts.php \
+                      plugins/spryker-ai-dev-sdk/skills/spryker-profiler/scripts/profiler-read.php; do
+                      php -l "$file" || exit 1
+                  done
 
     lowest:
         name: Prefer Lowest

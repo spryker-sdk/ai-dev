@@ -24,7 +24,7 @@ class {{MODULE}}Facade extends AbstractFacade implements {{MODULE}}FacadeInterfa
      * @api
      */
     public function import{{PLURAL}}(
-        ?DataImporterConfigurationTransfer $dataImporterConfigurationTransfer = null,
+        ?DataImporterConfigurationTransfer $dataImporterConfigurationTransfer = null
     ): DataImporterReportTransfer {
         return $this->getFactory()
             ->get{{ENTITY}}DataImport($dataImporterConfigurationTransfer)

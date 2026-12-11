@@ -7,10 +7,19 @@
  * Usage (from the project root):
  *   php run-tools.php <run> <tool>... [--tests-args "<args>"]
  *                     [--sniffer "<command>"] [--env NAME=VALUE]... [--codecept-options "<options>"]...
- *                     [--pin-dir <dir>] [--force]
+ *                     [--memory-limit <value>] [--pin-dir <dir>] [--force]
  *
- *   <run>   baseline, post-tooling, detect, verify, final, after, or another lower-case name.
- *   <tool>  phpstan, sniffer, evaluator, codecept-build, tests.
+ *   <run>   baseline, post-tooling, detect, verify, final, after, or another lower-case name. A name
+ *           that starts with `baseline-` is a usage error: its logs can replace the baseline logs.
+ *   <tool>  phpstan, sniffer, evaluator, codecept-build, tests. codecept-build runs first, the other
+ *           tools in the order given: a sniffer that reads tests/ needs the generated actor classes.
+ *
+ * The sniffer refuses to start (exit 2) without codecept-build in the same call while a tester class
+ * under tests/ misses its generated `_generated/<Name>Actions.php` trait.
+ *
+ * --memory-limit <value> (for example 2048M) adds `-o "settings: memory_limit: <value>"` to
+ * `codecept run`: Codeception's override of `settings.memory_limit` in codeception.yml. It is not
+ * pinned. Use it when a test run aborted at the memory limit; the project file stays unchanged.
  *
  * Commands (each wrapped in `script` for a pseudo-terminal: `script -q /dev/null <command>` on macOS
  * and BSD, `script -q -e -c "<command>" /dev/null` on Linux):
@@ -39,15 +48,21 @@
  *
  * The pinned invocation: the baseline run writes tool-invocation.json (sniffer entry point and how it
  * was chosen, environment variables from --env, codecept options per configuration); a repeated
- * baseline run keeps each value it is not given. Every other run reads it from
+ * baseline run keeps each value it is not given. A repeated baseline run with a --sniffer, --env or
+ * --codecept-options that differs from the pin is a usage error (exit 2); --force replaces the pin.
+ * Every other run reads it from
  * --pin-dir (default: the state directory) and uses it; --sniffer, --env or --codecept-options that
  * differ from it are a usage error. Without --sniffer the baseline detects the entry point:
  * `vendor/bin/console code:sniff:style` when spryker/development is installed, else `vendor/bin/phpcs`
  * with a phpcs.xml(.dist), else `composer cs-check` when composer.json has that script.
  *
  * Standard output: one line per tool with its exit code, its result and its log file; a tool that did
- * not start is reported as "did not run". Exit codes: 0 every tool ran, 1 a tool did not run, 2 usage
- * error or no pinned invocation.
+ * not start is reported as "did not run". A test run that stopped at the memory limit is "aborted",
+ * with the --memory-limit to use; a PHPStan run that a severe error stopped is "incomplete". Neither
+ * holds a result. After the tests of a baseline or post-tooling run, a "no signal" line names each
+ * suite with more than 10 % red tests (TO_NO_SIGNAL_RED_SHARE); tool-runs-<run>.json lists them under
+ * "noSignalSuites". Exit codes: 0 every tool ran to its end, 1 a tool did not run, aborted or is
+ * incomplete, 2 usage error, no pinned invocation, or a sniffer without the generated actor classes.
  */
 
 declare(strict_types=1);
@@ -57,7 +72,7 @@ require_once __DIR__ . '/tool-output.php';
 
 const RT_TOOLS = ['phpstan', 'sniffer', 'evaluator', 'codecept-build', 'tests'];
 const RT_PIN_FILE = 'tool-invocation.json';
-const RT_USAGE = "Usage: php run-tools.php <run> <tool>... [--tests-args \"<args>\"] [--sniffer \"<command>\"] [--env NAME=VALUE]... [--codecept-options \"<options>\"]... [--pin-dir <dir>] [--force]\n"
+const RT_USAGE = "Usage: php run-tools.php <run> <tool>... [--tests-args \"<args>\"] [--sniffer \"<command>\"] [--env NAME=VALUE]... [--codecept-options \"<options>\"]... [--memory-limit <value>] [--pin-dir <dir>] [--force]\n"
     . "  <tool>: phpstan, sniffer, evaluator, codecept-build, tests\n";
 
 /**
@@ -128,21 +143,55 @@ function rt_option_sets(mixed $value): array
 
 /**
  * The command of a tool, without the pseudo-terminal wrapper. $codeceptOptions are the options of
- * one test configuration.
+ * one test configuration. A $memoryLimit becomes Codeception's `-o "settings: memory_limit: <value>"`;
+ * the value keeps its double quotes because `docker/sdk` passes the command to `bash -c` in the
+ * container, which splits it again.
  *
  * @param array{sniffer: string} $pin
  *
  * @return list<string>
  */
-function rt_tool_command(string $tool, array $pin, string $testsArgs, string $codeceptOptions = ''): array
+function rt_tool_command(string $tool, array $pin, string $testsArgs, string $codeceptOptions = '', string $memoryLimit = ''): array
 {
     return match ($tool) {
         'phpstan' => ['docker/sdk', 'cli', 'php', '-d', 'memory_limit=2048M', 'vendor/bin/phpstan', 'analyze', '-c', 'phpstan.neon', 'src/', '-l', '6'],
         'sniffer' => array_merge(['docker/sdk', 'cli'], rt_words($pin['sniffer'])),
         'evaluator' => ['docker/sdk', 'cli', 'vendor/bin/evaluator', 'evaluate'],
         'codecept-build' => ['docker/sdk', 'testing', 'codecept', 'build'],
-        default => array_merge(['docker/sdk', 'testing', 'codecept', 'run'], rt_words($codeceptOptions), rt_words($testsArgs)),
+        default => array_merge(
+            ['docker/sdk', 'testing', 'codecept', 'run'],
+            rt_words($codeceptOptions),
+            $memoryLimit === '' ? [] : ['-o', '"settings: memory_limit: ' . $memoryLimit . '"'],
+            rt_words($testsArgs)
+        ),
     };
+}
+
+/**
+ * The tester classes under tests/ whose generated actions trait (`use _generated\<Name>Actions;`)
+ * has no file yet: `codecept build` writes them.
+ *
+ * @return list<string> paths relative to the project root
+ */
+function rt_missing_actor_traits(string $root): array
+{
+    if (!is_dir($root . '/tests')) {
+        return [];
+    }
+    $missing = [];
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/tests', FilesystemIterator::SKIP_DOTS));
+    foreach ($files as $file) {
+        $path = (string)$file;
+        if (!preg_match('#/_support/[^/]+Tester\.php$#', $path)) {
+            continue;
+        }
+        if (preg_match('/^\s*use\s+\\\\?_generated\\\\(\w+);/m', (string)file_get_contents($path), $m) === 1 && !is_file(dirname($path) . '/_generated/' . $m[1] . '.php')) {
+            $missing[] = substr($path, strlen($root) + 1);
+        }
+    }
+    sort($missing);
+
+    return $missing;
 }
 
 /**
@@ -248,6 +297,20 @@ function rt_result(string $tool, string $contents, int $exitCode): array
         default => $tool,
     }, to_strip_exit($contents), $exitCode);
     if ($problem !== null) {
+        $memoryBytes = to_memory_exhausted($text);
+        if ($tool === 'tests' && $memoryBytes !== null) {
+            $megabytes = intdiv($memoryBytes, 1024 * 1024);
+
+            return ['ran' => false, 'result' => sprintf(
+                'aborted: the memory limit of %dM was exhausted before the end, no result; run the same run again with --memory-limit %dM',
+                $megabytes,
+                $megabytes * 2
+            )];
+        }
+        if ($tool === 'phpstan' && to_phpstan_incomplete($text)) {
+            return ['ran' => false, 'result' => 'incomplete: ' . $problem];
+        }
+
         return ['ran' => false, 'result' => 'did not run: ' . ($startFailure ?? $problem)];
     }
     if ($tool === 'phpstan') {
@@ -268,7 +331,8 @@ function rt_result(string $tool, string $contents, int $exitCode): array
     $counts = to_codecept_counts($text);
     $suites = [];
     $failedTests = [];
-    foreach (to_codecept_suites($text) as $name => $suite) {
+    $suiteLists = to_codecept_suites($text);
+    foreach ($suiteLists as $name => $suite) {
         $suites[$name] = ['passed' => count($suite['passed']), 'failed' => count($suite['failed']), 'skipped' => count($suite['skipped'])];
         if ($suite['failed'] !== []) {
             $failedTests[$name] = $suite['failed'];
@@ -288,7 +352,28 @@ function rt_result(string $tool, string $contents, int $exitCode): array
         $result .= '; failing suites: ' . implode(', ', array_slice($named, 0, 5)) . (count($named) > 5 ? sprintf(', +%d more', count($named) - 5) : '');
     }
 
-    return ['ran' => true, 'result' => $result, 'counts' => $counts, 'suites' => $suites, 'failedTests' => $failedTests];
+    return ['ran' => true, 'result' => $result, 'counts' => $counts, 'suites' => $suites, 'failedTests' => $failedTests, 'noSignalSuites' => to_no_signal_suites($suiteLists)];
+}
+
+/**
+ * The line that names the suites of a baseline whose red share gives no signal, or null.
+ *
+ * @param array<string, array{failed: int, run: int}> $noSignal
+ */
+function rt_no_signal_line(array $noSignal): ?string
+{
+    if ($noSignal === []) {
+        return null;
+    }
+    $named = array_map(static fn (string $suite, array $counts): string => sprintf('%s (%d of %d red)', $suite, $counts['failed'], $counts['run']), array_keys($noSignal), $noSignal);
+
+    return sprintf(
+        "%-15s %d suite(s) with more than %d %% red tests give no signal for upgrade damage: %s. Tell the developer; the report lists each as not proven.",
+        'no signal',
+        count($noSignal),
+        (int)round(TO_NO_SIGNAL_RED_SHARE * 100),
+        implode(', ', array_slice($named, 0, 5)) . (count($named) > 5 ? sprintf(', +%d more (noSignalSuites in tool-runs JSON)', count($named) - 5) : '')
+    );
 }
 
 /**
@@ -310,7 +395,7 @@ function rt_parse_args(array $args): array|string
             continue;
         }
         [$name, $value] = str_contains($arg, '=') ? explode('=', substr($arg, 2), 2) : [substr($arg, 2), null];
-        if (!in_array($name, ['tests-args', 'sniffer', 'env', 'codecept-options', 'pin-dir'], true)) {
+        if (!in_array($name, ['tests-args', 'sniffer', 'env', 'codecept-options', 'pin-dir', 'memory-limit'], true)) {
             return "Unknown option: --$name";
         }
         if ($value === null) {
@@ -330,11 +415,18 @@ function rt_parse_args(array $args): array|string
             $options['codecept-options'][] = $value;
             continue;
         }
+        if ($name === 'memory-limit' && !preg_match('/^(?:\d+[KMG]|-1)$/', $value)) {
+            return "--memory-limit takes a PHP memory size such as 2048M or 4G: $value";
+        }
         $options[$name] = $value;
     }
     $run = array_shift($positional);
     if ($run === null || !preg_match('/^[a-z0-9][a-z0-9-]*$/', $run)) {
         return 'The first argument is the run name (lower-case letters, digits and dashes).';
+    }
+    // phpstan-baseline-run.txt is the PHPStan log of the baseline: a run "baseline-run" would replace it.
+    if (str_starts_with($run, 'baseline-')) {
+        return "A run name must not start with \"baseline-\": its log files can replace the baseline logs. Use another name: $run";
     }
     if ($positional === []) {
         return 'Name at least one tool.';
@@ -345,7 +437,13 @@ function rt_parse_args(array $args): array|string
         }
     }
 
-    return ['run' => $run, 'tools' => array_values(array_unique($positional)), 'options' => $options];
+    $tools = array_values(array_unique($positional));
+    // codecept build writes the actor classes that a sniffer of tests/ and the tests load.
+    if (in_array('codecept-build', $tools, true)) {
+        $tools = array_values(array_merge(['codecept-build'], array_diff($tools, ['codecept-build'])));
+    }
+
+    return ['run' => $run, 'tools' => $tools, 'options' => $options];
 }
 
 /**
@@ -360,6 +458,17 @@ function rt_pin(string $run, array $options, string $root, string $pinFile): arr
     $existing = json_decode((string)@file_get_contents($pinFile), true);
     if ($run === 'baseline') {
         $existing = is_array($existing) && isset($existing['sniffer']) ? $existing : null;
+        // The pin belongs to the baseline logs already recorded: only --force replaces a pinned value.
+        if ($existing !== null && empty($options['force'])) {
+            $changed = array_keys(array_filter([
+                '--sniffer' => isset($options['sniffer']) && $options['sniffer'] !== $existing['sniffer'],
+                '--env' => $options['env'] !== [] && $options['env'] != (array)($existing['env'] ?? []),
+                '--codecept-options' => $options['codecept-options'] !== [] && $options['codecept-options'] !== rt_option_sets($existing['codeceptOptions'] ?? null),
+            ]));
+            if ($changed !== []) {
+                return sprintf("%s differs from the pinned invocation in %s. The baseline logs were recorded with it. Pass --force to replace the pin.", implode(', ', $changed), $pinFile);
+            }
+        }
         [$sniffer, $source] = match (true) {
             isset($options['sniffer']) => [$options['sniffer'], 'argument --sniffer'],
             $existing !== null => [$existing['sniffer'], (string)($existing['snifferSource'] ?? '')],
@@ -452,6 +561,18 @@ function rt_main(array $argv): int
 
         return 2;
     }
+    $missingTraits = in_array('sniffer', $parsed['tools'], true) && !in_array('codecept-build', $parsed['tools'], true) ? rt_missing_actor_traits($root) : [];
+    if ($missingTraits !== []) {
+        fwrite(STDERR, sprintf(
+            "The generated actor classes of %d tester class(es) are missing (for example %s). A sniffer that reads tests/ stops on them. Run codecept build in the same call: php run-tools.php %s codecept-build %s\n",
+            count($missingTraits),
+            $missingTraits[0],
+            $parsed['run'],
+            implode(' ', $parsed['tools'])
+        ));
+
+        return 2;
+    }
     $pin = rt_pin($parsed['run'], $parsed['options'], $root, $pinDir . '/' . RT_PIN_FILE);
     if (is_string($pin)) {
         fwrite(STDERR, $pin . "\n");
@@ -460,6 +581,7 @@ function rt_main(array $argv): int
     }
 
     $testsArgs = (string)($parsed['options']['tests-args'] ?? '');
+    $memoryLimit = (string)($parsed['options']['memory-limit'] ?? '');
     $runsFile = $stateDir . '/tool-runs-' . $parsed['run'] . '.json';
     $records = (array)(json_decode((string)@file_get_contents($runsFile), true)['tools'] ?? []);
     $notRun = 0;
@@ -484,7 +606,7 @@ function rt_main(array $argv): int
             $writeRecords();
         }
         if ($tool === 'tests') {
-            $commands = array_map(static fn (string $set): array => rt_tool_command($tool, $pin, $testsArgs, $set), $pin['codeceptOptions']);
+            $commands = array_map(static fn (string $set): array => rt_tool_command($tool, $pin, $testsArgs, $set, $memoryLimit), $pin['codeceptOptions']);
             [$exitCode, $partsNotRun] = rt_execute_tests($commands, $root, $pin['env'], $logFile);
             $result = rt_result($tool, (string)file_get_contents($logFile), $exitCode);
             if ($partsNotRun !== [] && $result['ran']) {
@@ -508,6 +630,10 @@ function rt_main(array $argv): int
             file_put_contents($failingTestsFile, rt_failing_tests_text($failed));
         }
         fwrite(STDOUT, sprintf("%-15s exit %-3d %s  %s\n", $tool, $exitCode, $result['result'], $log));
+        $noSignalLine = in_array($parsed['run'], ['baseline', 'post-tooling'], true) ? rt_no_signal_line($result['noSignalSuites'] ?? []) : null;
+        if ($noSignalLine !== null) {
+            fwrite(STDOUT, $noSignalLine . "\n");
+        }
         // Written after each tool, so a run that is stopped keeps the tools that finished.
         $writeRecords();
     }

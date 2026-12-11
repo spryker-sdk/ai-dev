@@ -17,11 +17,13 @@
 
 ### Tests in the loop (when tests phase is on)
 
-Run the project's test suite as part of Step 6's verification pass, and treat failures like red ACs — iterate per test until green using the same loop. "Done" requires *all* AC verdicts green AND all tests green.
+A test the tests sub-agent (SKILL.md "Late phases") returned as `feature defect AC=<n>` is a red AC: iterate on it in the same loop. After the fix, start a new tests sub-agent with the same brief to run the tests again. "Done" requires *all* AC verdicts green AND all tests green.
 
 ### Stuck signals — exit the loop and escalate to the user
 
 The loop exits to the user (does not silently give up) when **any** of these fire:
+
+Log each iteration with `php <RUN-LOG> iter <run> <ac> '<outcome>' --cause <id> --files <a,b> --edit <type> --verdict <PASS|FAIL|BLOCKED>` (`--cause insufficient-signal` when the diagnoser found none). Exit 1 means a stuck signal below fired, or the failsafe: escalate.
 
 - **Repeat root cause + repeat fix failure.** The diagnoser reported the same root cause as the previous iteration, the same fix shape was applied, and verification stayed red. (One iteration's progress is normal; two identical = stuck.)
 - **Repeat-file-same-edit no-progress.** Two consecutive iterations touched the same file with the same edit type and the verifier verdict didn't change.

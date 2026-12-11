@@ -16,7 +16,8 @@
  *   php bin/lint-plugins.php --strict             Treat warnings as errors too.
  *   php bin/lint-plugins.php --print-allowances   Print the size allowances and the harness-token
  *                                                 counts of the current tree, then exit 0.
- *   php bin/lint-plugins.php --root=<dir>         Lint another tree (used by the tests).
+ *   php bin/lint-plugins.php --root=<dir>         Lint another tree (used by the tests). An empty value
+ *                                                 or a missing directory exits 2.
  */
 
 declare(strict_types=1);
@@ -25,7 +26,15 @@ $rootOption = null;
 
 foreach ($argv as $argument) {
     if (str_starts_with($argument, '--root=')) {
-        $rootOption = rtrim(substr($argument, strlen('--root=')), '/');
+        $rootOption = substr($argument, strlen('--root='));
+
+        if ($rootOption === '' || !is_dir($rootOption)) {
+            fwrite(STDERR, sprintf("--root= needs an existing directory; \"%s\" is not one.\n", $rootOption));
+
+            exit(2);
+        }
+
+        $rootOption = rtrim($rootOption, '/') ?: '/';
     }
 }
 
@@ -71,14 +80,34 @@ const ALLOWED_SKILL_KEYS = [
 ];
 
 /**
- * Frontmatter keys both harnesses understand on an agent file. "model" and "tools" are excluded
- * on purpose: the two products name models and tools differently, so either one misleads one harness.
+ * Frontmatter keys allowed on an agent file. "model" and "tools" are excluded on purpose: the
+ * harnesses name models and tools differently, so either one misleads one harness. "disallowedTools"
+ * is the exception: it only removes Claude Code tools, and ai-dev:setup drops it from the agents it
+ * installs for every other harness.
  */
 const ALLOWED_AGENT_KEYS = [
     'name',
     'description',
     'user-invocable',
     'disable-model-invocation',
+    'disallowedTools',
+];
+
+/**
+ * The Claude Code tool names that "disallowedTools" on an agent file may contain.
+ */
+const AGENT_DISALLOWED_TOOLS = [
+    'Agent',
+    'Bash',
+    'Edit',
+    'Glob',
+    'Grep',
+    'NotebookEdit',
+    'Read',
+    'Skill',
+    'WebFetch',
+    'WebSearch',
+    'Write',
 ];
 
 /**
@@ -144,13 +173,13 @@ function relative(string $path): string
  */
 function frontmatter(string $contents): array
 {
-    if (!preg_match('/\A---\R(.*?)\R---\R/s', $contents, $matches)) {
+    if (!preg_match('/\A---(?:\r\n|\r|\n)(.*?)(?:\r\n|\r|\n)---(?:\r\n|\r|\n)/s', $contents, $matches)) {
         return [];
     }
 
     $fields = [];
 
-    foreach (preg_split('/\R/', $matches[1]) as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $matches[1]) as $line) {
         if (!preg_match('/^([A-Za-z0-9_-]+):\s*(.*)$/', $line, $field)) {
             continue;
         }
@@ -170,7 +199,7 @@ function frontmatter(string $contents): array
 
 function hasFrontmatter(string $contents): bool
 {
-    return (bool)preg_match('/\A---\R/', $contents);
+    return (bool)preg_match('/\A---(?:\r\n|\r|\n)/', $contents);
 }
 
 /**
@@ -187,7 +216,7 @@ function loadAllowlist(): array
 
     $allowed = [];
 
-    foreach (file(ALLOWLIST, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $number => $line) {
+    foreach (file(ALLOWLIST, FILE_IGNORE_NEW_LINES) ?: [] as $number => $line) {
         $line = trim($line);
 
         if ($line === '' || str_starts_with($line, '#')) {
@@ -223,7 +252,7 @@ function loadLimitAllowances(): array
 
     $allowed = [];
 
-    foreach (file(LIMITS_ALLOWLIST, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $number => $line) {
+    foreach (file(LIMITS_ALLOWLIST, FILE_IGNORE_NEW_LINES) ?: [] as $number => $line) {
         $line = trim($line);
 
         if ($line === '' || str_starts_with($line, '#')) {
@@ -307,7 +336,7 @@ function countHeadings(string $contents): int
     $headings = 0;
     $inFence = false;
 
-    foreach (preg_split('/\R/', $contents) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $contents) ?: [] as $line) {
         if (preg_match('/^\s*(```|~~~)/', $line)) {
             $inFence = !$inFence;
 
@@ -320,6 +349,29 @@ function countHeadings(string $contents): int
     }
 
     return $headings;
+}
+
+/**
+ * "disallowedTools" must be a comma-separated list on one line, and each entry a known tool name:
+ * Claude Code ignores an unknown name, so a typo would leave the tool enabled without a warning.
+ */
+function checkDisallowedTools(string $path, string $value): void
+{
+    if (trim($value) === '') {
+        error($path, '"disallowedTools" is empty; write the tool names as a comma-separated list on one line');
+
+        return;
+    }
+
+    foreach (array_map('trim', explode(',', $value)) as $tool) {
+        if (!in_array($tool, AGENT_DISALLOWED_TOOLS, true)) {
+            error($path, sprintf(
+                '"disallowedTools" names the unknown tool "%s"; allowed: %s',
+                $tool,
+                implode(', ', AGENT_DISALLOWED_TOOLS),
+            ));
+        }
+    }
 }
 
 $limitAllowances = loadLimitAllowances();
@@ -446,7 +498,7 @@ foreach ($pluginDirs as $pluginDir) {
         $contents = (string)file_get_contents($skillPath);
         $path = relative($skillPath);
 
-        // The whole SKILL.md loads when the skill is used; the specification asks for about 20 KB.
+        // The whole SKILL.md loads when the skill is used. The 20 KB warning and the 30 KB limit are budgets of this repository.
         $skillBytes = strlen($contents);
         checkLimit($path, 'skill-size', $skillBytes, SKILL_MAX_BYTES, 'SKILL.md');
 
@@ -505,12 +557,12 @@ foreach ($pluginDirs as $pluginDir) {
 
         if ($description === '') {
             error($path, 'missing "description"');
-        } elseif (strlen($description) > 1536) {
+        } elseif (chars($description) > 1536) {
             // Claude Code truncates the description in its skill listing at 1536 characters,
             // so anything past that is invisible when the harness decides to load the skill.
-            error($path, sprintf('description is %d characters; Claude Code truncates at 1536', strlen($description)));
-        } elseif (strlen($description) > 1024) {
-            warn($path, sprintf('description is %d characters; every listing pays that context cost', strlen($description)));
+            error($path, sprintf('description is %d characters; Claude Code truncates at 1536', chars($description)));
+        } elseif (chars($description) > 1024) {
+            warn($path, sprintf('description is %d characters; every listing pays that context cost', chars($description)));
         }
 
         if ($description !== '') {
@@ -579,7 +631,7 @@ foreach ($pluginDirs as $pluginDir) {
         }
 
         // GitHub Copilot accepts an agent prompt of at most 30,000 characters.
-        $body = (string)preg_replace('/\A---\R.*?\R---\R/s', '', $contents);
+        $body = (string)preg_replace('/\A---(?:\r\n|\r|\n).*?(?:\r\n|\r|\n)---(?:\r\n|\r|\n)/s', '', $contents);
         checkLimit($path, 'agent-body', chars($body), AGENT_BODY_MAX_CHARS, 'agent body');
 
         foreach (array_keys($fields) as $key) {
@@ -588,6 +640,10 @@ foreach ($pluginDirs as $pluginDir) {
             }
 
             error($path, sprintf('frontmatter key "%s" is not portable across harnesses', $key));
+        }
+
+        if (array_key_exists('disallowedTools', $fields)) {
+            checkDisallowedTools($path, $fields['disallowedTools']);
         }
     }
 }

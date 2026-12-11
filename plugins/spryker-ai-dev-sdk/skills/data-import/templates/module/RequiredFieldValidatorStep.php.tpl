@@ -19,7 +19,7 @@ class {{ENTITY}}RequiredFieldValidatorStep implements DataImportStepInterface
     /**
      * @var list<string>
      */
-    protected const array REQUIRED_FIELDS = [
+    protected const {{CONST_ARRAY}}REQUIRED_FIELDS = [
 {{REQUIRED}}
     ];
 

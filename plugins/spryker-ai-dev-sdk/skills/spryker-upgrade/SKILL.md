@@ -39,7 +39,7 @@ detector re-run that reopens a lane reopens its task. `TaskList` survives compac
 `Base directory for this skill:` when this skill loaded — that line is correct for every install. `$UP` below stands for
 whichever resolves — substitute it inline as a literal path; never set a shell variable and never
 `cd`, both prompt on every call. Run them from the project root: they write every snapshot and report
-into `<project>/.spryker-upgrade/state/`, created self-gitignoring. The twenty-three scripts are listed in
+into `<project>/.spryker-upgrade/state/`, created self-gitignoring. The scripts are listed in
 `README.md` next to this skill; your job is to run the phases in order, do the semantic resolution
 work, and stop at the gates that belong to the developer.
 
@@ -47,7 +47,7 @@ work, and stop at the gates that belong to the developer.
 the code does. Allowed: the license header, docblock tags, `{@inheritDoc}`, Spryker `Specification:`
 blocks, and an `upgrade-debt:` docblock on a temporary shim. `check-added-comments.php` — which also
 reports added `phpcs:ignore`, `@phpstan-ignore` and similar as `suppression` — must exit 0 at the end
-of every lane and in Phase 7. Vendor comments copied into a project override count as added (Lane 2).
+of every lane and in Phase 7.
 
 ## Scope: an upgrade updates only what the project already has
 
@@ -70,11 +70,11 @@ When a vendor change breaks existing behaviour and the only visible fix adopts s
 (phpcs/phpstan per lane), `spryker-runtime` / `boot-and-verify` (booting and exercising the app), and
 the `spryker-verifier` agent (Phase 6.5 visual and login-gated checks).
 
-**Environment.** In most Spryker projects `docker/` is a git submodule, and an uninitialised one
-looks exactly like an absent one: never call the environment unavailable before `git submodule
-status`, `git submodule update --init --depth 1 docker` and `docker info`. Run composer, PHPStan, the
+**Environment.** `docker/` is a clone pinned by `.git.docker` or a git submodule; a missing one is not
+an unavailable environment: run `php $UP/check-tooling-alignment.php --docker-checkout` and `docker
+info` first. Run composer, PHPStan, the
 sniffer and the tests in the container (`script -q /dev/null docker/sdk cli <cmd>`); the detector
-scripts run on host PHP. Never modify `vendor/`. Read
+scripts run on host PHP, `coverage-gaps.php` (Phase 0.5) in the container. Never modify `vendor/`. Read
 [references/environment.md](references/environment.md) before the first boot in Phase 0, in Phase
 4.9, and when a command behaves differently in the container than on the host.
 Before the first `composer` command, run the shared environment preflight in
@@ -92,38 +92,36 @@ report files. The findings of `check-platform-alignment.php`, `check-vendor-clas
 those steps.
 
 **Coverage matrix.** Every known failure mode, what detects it and which phase resolves it is in
-[references/coverage-matrix.md](references/coverage-matrix.md). Read it when something turns up that
-you cannot place, and before the Phase 7 report; a new failure mode gets a row and a check.
-When something turns up, read the section for its area (the headings name the area and the rows); a
-`matrix #N` reference names the row. Before the Phase 7 report, read all sections.
+[references/coverage-matrix.md](references/coverage-matrix.md). When something turns up that you cannot
+place, read the section for its area (the headings name the area and the rows); a `matrix #N`
+reference names the row. Before the Phase 7 report, read all sections; a new failure mode gets a row and a check.
 
 ## Phase 0 — Preflight and baselines (abort on failure)
 
 1. `git status` must be clean; create branch `upgrade/<target-release>`.
 2. Before any edit, record the diff base: `php $UP/check-added-comments.php --record-base`.
-3. **Boot the pre-upgrade environment** with `docker/sdk up -t --build --assets --data`
-   ([references/environment.md](references/environment.md)); every baseline below and the Phase 0.5
-   tests run in it. The boot runs `composer install` in the container when `vendor/` is absent;
-   otherwise run `script -q /dev/null docker/sdk cli composer install`.
-4. Confirm `vendor/autoload.php` resolves a core class — snapshots taken against an incomplete vendor
-   tree silently under-record. Then the detector baselines:
+3. **Boot the pre-upgrade environment** with `docker/sdk up -t --build --assets --data`, after § Before
+   the Phase 0 boot of [references/environment.md](references/environment.md): ask before `--data`, then
+   `composer install`. Every baseline below and the Phase 0.5 tests run in it.
+4. `php $UP/check-platform-alignment.php --vendor` exits 0 (else `composer install` in the container):
+   snapshots taken against a stale `vendor/` are wrong. Then the detector baselines:
    ```bash
    php $UP/run-detectors.php phase0             # exit 1 = findings: the Phase 0 baseline, not a stop
    php $YI/yves-integration-scan.php snapshot  # storefront widgets the project already does not render (Phase 6.1)
    cp composer.lock .spryker-upgrade/state/composer.lock.before
-   cp $UP/storage-search-counts.php .spryker-upgrade/state/   # publish baseline: drain the queues first
+   cp $UP/storage-search-counts.php .spryker-upgrade/state/   # publish baseline: workers idle, queues empty
    script -q /dev/null docker/sdk cli php .spryker-upgrade/state/storage-search-counts.php --snapshot before
    ```
-   Phase 0.5 runs `check-test-coverage.php`. Exit 2 names a detector that did not run: run it alone,
-   fix the cause, run it again. A Phase 0 result is not replaced (exit 2): after a fix of a
-   pre-existing break, run `run-detectors.php phase0 --force`.
+   `run-detectors.php` exit 2 names a detector that did not run: run it alone, fix the cause, run it
+   again. A Phase 0 result or snapshot is not replaced (exit 2 or `SKIPPED`): after a fix of a pre-existing break, run
+   `run-detectors.php phase0 --force`. Phase 0.5 runs `coverage-gaps.php`.
 5. MISSING plugins, config problems or unloadable classes in these baselines are pre-existing breaks,
    usually leftovers of a removed feature. Surface them, offer to fix first, at minimum record counts.
    Platform problems (`check-platform-alignment.php`) are fixed before the first composer update;
    each VENDOR_CLASS_REPLACED entry (`check-vendor-class-replacement.php`) gets a decision here.
 6. **Static baselines** (record, don't fix):
    ```bash
-   php $UP/run-tools.php baseline phpstan sniffer evaluator
+   php $UP/run-tools.php baseline codecept-build phpstan sniffer evaluator
    ```
    When the printed sniffer entry point is wrong, run it again with `--sniffer "<command>" --force`.
 7. **Baseline test run** — projects routinely start with red tests, often because of their own
@@ -138,16 +136,16 @@ When something turns up, read the section for its area (the headings name the ar
    before the upgrade" list from that file; a suite that cannot run is named with the reason, never
    counted as passing.
 8. **Back Office crawl baseline** — every navigation page and every table data endpoint; `--baseline`
-   writes `backoffice-smoke-baseline.json`. Exit 1 lists pages already failing (record them); exit 2
-   is a failed login or an unreachable or wrong URL, and no baseline was written:
+   writes `backoffice-smoke-baseline.json`; record the pages exit 1 lists (exit codes, credentials:
+   [references/verification.md](references/verification.md) § The crawl):
    ```bash
    SPRYKER_BACKOFFICE_USER=<user> SPRYKER_BACKOFFICE_PASSWORD=<password> php $UP/backoffice-smoke.php --url <zed base url> --baseline
    ```
-   The credentials come from the environment (exported by the developer, or the repository-seeded
-   demo account `spryker-runtime` documents); never write them into a file.
+   **Glue API baseline:** generate the route list, then `php $UP/api-smoke.php --baseline --user
+   <app>=<user>…` ([references/api-smoke.md](references/api-smoke.md)); exit 2 writes nothing.
 9. **Gate the baselines:** `php $UP/check-baselines.php` exits 0 before Phase 1 starts. It names each
    baseline file above that is missing or holds no result of its tool: re-run that command.
-   `--no-backoffice` (`--no-data`) only when the environment cannot boot (with data); the report then says the crawl (publish check) never ran.
+   `--no-backoffice --no-api` (`--no-data`) only when the environment cannot boot (with data); the report then says the crawl and the API check (publish check) never ran.
 10. **Create the task list** (§ Non-negotiables) as the last action of Phase 0.
 
 ## Phase 0.5 — Verifiability gate (developer gate #1)
@@ -155,21 +153,33 @@ When something turns up, read the section for its area (the headings name the ar
 What breaks silently is what customises core: a dead override still loads, a replaced plugin stack
 still boots, a stale template still renders.
 
+`coverage-gaps.php` follows the calls of each test method and lists the project classes that extend
+core and have methods no test reaches. It loads project classes, so it runs in the container, before
+the first package change and never after it:
+
 ```bash
-php $UP/check-test-coverage.php              # gaps, highest risk first
-php $UP/check-test-coverage.php --all         # full per-module surface
+mkdir -p .spryker-upgrade/coverage-gaps
+cp $UP/bootstrap.php $UP/detector-output.php .spryker-upgrade/
+cp $UP/coverage-gaps/coverage-gaps.php .spryker-upgrade/coverage-gaps/
+script -q /dev/null docker/sdk cli php .spryker-upgrade/coverage-gaps/coverage-gaps.php --section=not-analysed,core-extended
 ```
 
-It intersects the risk surface (overridden vendor methods, wired vendor plugins, shadowed templates,
-per `<Layer>/<Module>`) with what the suite touches, and ranks the gaps. Wiring (`*DependencyProvider`,
-`*Config`, `*Factory`) gets no test recommendation — `check-plugin-usage.php` covers dependency
-providers. Exit 1 means at least one HIGH-risk module has no test at all.
+The first line is the verdict with the counts, then at most 8 lines per section. In a `more` line,
+`php $UP/coverage-gaps/coverage-gaps.php` stands for the container command above. Flags: `--help`.
+Exit 0: each core-extended class has a tested method. Exit 1: core-extended classes have no test.
+Exit 3: the classes under "Could not analyse" did not load; they are pre-existing breaks (Phase 0
+step 5). Exit 3 wins over exit 1: handle the core-extended classes it still lists as for exit 1. Exit 2 or another code: it did not run; stderr says why (PHP 7.4+, `nikic/php-parser` ^5:
+`scripts/coverage-gaps/coverage-gaps.md`); fix it, run again.
 
-Report two numbers to the developer — business-logic overrides, and how many sit in modules with no
-test — and ask the user a structured question (use your harness's question tool if it has one, otherwise ask in chat and wait):
+The end of each finding line says what to do ([scripts/coverage-gaps/coverage-gaps.md](scripts/coverage-gaps/coverage-gaps.md) § Output); log `delete instead of testing` methods as dead code in `findings.md`.
 
-- **Write tests for the HIGH-risk gaps first (recommended)** — a test written after the upgrade pins
-  whatever the upgrade produced.
+Factories, `*Config` and `*DependencyProvider` are wiring and get no test. Shadowed templates are
+`twig-shadow-map.php`'s surface, wired vendor plugins `check-plugin-usage.php`'s (both in Phase 0).
+
+Report the counts `core-extended without test` and `core-extended partial` to the developer, and ask the user a structured question (use your harness's question tool if it has one, otherwise ask in chat and wait):
+
+- **Write tests for the core-extended classes without a test first (recommended)** — a test written
+  after the upgrade pins whatever the upgrade produced.
 - **Cover a chosen subset** — typically checkout, pricing, cart, order flow; the developer knows which.
 - **Proceed without new tests** — then the report states which lanes were verified statically only.
 
@@ -191,7 +201,7 @@ every later phase — Phase 0's red tests, the Back Office crawl baseline, the v
 state; `composer.json` records the intent. The two diverge routinely: loose constraints, modules bumped since the feature was pinned.
 
 ```bash
-php -r '$l=json_decode(file_get_contents("composer.lock"),true); foreach($l["packages"] as $p) { if (str_starts_with($p["name"],"spryker-feature/")) { echo $p["name"]," ",$p["version"],PHP_EOL; } }'
+php -r '$l=json_decode(file_get_contents("composer.lock"),true); foreach(array_merge($l["packages"],$l["packages-dev"]??[]) as $p) { if (strpos($p["name"],"spryker-feature/")===0) { echo $p["name"]," ",$p["version"],PHP_EOL; } }'
 grep '"spryker-feature/' composer.json    # the intent, for comparison only
 ```
 
@@ -200,14 +210,12 @@ grep '"spryker-feature/' composer.json    # the intent, for comparison only
    `dev-*` — a divergence to state, never a version to infer from) and every feature present in one
    file only (matrix row 38: a lock too stale to trust). *Failure signature:* a target chosen from a
    `^x.y` constraint, so the report's "current" release is not the one the lock installed.
-2. Find newer releases (`composer show -a spryker-feature/spryker-core | grep versions`) and ask with
+2. A target the developer already named is the target: do not ask. Otherwise find newer releases
+   (`composer show -a spryker-feature/spryker-core | grep versions`) and ask with
    a structured question — never pick silently: **next release group (recommended)** — the smallest
    reviewable step, repeating the skill per release — or **latest release**, one big jump.
-3. **Read the security release notes** that Spryker published after the starting release
-   (https://docs.spryker.com/docs/about/all/releases/security-releases/). Per issue, add one row to
-   `.spryker-upgrade/state/security-fixes.md`: `| <issue> | <affected modules: fixed version> |
-   <extra steps> | <status> |`. Extra steps are all actions in the note's fix section other than the
-   module update. Offline: say so, and the reports say that the security fixes are not checked.
+3. **Record the security releases** after the installed release up to the target, and save the old
+   vendor packages: [references/security-fixes.md](references/security-fixes.md) § Phase 1.
 
 ## Phase 1.2 — Tooling, Docker SDK and deploy files
 
@@ -221,8 +229,8 @@ the target release**, each as its own commit, following
 
 Its § Phase 1.2 — the steps in order lists the four steps; its numbered sections hold the detail.
 
-If the new tools cannot resolve against the pre-upgrade modules, the tooling step and the image tag
-defer until right after Phase 2 (the reference's § When the new tools cannot resolve against the old code).
+If the new tools cannot resolve or run against the pre-upgrade modules, or move a runtime package
+across a major, the tooling step (and an image tag the old lock cannot install on) defers until right after Phase 2 (the reference's § When the new tools cannot resolve against the old code).
 
 ## Phase 1.5 — Constraint style (before the release-group update)
 
@@ -240,10 +248,9 @@ php $UP/unpin-feature-driven-modules.php --match=<substr,substr>
 php $UP/resolve-constraints.php --max-rounds=8
 ```
 
-`resolve-constraints.php` runs composer on the host with `--ignore-platform-reqs` only to discover
-constraints. When it is done, keep its `composer.json` edits and discard the rest: restore
-`composer.lock` (`git checkout -- composer.lock`), then `vendor/` (`script -q /dev/null docker/sdk
-cli composer install`). Phase 2's full update in the container is the authoritative resolution. The
+`resolve-constraints.php` runs `composer update --dry-run` on the host only to discover constraints;
+it changes `composer.json` alone. After another composer run, restore `composer.lock` and `vendor/`
+as [references/constraints.md](references/constraints.md) § Restore says. Phase 2's full update in the container is the authoritative resolution. The
 resolver's major-crossing list is the Lane 0 worklist. UNRESOLVED entries — an eco package pinning
 an old core major, a security advisory — go to the developer, never around them: never disable
 advisory blocking, and never drop a package to make the tree resolve (Lane 5).
@@ -257,8 +264,8 @@ advisory blocking, and never drop a package to make the tree resolve (Lane 5).
    (matrix #35), and it leaves the tooling behind. Phase 1.2's constraints say where tooling may move.
 3. On resolution failure read `composer why-not`, adjust the blocking constraint, retry. Never
    `--ignore-platform-reqs`. Record every constraint the resolver changed — the diff is reviewed.
-4. A tooling step Phase 1.2 deferred runs now, as its own commit, re-baselined before Phase 3.
-5. When `security-fixes.md` has rows, do [references/security-fixes.md](references/security-fixes.md) § Phase 2 — check against composer.lock.
+4. A tooling step Phase 1.2 deferred runs now, as its own commit, re-baselined before Phase 3. Fix a fatal that stops a re-take first (verification.md § Phase 5 — the rules).
+5. Do [references/security-fixes.md](references/security-fixes.md) § Phase 2 — check against composer.lock.
 
 ## Phase 3 — Detection (run all, collect before resolving)
 
@@ -295,7 +302,7 @@ section of [references/lanes.md](references/lanes.md) when you enter it.
 
 ### Lane 3 — Plugin stacks and deprecations (developer gate #3)
 
-When you enter this lane, read [references/lanes.md](references/lanes.md) § Lane 3: the gate #3 rules (MISSING without asking, deprecated items to the developer) are at its top.
+Read [references/lanes.md](references/lanes.md) § Lane 3 on entry: gate #3 rules at its top; `deprecations.php table|decide|check|accept|verify` records the decisions and the checks.
 
 ### Lane 5 — A dependency with no compatible release (developer decision)
 
@@ -305,15 +312,17 @@ unilaterally. The analysis and the drop procedure are in [references/lanes.md](r
 
 ## Phase 4.9 — Boot the upgraded environment (always attempted)
 
+Before the boot, do [references/lanes.md](references/lanes.md) § Application containers and the install recipe.
 Boot the upgraded code as in [references/environment.md](references/environment.md)
-(`docker/sdk boot deploy.dev.yml`, then `docker/sdk up -t --build --assets --data`), with the Docker SDK
+(`docker/sdk boot deploy.dev.yml`, then `docker/sdk up -t --build --assets`, `--data` as in Phase 0), with the Docker SDK
 on the Phase 1.2 version and the same topology as the Phase 0 baseline. As soon as the stack is up,
 run the Back Office crawl (Phase 6.5 command): a vendor-to-vendor conflict breaks many pages at once,
-and this is the cheapest point to find it. "Could not boot" is only acceptable
-after `git submodule status` and `docker info` have been shown; then record which checks it costs.
-**Publish check:** once the same data is imported and the queues are drained, re-run the Phase 0 counts
-command with `--snapshot after`, then with `--compare before after`. Exit 1 is upgrade damage (a lost
-publisher, storage/search plugin or event subscriber): trace each table per
+and this is the cheapest point to find it. Then a new route list and `php $UP/api-smoke.php`
+with the Phase 0 `--user` options (exit 1: a new 5xx, status or keys). "Could not boot" is only acceptable
+after `check-tooling-alignment.php --docker-checkout` and `docker info` have been shown; then record which checks it costs.
+**Publish check:** re-run the Phase 0 counts command with `--snapshot after`, then `--compare before after`.
+`--snapshot` exits 1 (`REFUSED`) while a queue holds messages (a `*.error` queue only gets a NOTE; never purge a queue),
+`--compare` when the `data/import` or store inputs changed: let the workers finish or fix, repeat. Compare exit 1 is upgrade damage (a lost publisher, plugin or subscriber): trace each table per
 [references/verification.md](references/verification.md), and re-check after Phase 5.5.
 
 ## Phase 5 — Regenerate artifacts & verify
@@ -326,7 +335,7 @@ script -q /dev/null docker/sdk cli vendor/bin/console navigation:build-cache
 php $UP/run-tools.php verify evaluator phpstan sniffer
 php $UP/run-tools.php verify codecept-build tests --tests-args="-x Acceptance"
 php $UP/compare-tool-runs.php verify   # exit 1 = new findings or failing tests against the baselines
-script -q /dev/null docker/sdk cli npm run yves
+script -q /dev/null docker/sdk cli npm run yves   # only when the project runs Yves
 php $UP/check-tooling-alignment.php --reference .spryker-upgrade/state/reference
 ```
 
@@ -372,10 +381,9 @@ Skip this phase when the project has no Yves storefront. Otherwise read [referen
 `$YI` is `<skill-dir>/../yves-twig-integration/scripts/` (the sibling skill shipped in the same plugin),
 substituted inline like `$UP`; it writes to `<project>/.ai-dev/yves-integration/`.
 
-For the handover report, also list what Spryker released after the starting release, up to the target,
-that the project could adopt — from the release notes (`spryker-docs-research`), not only the lock
-diff. Per feature: what it does, what it requires, its third-party costs, and whether it installs with
-little change to project code, needs an outside service, or changes project code.
+For the handover report, read the release notes of every release after the starting release, up to
+the target (`spryker-docs-research`), and list the features the project could adopt:
+[references/handover-report.md](references/handover-report.md) § 6. `check-upgrade-report.php handover` checks the release list.
 
 ## Phase 6.2 — Performance fixes
 
@@ -383,12 +391,12 @@ Read [references/performance.md](references/performance.md) on entry: § Phase 6
 
 ## Phase 6.5 — Back Office crawl and browser verification gate
 
-Read [references/verification.md](references/verification.md) § Phase 6.5 — the two parts on entry, and do both parts in order: the crawl of the whole Back Office, then the `spryker-verifier` agent.
+Read [references/verification.md](references/verification.md) § Phase 6.5 — the two parts on entry, and do both parts in order: the crawl of the whole Back Office, then the `spryker-verifier` agent with the report path that part names.
 
 ## Phase 6.8 — Release steps verification
 
-Prove the commands that staging and production must run after the normal deployment. Do
-[references/release-steps.md](references/release-steps.md) § 2 exactly, in its order.
+Do [references/release-steps.md](references/release-steps.md) § 2 in order. `verified` needs the
+`dump-state.php --compare` result; the report check refuses it without.
 
 ## Phase 7 — Report & handoff
 
@@ -398,14 +406,15 @@ write two reports:
 - **The developer report** — the sections [references/verification.md](references/verification.md)
   lists (shape: [EXAMPLE-UPGRADE-REPORT.md](EXAMPLE-UPGRADE-REPORT.md)), including **Tests already red
   before the upgrade** under its own heading, the gate #3 deprecation table and **Performance fixes**.
-  Separate what is proven from what merely has not failed yet, and name the damage class every
-  skipped check would have caught.
+  Separate what is proven from what has not failed yet: `check-upgrade-report.php unproven` lists the
+  checks that did not run; name each with its matrix rows.
 - **The handover report** for the development team — Markdown or HTML for a paste into Confluence;
   ask the person which one. [references/handover-report.md](references/handover-report.md) (shape:
   [EXAMPLE-HANDOVER-REPORT.md](EXAMPLE-HANDOVER-REPORT.md)).
 
 Write both reports by the writing rules in
-[references/handover-report.md](references/handover-report.md) § Writing rules.
+[references/handover-report.md](references/handover-report.md) § Writing rules. Then
+`php $UP/check-upgrade-report.php developer|handover <file>` must exit 0, or 3: then tell the developer each open item it lists.
 
 Deliver two pull requests: the tests pull request first, the upgrade pull request built on it — or the
 upgrade pull request alone when there were no new tests. One upgrade pull request per release group.

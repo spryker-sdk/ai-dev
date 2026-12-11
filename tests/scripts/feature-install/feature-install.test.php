@@ -388,6 +388,25 @@ check('a partial_glossary file counts as glossary', !in_array('x.title', $glossa
 check('a key the package ships only in other locales is missing for the project locale', $exit === 1 && ($glossaryResult['missing']['fr_FR'] ?? []) === ['x.shipped']);
 
 echo "dump-state\n";
+// The script runs in the project container, which can have PHP 7.4. The checker needs the vendor/ of
+// this repository; the CI job without it runs the checker in the Validation job instead.
+if (!is_file(__DIR__ . '/../../../vendor/autoload.php')) {
+    echo "  skip dump-state.php runs on PHP 7.4: no vendor/autoload.php for bin/php74-check.php\n";
+} else {
+    $php74 = proc_open([PHP_BINARY, __DIR__ . '/../../../bin/php74-check.php', FI_SCRIPTS . '/dump-state.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $php74Pipes);
+    $php74Output = stream_get_contents($php74Pipes[1]) . stream_get_contents($php74Pipes[2]);
+    fclose($php74Pipes[1]);
+    fclose($php74Pipes[2]);
+    check('dump-state.php runs on PHP 7.4 (bin/php74-check.php)', proc_close($php74) === 0);
+    if (!str_contains((string)$php74Output, 'php74-check: OK')) {
+        echo $php74Output;
+    }
+}
+// Integer and string keys of a JSON object: one order (the order of ksort() on PHP 8.2+), whatever the input order.
+$mixedKeys = ds_strip_json(['b' => 1, 10 => 2, 'a' => 3, 2 => 4, 0 => 5]);
+check('JSON keys: integer and string keys sort as on PHP 8.2+, independent of the input order', array_keys($mixedKeys) === [0, 2, 10, 'a', 'b']
+    && $mixedKeys === ds_strip_json([0 => 5, 'a' => 3, 2 => 4, 'b' => 1, 10 => 2])
+    && array_keys(ds_strip_json(['name' => 1, 0 => 2])) === [0, 'name']);
 $dumpDir = temp_dir('dump');
 copy(FI_SCRIPTS . '/dump-state.php', $dumpDir . '/dump-state.php');
 $makeDb = static function (string $file, array $glossary, string $storage): void {
@@ -420,6 +439,262 @@ check('dumps are written next to the copied script', is_file($dumpDir . '/state-
 check('the same data under other ids, order and timestamps is equal; session tables are left out', $exit === 0 && str_starts_with($output, 'EQUAL'));
 [$exit, $output] = $copyRun(['--compare', 'deployed', 'short']);
 check('a missing row and changed storage content are named', $exit === 1 && str_contains($output, 'spy_glossary_key: 2 rows vs 1 rows') && str_contains($output, 'spy_x_storage: same row count (1), different content'));
+
+$schemaGet = static fn (string $mapping): callable => static fn (string $url): ?string => str_contains($url, '_mapping')
+    ? $mapping
+    : '{"idx":{"settings":{"index":{"creation_date":"1","uuid":"u","number_of_shards":"1"}}}}';
+$envSearch = ['SPRYKER_SEARCH_HOST' => 'es', 'SPRYKER_SEARCH_PORT' => '9200'];
+$schemaA = ds_dump_search_schema($envSearch, ['idx'], $schemaGet('{"idx":{"mappings":{"properties":{"a":{"type":"text"}}}}}'));
+$schemaB = ds_dump_search_schema($envSearch, ['idx'], $schemaGet('{"idx":{"mappings":{"properties":{"a":{"type":"keyword"}}}}}'));
+$redisA = ds_dump_redis([], static fn (): array => ['kv:product_abstract:de:1', 'kv:product_abstract:de:2', 'kv:url:x']);
+$redisB = ds_dump_redis([], static fn (): array => ['kv:product_abstract:de:7', 'kv:product_abstract:de:8', 'kv:url:x']);
+$redisC = ds_dump_redis([], static fn (): array => ['kv:product_abstract:de:7', 'kv:url:x']);
+check('redis keys are counted per prefix, ids ignored', $redisA === ['kv:product_abstract' => 2, 'kv:url' => 1] && $redisA === $redisB);
+check('redis and search schema: equal dumps give no difference', ds_compare(['redis' => $redisA, 'searchSchema' => $schemaA], ['redis' => $redisB, 'searchSchema' => $schemaA]) === []);
+$schemaDiff = ds_compare(['redis' => $redisA, 'searchSchema' => $schemaA], ['redis' => $redisC, 'searchSchema' => $schemaB]);
+check('redis key loss and a changed mapping are named', count($schemaDiff) === 2 && str_contains(implode("\n", $schemaDiff), 'kv:product_abstract: 2 vs 1') && str_contains(implode("\n", $schemaDiff), 'search index idx mappings/settings'));
+$schemaFailed = ds_dump_search_schema($envSearch, ['idx'], static fn (string $url): ?string => str_contains($url, '_mapping') ? null : '{"idx":{"settings":{}}}');
+check('search schema: a failed _mapping fetch gives no hash', $schemaFailed === ['idx' => null]);
+$schemaUnread = ds_compare(['searchSchema' => $schemaFailed], ['searchSchema' => $schemaFailed]);
+check('search schema: unread in both dumps is not compared, never equal', count($schemaUnread) === 1 && str_contains($schemaUnread[0], 'not read in the first dump and the second dump'));
+
+// a changed glossary key and a changed relation (fk) are differences; the same relation under other ids is not
+$relDb = static function (string $file, string $key, int $categoryId, int $categoryKeyOffset = 0): void {
+    $pdo = new PDO('sqlite:' . $file);
+    $pdo->exec('CREATE TABLE spy_glossary_key (id_glossary_key INTEGER, key TEXT, is_active INTEGER)');
+    $pdo->exec('CREATE TABLE spy_category (id_category INTEGER, category_key TEXT)');
+    $pdo->exec('CREATE TABLE spy_product_category (id_product_category INTEGER, fk_product_abstract INTEGER, fk_category INTEGER, product_order INTEGER)');
+    $pdo->exec('CREATE TABLE spy_product_abstract (id_product_abstract INTEGER, sku TEXT)');
+    $pdo->exec("INSERT INTO spy_product_abstract VALUES (10, 'sku-10')");
+    $pdo->exec("INSERT INTO spy_glossary_key VALUES (1, '$key', 1)");
+    $pdo->exec('INSERT INTO spy_category VALUES (' . (5 + $categoryKeyOffset) . ", 'shoes'), (" . (6 + $categoryKeyOffset) . ", 'shirts')");
+    $pdo->exec("INSERT INTO spy_product_category VALUES (1, 10, $categoryId, 0)");
+};
+$relDb($dumpDir . '/rel-a.db', 'cart.title', 5);
+$relDb($dumpDir . '/rel-b.db', 'checkout.title', 6);
+$relDb($dumpDir . '/rel-c.db', 'cart.title', 105, 100);
+foreach (['rel-a', 'rel-b', 'rel-c'] as $label) {
+    $copyRun(['--dump', $label, '--dsn', 'sqlite:' . $dumpDir . '/' . $label . '.db']);
+}
+[$exit, $output] = $copyRun(['--compare', 'rel-a', 'rel-b']);
+check('a changed glossary key and a product in another category are named', $exit === 1 && str_contains($output, 'spy_glossary_key') && str_contains($output, 'spy_product_category'));
+[$exit, $output] = $copyRun(['--compare', 'rel-a', 'rel-c']);
+check('the same relation under other category ids is equal', $exit === 0);
+// a category node moved under another parent is a difference; the same tree under other ids is not
+$treeDb = static function (string $file, int $parent, int $offset = 0, bool $unknown = false): void {
+    $pdo = new PDO('sqlite:' . $file);
+    $pdo->exec('CREATE TABLE spy_category (id_category INTEGER, category_key TEXT)');
+    $pdo->exec('CREATE TABLE spy_category_node (id_category_node INTEGER, fk_category INTEGER, fk_parent_category_node INTEGER, is_root INTEGER)');
+    if ($unknown) {
+        $pdo->exec('CREATE TABLE spy_thing (id_thing INTEGER, fk_unknown_target INTEGER, name TEXT)');
+        $pdo->exec("INSERT INTO spy_thing VALUES (1, 1, 'x')");
+    }
+    $pdo->exec('INSERT INTO spy_category VALUES (' . (5 + $offset) . ", 'shoes'), (" . (6 + $offset) . ", 'hats'), (" . (7 + $offset) . ", 'kids')");
+    $pdo->exec('INSERT INTO spy_category_node VALUES (' . (1 + $offset) . ', ' . (5 + $offset) . ', NULL, 1), (' . (2 + $offset) . ', ' . (6 + $offset) . ', NULL, 1), (' . (3 + $offset) . ', ' . (7 + $offset) . ', ' . ($parent + $offset) . ', 0)');
+};
+$treeDb($dumpDir . '/tree-a.db', 1);
+$treeDb($dumpDir . '/tree-b.db', 2);
+$treeDb($dumpDir . '/tree-c.db', 1, 50);
+$treeDb($dumpDir . '/tree-d.db', 1, 0, true);
+foreach (['tree-a', 'tree-b', 'tree-c', 'tree-d'] as $label) {
+    [, $treeOut] = $copyRun(['--dump', $label, '--dsn', 'sqlite:' . $dumpDir . '/' . $label . '.db']);
+}
+check('a relation column without a target table is listed as not compared', str_contains($treeOut, 'not compared') && str_contains($treeOut, 'spy_thing.fk_unknown_target'));
+[$exit, $output] = $copyRun(['--compare', 'tree-a', 'tree-b']);
+check('a node moved under another parent is a difference', $exit === 1 && str_contains($output, 'spy_category_node'));
+[$exit] = $copyRun(['--compare', 'tree-a', 'tree-c']);
+check('the same tree under other ids is equal', $exit === 0);
+$treeDb($dumpDir . '/tree-e.db', 1, 50, true);
+$copyRun(['--dump', 'tree-e', '--dsn', 'sqlite:' . $dumpDir . '/tree-e.db']);
+[$exit, $output] = $copyRun(['--compare', 'tree-d', 'tree-e']);
+$compareReport = json_decode((string)file_get_contents($dumpDir . '/state-compare-report.json'), true);
+check('a relation without a target is listed as not compared, no difference: EQUAL', $exit === 0 && str_starts_with($output, 'EQUAL')
+    && str_contains($output, 'not compared (no target table found), no difference: spy_thing.fk_unknown_target')
+    && ($compareReport['verdict'] ?? '') === 'equal' && in_array('spy_thing.fk_unknown_target', $compareReport['notCompared'] ?? [], true));
+// columns come from the schema: a relation to an empty table has a target
+$emptyDb = static function (string $file): void {
+    $pdo = new PDO('sqlite:' . $file);
+    $pdo->exec('CREATE TABLE spy_merchant (id_merchant INTEGER, merchant_reference TEXT)');
+    $pdo->exec('CREATE TABLE spy_url (id_url INTEGER, url TEXT, fk_resource_merchant INTEGER)');
+    $pdo->exec("INSERT INTO spy_url VALUES (1, '/de', NULL)");
+};
+$emptyDb($dumpDir . '/empty-a.db');
+[, $output] = $copyRun(['--dump', 'empty-a', '--dsn', 'sqlite:' . $dumpDir . '/empty-a.db']);
+check('a relation to an empty table is compared', !str_contains($output, 'not compared'));
+// a declared foreign key is the target: a closure table, and two template tables that the name cannot tell apart
+$closureDb = static function (string $file, int $descendant, int $offset = 0): void {
+    $pdo = new PDO('sqlite:' . $file);
+    $pdo->exec('CREATE TABLE spy_category_node (id_category_node INTEGER PRIMARY KEY, node_key TEXT)');
+    $pdo->exec('CREATE TABLE spy_category_closure_table (id_category_closure_table INTEGER, fk_category_node INTEGER REFERENCES spy_category_node(id_category_node),'
+        . ' fk_category_node_descendant INTEGER REFERENCES spy_category_node(id_category_node), depth INTEGER)');
+    $pdo->exec('CREATE TABLE spy_cms_template (id_cms_template INTEGER PRIMARY KEY, template_path TEXT)');
+    $pdo->exec('CREATE TABLE spy_cms_block_template (id_cms_block_template INTEGER PRIMARY KEY, template_path TEXT)');
+    $pdo->exec('CREATE TABLE spy_cms_page (id_cms_page INTEGER, fk_template INTEGER REFERENCES spy_cms_template(id_cms_template))');
+    $pdo->exec('INSERT INTO spy_category_node VALUES (' . (1 + $offset) . ", 'root'), (" . (2 + $offset) . ", 'shoes'), (" . (3 + $offset) . ", 'hats')");
+    $pdo->exec('INSERT INTO spy_category_closure_table VALUES (1, ' . (1 + $offset) . ', ' . ($descendant + $offset) . ', 1)');
+    $pdo->exec('INSERT INTO spy_cms_template VALUES (' . (4 + $offset) . ", 'page.twig')");
+    $pdo->exec('INSERT INTO spy_cms_block_template VALUES (' . (4 + $offset) . ", 'block.twig')");
+    $pdo->exec('INSERT INTO spy_cms_page VALUES (1, ' . (4 + $offset) . ')');
+};
+$closureDb($dumpDir . '/clo-a.db', 2);
+$closureDb($dumpDir . '/clo-b.db', 3);
+$closureDb($dumpDir . '/clo-c.db', 2, 20);
+foreach (['clo-a', 'clo-b', 'clo-c'] as $label) {
+    [, $closureOut] = $copyRun(['--dump', $label, '--dsn', 'sqlite:' . $dumpDir . '/' . $label . '.db']);
+}
+check('declared foreign keys resolve a closure table and an ambiguous fk_template', !str_contains($closureOut, 'not compared'));
+[$exit, $output] = $copyRun(['--compare', 'clo-a', 'clo-b']);
+check('a closure row with another descendant is a difference', $exit === 1 && str_contains($output, 'spy_category_closure_table'));
+[$exit] = $copyRun(['--compare', 'clo-a', 'clo-c']);
+check('the same closure rows under other ids are equal', $exit === 0);
+// salted and random columns: a default list, plus --ignore-column; the same list in both dumps
+$userDb = static function (string $file, string $hash, string $token): void {
+    $pdo = new PDO('sqlite:' . $file);
+    $pdo->exec('CREATE TABLE spy_user (id_user INTEGER, username TEXT, password TEXT)');
+    $pdo->exec('CREATE TABLE spy_acl_group (id_acl_group INTEGER, name TEXT)');
+    $pdo->exec('CREATE TABLE spy_acl_user_has_group (fk_user INTEGER, fk_acl_group INTEGER)');
+    $pdo->exec('CREATE TABLE spy_example (id_example INTEGER, token TEXT)');
+    $pdo->exec("INSERT INTO spy_user VALUES (1, 'admin', '$hash')");
+    $pdo->exec("INSERT INTO spy_acl_group VALUES (1, 'root')");
+    $pdo->exec('INSERT INTO spy_acl_user_has_group VALUES (1, 1)');
+    $pdo->exec("INSERT INTO spy_example VALUES (1, '$token')");
+};
+$userDb($dumpDir . '/user-a.db', '$2y$10$aaaa', 't1');
+$userDb($dumpDir . '/user-b.db', '$2y$10$bbbb', 't2');
+foreach (['user-a', 'user-b'] as $label) {
+    $copyRun(['--dump', $label, '--dsn', 'sqlite:' . $dumpDir . '/' . $label . '.db']);
+    $copyRun(['--dump', $label . '-i', '--dsn', 'sqlite:' . $dumpDir . '/' . $label . '.db', '--ignore-column', 'spy_example.token']);
+}
+[$exit, $output] = $copyRun(['--compare', 'user-a', 'user-b']);
+check('a salted password hash is left out, also in the rows that point to the user', $exit === 1
+    && !str_contains($output, 'spy_user:') && !str_contains($output, 'spy_acl_user_has_group') && str_contains($output, 'spy_example')
+    && str_contains($output, 'left out (differ on every install): spy_customer.password, spy_oauth_client.secret, spy_user.password'));
+[$exit, $output] = $copyRun(['--compare', 'user-a-i', 'user-b-i']);
+$compareReport = json_decode((string)file_get_contents($dumpDir . '/state-compare-report.json'), true);
+check('--ignore-column leaves out one more column, and the report names it', $exit === 0 && str_starts_with($output, 'EQUAL')
+    && in_array('spy_example.token', $compareReport['ignoredColumns'] ?? [], true));
+[$exit, $output] = $copyRun(['--compare', 'user-a', 'user-b-i']);
+check('two dumps that leave out other columns are exit 2', $exit === 2 && str_contains($output, 'same --ignore-column'));
+[$exit] = $copyRun(['--dump', 'bad-ignore', '--dsn', 'sqlite:' . $dumpDir . '/user-a.db', '--ignore-column', 'token']);
+check('--ignore-column without <table>.<column> is exit 2', $exit === 2 && !is_file($dumpDir . '/state-bad-ignore.json'));
+// URL relations by the natural key of the row they point to
+$urlDb = static function (string $file, int $node, int $page): void {
+    $pdo = new PDO('sqlite:' . $file);
+    $pdo->exec('CREATE TABLE spy_category (id_category INTEGER, category_key TEXT)');
+    $pdo->exec('CREATE TABLE spy_category_node (id_category_node INTEGER, fk_category INTEGER)');
+    $pdo->exec('CREATE TABLE spy_cms_page (id_cms_page INTEGER, page_key TEXT)');
+    $pdo->exec('CREATE TABLE spy_url (id_url INTEGER, url TEXT, fk_resource_categorynode INTEGER, fk_resource_page INTEGER)');
+    $pdo->exec("INSERT INTO spy_category VALUES (5, 'shoes'), (6, 'hats')");
+    $pdo->exec('INSERT INTO spy_category_node VALUES (1, 5), (2, 6)');
+    $pdo->exec("INSERT INTO spy_cms_page VALUES (1, 'imprint'), (2, 'privacy')");
+    $pdo->exec("INSERT INTO spy_url VALUES (1, '/de/schuhe', $node, NULL), (2, '/de/impressum', NULL, $page)");
+};
+$urlDb($dumpDir . '/url-a.db', 1, 1);
+$urlDb($dumpDir . '/url-b.db', 2, 1);
+$urlDb($dumpDir . '/url-c.db', 1, 2);
+foreach (['url-a', 'url-b', 'url-c'] as $label) {
+    [, $urlOut] = $copyRun(['--dump', $label, '--dsn', 'sqlite:' . $dumpDir . '/' . $label . '.db']);
+}
+check('fk_resource_categorynode and fk_resource_page are mapped', !str_contains($urlOut, 'not compared'));
+[$exit, $output] = $copyRun(['--compare', 'url-a', 'url-b']);
+check('a category URL that points to another node is a difference', $exit === 1 && str_contains($output, 'spy_url'));
+[$exit, $output] = $copyRun(['--compare', 'url-a', 'url-c']);
+check('a CMS URL that points to another page is a difference', $exit === 1 && str_contains($output, 'spy_url'));
+// a cycle of parents in another row order and under other ids
+$cycleDb = static function (string $file, array $nodes, array $categories): void {
+    $pdo = new PDO('sqlite:' . $file);
+    $pdo->exec('CREATE TABLE spy_category (id_category INTEGER, category_key TEXT)');
+    $pdo->exec('CREATE TABLE spy_category_node (id_category_node INTEGER, fk_category INTEGER, fk_parent_category_node INTEGER)');
+    foreach ($categories as [$id, $key]) {
+        $pdo->exec("INSERT INTO spy_category VALUES ($id, '$key')");
+    }
+    foreach ($nodes as [$id, $category, $parent]) {
+        $pdo->exec("INSERT INTO spy_category_node VALUES ($id, $category, $parent)");
+    }
+};
+$cycleDb($dumpDir . '/cyc-a.db', [[1, 5, 2], [2, 6, 1]], [[5, 'root'], [6, 'shoes']]);
+$cycleDb($dumpDir . '/cyc-b.db', [[8, 16, 7], [7, 15, 8]], [[16, 'shoes'], [15, 'root']]);
+foreach (['cyc-a', 'cyc-b'] as $label) {
+    $copyRun(['--dump', $label, '--dsn', 'sqlite:' . $dumpDir . '/' . $label . '.db']);
+}
+[$exit, $output] = $copyRun(['--compare', 'cyc-a', 'cyc-b']);
+check('a cycle of parents in another row order and ids is equal', $exit === 0);
+// --compare writes the result file next to the dumps
+if (is_file($dumpDir . '/state-compare-report.json')) {
+    unlink($dumpDir . '/state-compare-report.json');
+}
+[$exit] = $copyRun(['--compare', 'deployed', 'fresh']);
+$compareReport = json_decode(is_file($dumpDir . '/state-compare-report.json') ? (string)file_get_contents($dumpDir . '/state-compare-report.json') : '', true);
+check('--compare writes state-compare-report.json: dumps, verdict, differences, not compared parts', $exit === 0 && is_array($compareReport)
+    && ($compareReport['verdict'] ?? '') === 'equal' && count($compareReport['dumps'] ?? []) === 2 && ($compareReport['dumps'][0]['file'] ?? '') === 'state-deployed.json'
+    && in_array('the key-value storage not dumped in deployed (its host was not set)', $compareReport['notCompared'] ?? [], true)
+    && in_array('the search engine not dumped in fresh (its host was not set)', $compareReport['notCompared'] ?? [], true));
+[$exit] = $copyRun(['--compare', 'deployed', 'short']);
+$compareReport = json_decode(is_file($dumpDir . '/state-compare-report.json') ? (string)file_get_contents($dumpDir . '/state-compare-report.json') : '', true);
+check('--compare result: different, with each difference', $exit === 1 && ($compareReport['verdict'] ?? '') === 'different' && count($compareReport['differences'] ?? []) >= 2);
+// a label with a path writes nothing outside
+[$exit] = $copyRun(['--dump', '../../outside-dump', '--dsn', 'sqlite:' . $dumpDir . '/rel-a.db']);
+check('a label with .. is exit 2 and writes nothing', $exit === 2 && !is_file(dirname($dumpDir, 2) . '/outside-dump.json') && !is_file(dirname($dumpDir) . '/state-../../outside-dump.json'));
+// a search or key-value host that does not answer
+$envRun = static function (array $args, array $env) use ($dumpDir): array {
+    $process = proc_open(array_merge([PHP_BINARY, $dumpDir . '/dump-state.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $dumpDir, array_merge(getenv(), $env));
+    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+
+    return [proc_close($process), (string)$output];
+};
+[$exit, $output] = $envRun(['--dump', 's', '--dsn', 'sqlite:' . $dumpDir . '/rel-a.db'], ['SPRYKER_SEARCH_HOST' => '127.0.0.1', 'SPRYKER_SEARCH_PORT' => '1']);
+check('a search host that does not answer is exit 2 without a crash', $exit === 2 && !str_contains($output, 'Fatal') && !is_file($dumpDir . '/state-s.json'));
+[$exit] = $envRun(['--dump', 'r', '--dsn', 'sqlite:' . $dumpDir . '/rel-a.db'], ['SPRYKER_KEY_VALUE_STORE_HOST' => '127.0.0.1', 'SPRYKER_KEY_VALUE_STORE_PORT' => '1']);
+check('a key-value host that does not answer is exit 2', $exit === 2 && !is_file($dumpDir . '/state-r.json'));
+$searchGet = static fn (?string $count): callable => static fn (string $u): ?string => str_ends_with($u, '/_count')
+    ? $count
+    : '[{"index":"a","docs.count":"0"},{"index":".internal","docs.count":"1"}]';
+check('search: an error answer is null, a list is read', ds_dump_search(['SPRYKER_SEARCH_HOST' => 'es'], static fn (string $u): ?string => '{"error":"x"}') === null
+    && ds_dump_search(['SPRYKER_SEARCH_HOST' => 'es'], $searchGet('{"count":3}')) === ['a' => 3]);
+check('search: the count comes from _count (docs.count shows 0 before a refresh); no count is null', ds_dump_search(['SPRYKER_SEARCH_HOST' => 'es'], $searchGet(null)) === null);
+// the key-value store database comes from SPRYKER_KEY_VALUE_STORE_NAMESPACE
+$redisServer = $dumpDir . '/fake-redis.php';
+file_put_contents($redisServer, <<<'PHP'
+<?php
+$server = stream_socket_server('tcp://127.0.0.1:0');
+echo explode(':', stream_socket_get_name($server, false))[1], "\n";
+fflush(STDOUT);
+$client = stream_socket_accept($server, 10);
+$keys = ['0' => ['session:x:1'], '1' => ['kv:url:a', 'kv:url:b']];
+$db = '0';
+while (($line = fgets($client)) !== false) {
+    $args = [];
+    for ($i = 0; $i < (int)substr($line, 1); $i++) {
+        fgets($client);
+        $args[] = rtrim((string)fgets($client), "\r\n");
+    }
+    if ($args[0] === 'SELECT') {
+        $db = $args[1];
+        fwrite($client, "+OK\r\n");
+    } elseif ($args[0] === 'SCAN') {
+        $reply = "*2\r\n\$1\r\n0\r\n*" . count($keys[$db] ?? []) . "\r\n";
+        foreach ($keys[$db] ?? [] as $key) {
+            $reply .= '$' . strlen($key) . "\r\n" . $key . "\r\n";
+        }
+        fwrite($client, $reply);
+    } else {
+        fwrite($client, "-ERR unknown\r\n");
+    }
+}
+PHP);
+$redisProcess = proc_open([PHP_BINARY, $redisServer], [1 => ['pipe', 'w']], $redisPipes);
+$redisPort = (int)fgets($redisPipes[1]);
+$redisDb = ds_dump_redis(['SPRYKER_KEY_VALUE_STORE_HOST' => '127.0.0.1', 'SPRYKER_KEY_VALUE_STORE_PORT' => (string)$redisPort, 'SPRYKER_KEY_VALUE_STORE_NAMESPACE' => '1']);
+proc_terminate($redisProcess);
+proc_close($redisProcess);
+check('redis: the keys are read from the database SPRYKER_KEY_VALUE_STORE_NAMESPACE', $redisDb === ['kv:url' => 2]);
+// dumps without tables, and the same dump twice
+file_put_contents($dumpDir . '/e1.json', '[]');
+file_put_contents($dumpDir . '/e2.json', '{}');
+[$exit] = $copyRun(['--compare', $dumpDir . '/e1.json', $dumpDir . '/e2.json']);
+check('dumps without tables are exit 2', $exit === 2);
+[$exit] = $copyRun(['--compare', 'rel-a', 'rel-a']);
+check('a dump compared with itself is exit 2', $exit === 2);
 
 echo "check-dod\n";
 $dodProject = temp_dir('dod');

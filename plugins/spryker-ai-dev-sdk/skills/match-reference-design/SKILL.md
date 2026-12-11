@@ -160,6 +160,8 @@ new section, about half an hour including a data reload") and go on; in an auton
 | **3** | a **template change on an existing `block_key`**, or **moving a block across slots** | the importers are not upserts — `cms-block` is insert-only and throws `Unable to execute INSERT … spy_cms_block_glossary_key_mapping`; `cms-slot-block` is add-only and does **not** error, it adds a second `(slot, block)` relation so the block renders twice | rung 2 **if rewritten as an insert**, rung 4 otherwise | **avoidable** |
 | **4** | anything genuinely needing `docker/sdk reset` (value changes on imported rows, deletions) | `script -q .ai-dev/reset.log docker/sdk reset` in background, per `boot-and-verify` §3b | **ten-plus minutes**, plus the rebuild counter | **yes** |
 
+Before a rung-2 import, run `php "$VALIDATE" importer-hazard <manifest>`: it compares `cms_block` and `cms_slot_block` with `git HEAD` and lists each changed template on an existing `block_key`, each block moved across slots and each deleted row. Exit 0 clean (rung 2 is safe); exit 1 means rung 3 or 4; exit 2 means git could not compare (no repository or no such ref): not safe. It sees only the difference to the ref, so with `HEAD` it covers uncommitted changes; after a commit, pass `--ref <commit of the last import>`.
+
 **Rung 3 has a cheap route.** Prefer a **new block key** over a reset: add the new `cms_block.csv`
 row with the new template, its `cms_block_store` rows per store and its `cms_slot_block` wiring at the
 wanted slot/position, and set the old row's `active` to `0`. That is an insert and a value change on a
@@ -370,7 +372,7 @@ molecule), or the headline lands flush at x=0. Checks: `references/visual-defect
 
 ## 12. Consumer and `both` demos — hiding the business-only screens
 
-When `audience` in `.ai-dev/demo-prep.md` is `consumer` or `both`, read `references/business-screens.md` before the first template edit.
+When `audience` in `.ai-dev/demo-prep.md` is `consumer` or `both`, read `references/business-screens.md` before the first template edit. After the edit, `php "$VALIDATE" business-screens` lists every business widget or route in `src/*/Yves` twig that is not inside an `isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')` guard (a negated guard is no guard; its `else` branch is), and checks that `CustomerTransferCompanyUserExpanderPlugin` is registered in code, not in a comment. Exit 0 clean, 1 a finding, 2 not a project (no `src/`).
 
 ## Pitfalls
 

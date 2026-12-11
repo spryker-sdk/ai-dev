@@ -73,7 +73,7 @@ flowchart TD
 | `scripts/harvest.php` | The fetcher: `init` (the root and its four files from `templates/`), `run` (fetch, caps, image cache, coverage, exports, report, handoff block; `--export-only`), `select` (an editorial pick with its size in the name and `index.csv`). Writes only inside the harvest root. |
 | `scripts/derive-images.php` | §7: resizes originals into `frontend/static/`, crops from the top, reads each file back, reports the total against the budget. Needs the PHP gd extension. |
 | `templates/` | `harvest.json.tpl` (the scope), `source.php.tpl` (an adapter for JSON-LD product pages), `README.md.tpl` (the labelling paragraph and the README sections), `fetch-list.md.tpl` |
-| Tests (in the repository, not shipped): `tests/plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/scripts/` | Tests: a fixture site served through `SPRYKER_HARVEST_HTTP` (no network) and a fixture root with its adapter; images drawn with gd |
+| Tests (in the repository, not shipped): `tests/plugins/spryker-ai-dev-sdk/skills/harvest-source-materials/scripts/` | Tests: a fixture site served through `SPRYKER_HARVEST_HTTP` with `AIDEV_HOOK_TEST=1` (no network) and a fixture root with its adapter; images drawn with gd |
 
 ## Design decisions baked in
 

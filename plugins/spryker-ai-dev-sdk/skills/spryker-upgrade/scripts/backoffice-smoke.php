@@ -16,6 +16,9 @@
  *   --baseline  write backoffice-smoke-baseline.json instead of backoffice-smoke-report.json
  *   --insecure  skip TLS certificate verification (self-signed local certificates)
  *
+ * A table endpoint that is not in the baseline and answers 404 is no failure: a new table often needs a
+ * route parameter that the page script adds. It is listed apart, to check on its page in a browser.
+ *
  * Exit 0 when every request succeeded, 1 on any problem, 2 on usage error, an unreachable login page,
  * a login page without a form or a failed login; exit 2 writes no report and no baseline.
  */
@@ -533,9 +536,11 @@ function bo_finish(array $results, string $reportFile, string $baseUrl, bool $tr
 {
     $compared = $baselineFile !== null && is_file($baselineFile);
     $baselineProblems = [];
+    $baselineUrls = [];
     if ($baselineFile !== null && is_file($baselineFile)) {
         $baseline = json_decode((string)file_get_contents($baselineFile), true);
         foreach ($baseline['results'] ?? [] as $row) {
+            $baselineUrls[$row['url']] = true;
             if (($row['problem'] ?? null) !== null) {
                 $baselineProblems[$row['url']] = true;
             }
@@ -543,10 +548,12 @@ function bo_finish(array $results, string $reportFile, string $baseUrl, bool $tr
     }
     foreach ($results as &$row) {
         $row['inBaseline'] = $row['problem'] !== null && isset($baselineProblems[$row['url']]);
+        $row['newTableNotFound'] = $compared && $row['kind'] === 'table' && $row['status'] === 404 && !isset($baselineUrls[$row['url']]);
     }
     unset($row);
 
-    $problems = array_values(array_filter($results, static fn(array $r): bool => $r['problem'] !== null));
+    $problems = array_values(array_filter($results, static fn(array $r): bool => $r['problem'] !== null && !$r['newTableNotFound']));
+    $newTablesNotFound = array_values(array_column(array_filter($results, static fn(array $r): bool => $r['newTableNotFound']), 'url'));
     $pages = count(array_filter($results, static fn(array $r): bool => $r['kind'] === 'page'));
     file_put_contents($reportFile, json_encode([
         'createdAt' => date('c'),
@@ -556,6 +563,7 @@ function bo_finish(array $results, string $reportFile, string $baseUrl, bool $tr
         'tables' => count($results) - $pages,
         'truncated' => $truncated,
         'problems' => count($problems),
+        'newTableEndpointsNotFound' => $newTablesNotFound,
         'results' => $results,
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
 
@@ -566,7 +574,10 @@ function bo_finish(array $results, string $reportFile, string $baseUrl, bool $tr
     spryker_upgrade_print_summary(
         sprintf('backoffice-smoke (%d page(s), %d table endpoint(s) requested on %s)', $pages, count($results) - $pages, $baseUrl),
         $problems !== [],
-        ['failing pages' => $counts['page'], 'failing table endpoints' => $counts['table']],
+        array_merge(
+            ['failing pages' => $counts['page'], 'failing table endpoints' => $counts['table']],
+            $newTablesNotFound === [] ? [] : ['new table endpoints with HTTP 404 (not counted)' => count($newTablesNotFound)]
+        ),
         array_map(
             static fn (array $problem): array => spryker_upgrade_finding(
                 sprintf('[%s %d]', $problem['kind'], $problem['status']),
@@ -578,7 +589,13 @@ function bo_finish(array $results, string $reportFile, string $baseUrl, bool $tr
         $reportFile,
         $root,
         $limit,
-        $truncated ? ['NOTE: stopped at --max; raise it to cover the remaining pages.'] : []
+        array_merge(
+            $truncated ? ['NOTE: stopped at --max; raise it to cover the remaining pages.'] : [],
+            $newTablesNotFound === [] ? [] : array_merge(
+                ['NOTE: table endpoints not in the baseline answered HTTP 404; a new table often needs a route parameter that the page script adds. Open each page in a browser and check that its table loads:'],
+                array_map(static fn (string $url): string => '  ' . $url, array_slice($newTablesNotFound, 0, max($limit, 1)))
+            )
+        )
     );
 
     return $problems === [] ? 0 : 1;

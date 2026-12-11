@@ -20,6 +20,11 @@
  * the page names. S fixes are applied without a decision; every M and L fix takes the developer's
  * decision (apply, defer, skip), recorded with --decide.
  *
+ * A fix is applied only with the page or flow check that ran and passed (--checked). When that check
+ * is blocked (no data, no user, the page not reachable), the fix is applied-unverified with the
+ * reason; --verify lists it and exits 1 until the developer accepts it (--decide <ID> --decision
+ * accept) or the fix is reverted or checked. The report lists it as not proven.
+ *
  * Default run (Phase 3 and Lane 2): when spryker-shop/shop-ui crossed 1.103.0 between the Phase 0
  * lock and the current one, whether a project template of the product-card, product-item or
  * product-list-item molecule renders ProductGroupWidget, and whether the project uses product groups
@@ -33,11 +38,11 @@
  *   php $UP/check-performance.php --scan-code                 code-pattern candidates, performance-code-scan.json
  *   php $UP/check-performance.php --init [--docs <dir>]       performance-fixes.json from the guideline index
  *   php $UP/check-performance.php --set <ID> --status <status> [--title <t>] [--detected <t>] [--size S|M|L]
- *       [--touches <a,b>] [--gain <t>] [--files <a,b>] [--reason <t>] [--evidence <t>]
+ *       [--touches <a,b>] [--gain <t>] [--files <a,b>] [--checked <page or flow>] [--reason <t>] [--evidence <t>]
  *   php $UP/check-performance.php --no-fix <page> --reason <t> --evidence <t>
  *   php $UP/check-performance.php --import <file.json>        {"<fix ID>": {...}, "<page slug>": {"status": "no-fix", ...}}
- *   php $UP/check-performance.php --decisions                 M and L fixes waiting for the developer's decision
- *   php $UP/check-performance.php --decide <ID> --decision apply|defer|skip [--reason <t>]
+ *   php $UP/check-performance.php --decisions                 fixes waiting for the developer's decision
+ *   php $UP/check-performance.php --decide <ID> --decision apply|defer|skip|accept [--reason <t>]
  *   php $UP/check-performance.php --backlog                   the deferred fixes, as report table rows
  *   php $UP/check-performance.php --unreachable --evidence <t>  docs not reachable: open pages become not-checked
  *   php $UP/check-performance.php --verify                    every page and fix accounted for
@@ -45,13 +50,15 @@
  * The writing modes hold an exclusive lock on performance-fixes.json.lock, so parallel sub-agents can
  * record at the same time.
  *
- * Fix statuses: pending (title, detected, size, touches, gain), applied (files and evidence),
- * not-applicable, not-applied and reverted (reason and evidence), deferred and skipped (set by
- * --decide only, with the developer's reason). Every status but not-applicable needs size, touches
+ * Fix statuses: pending (title, detected, size, touches, gain), applied (files, checked and
+ * evidence), applied-unverified (files, checked, reason and evidence; final with the developer's
+ * accept), not-applicable, not-applied and reverted (reason and evidence), deferred and skipped (set
+ * by --decide only, with the developer's reason). Every status but not-applicable needs size, touches
  * and gain. Page statuses: pending, derived (has fixes), no-fix and not-checked (reason and evidence).
  *
  * Exit codes. Default run: 0 no behaviour lost, 1 ProductGroupWidget rendering lost, 2 no
- * composer.lock. --verify: 0 every page and fix accounted for, 1 otherwise or no status file.
+ * composer.lock. --verify: 0 every page and fix accounted for, 1 otherwise (also an applied-unverified
+ * fix without the developer's accept) or no status file.
  * --init: 0 written, 2 no index page. --set / --no-fix / --import / --decide / --unreachable: 0
  * written, 2 rejected. --decisions / --backlog: 0. Every mode: 2 usage error.
  */
@@ -68,10 +75,11 @@ const PF_GROUP_STORAGE_TABLE = 'spy_product_abstract_group_storage';
 const PF_DOCS_HOST = 'https://docs.spryker.com';
 const PF_INDEX_PATH = 'docs/dg/dev/guidelines/performance-guidelines/performance-guidelines.md';
 const PF_STATUS_FILE = 'performance-fixes.json';
-const PF_FIX_STATUSES = ['pending', 'applied', 'not-applicable', 'not-applied', 'deferred', 'skipped', 'reverted'];
+const PF_FIX_STATUSES = ['pending', 'applied', 'applied-unverified', 'not-applicable', 'not-applied', 'deferred', 'skipped', 'reverted'];
+const PF_APPLIED_STATUSES = ['applied', 'applied-unverified'];
 const PF_SIZES = ['S', 'M', 'L'];
 const PF_DECISIONS = [
-    'apply' => ['pending', 'applied', 'not-applied', 'reverted'],
+    'apply' => ['pending', 'applied', 'applied-unverified', 'not-applied', 'reverted'],
     'defer' => ['deferred'],
     'skip' => ['skipped'],
 ];
@@ -221,7 +229,7 @@ function pf_scan_code(string $root, array $namespaces): array
             $rel = spryker_upgrade_rel($file, $root);
             $loopLines = pf_loop_body_lines($code);
             $requestLayer = preg_match('#/(Yves|Glue|Client)/#', $rel) === 1;
-            foreach (preg_split('/\R/', $code) ?: [] as $index => $text) {
+            foreach (preg_split('/\r\n|\r|\n/', $code) ?: [] as $index => $text) {
                 $lineNumber = $index + 1;
                 $patterns = PF_SCAN_ANYWHERE + (isset($loopLines[$lineNumber]) ? PF_SCAN_IN_LOOP : []) + ($requestLayer ? PF_SCAN_REQUEST_LAYERS : []);
                 foreach ($patterns as $id => $pattern) {
@@ -363,7 +371,7 @@ function pf_product_group_widget(string $root, string $stateDir, array $namespac
  */
 function pf_front_matter_title(string $markdown): ?string
 {
-    if (preg_match('/\A---\R(.*?)\R---/s', $markdown, $m) !== 1 || preg_match('/^title:\s*(.+?)\s*$/m', $m[1], $t) !== 1) {
+    if (preg_match('/\A---(?:\r\n|\r|\n)(.*?)(?:\r\n|\r|\n)---/s', $markdown, $m) !== 1 || preg_match('/^title:\s*(.+?)\s*$/m', $m[1], $t) !== 1) {
         return null;
     }
     $title = trim($t[1], " \t\"'");
@@ -644,9 +652,12 @@ function pf_fix_problems(array $fix, bool $final): array
         $problems[] = "status '$status' does not follow the developer decision '$decision'";
     } elseif (in_array($status, ['deferred', 'skipped'], true) && $decision === '') {
         $problems[] = "$status without the developer decision (--decide)";
-    } elseif (in_array($size, ['M', 'L'], true) && $decision === '' && ($final || in_array($status, ['applied', 'reverted'], true))
+    } elseif (in_array($size, ['M', 'L'], true) && $decision === '' && ($final || in_array($status, [...PF_APPLIED_STATUSES, 'reverted'], true))
         && !in_array($status, ['not-applicable', 'not-applied'], true)) {
         $problems[] = "$size fix without the developer decision (--decide)";
+    }
+    if ($filled('accepted') && $status !== 'applied-unverified') {
+        $problems[] = "status '$status' takes no accept (the accept is for an applied-unverified fix)";
     }
     if ($status === 'pending') {
         if ($final) {
@@ -655,8 +666,22 @@ function pf_fix_problems(array $fix, bool $final): array
 
         return $problems;
     }
-    if ($status === 'applied' && pf_list($fix['files'] ?? []) === []) {
-        $problems[] = 'applied without the files it touched';
+    if (in_array($status, PF_APPLIED_STATUSES, true) && pf_list($fix['files'] ?? []) === []) {
+        $problems[] = "$status without the files it touched";
+    }
+    if ($status === 'applied' && !$filled('checked')) {
+        $problems[] = 'applied without the page or flow check that ran and passed (--checked); a blocked check is applied-unverified';
+    }
+    if ($status === 'applied-unverified' && !$filled('checked')) {
+        $problems[] = 'applied-unverified without the page or flow whose check was blocked (--checked)';
+    }
+    if ($final && $status === 'applied-unverified' && !$filled('accepted')) {
+        $problems[] = sprintf(
+            "applied-unverified (%s: %s) without the developer's decision: --decide %s --decision accept --reason <t>, or revert the fix",
+            trim((string)($fix['checked'] ?? '')),
+            trim((string)($fix['reason'] ?? '')),
+            $fix['id'] ?? ''
+        );
     }
     if ($status !== 'applied' && !$filled('reason')) {
         $problems[] = "$status without a reason";
@@ -779,8 +804,8 @@ function pf_apply_entries(array &$data, array $inputs): array
         }
         $old = $index === null ? [] : $page['fixes'][$index];
         $status = trim((string)($input['status'] ?? ''));
-        if (array_key_exists('decision', $input) || in_array($status, ['deferred', 'skipped'], true)) {
-            $rejections[] = "$key: the developer's decision and the statuses deferred and skipped are recorded with --decide";
+        if (array_key_exists('decision', $input) || array_key_exists('accepted', $input) || in_array($status, ['deferred', 'skipped'], true)) {
+            $rejections[] = "$key: the developer's decision, the accept and the statuses deferred and skipped are recorded with --decide";
         }
         $kept = static fn(string $field): string => trim((string)($input[$field] ?? '')) !== '' ? trim((string)$input[$field]) : (string)($old[$field] ?? '');
         $touches = pf_list($input['touches'] ?? []);
@@ -794,6 +819,7 @@ function pf_apply_entries(array &$data, array $inputs): array
             'decision' => (string)($old['decision'] ?? ''),
             'status' => $status,
             'files' => pf_list($input['files'] ?? []),
+            'checked' => trim((string)($input['checked'] ?? '')),
             'reason' => trim((string)($input['reason'] ?? '')),
             'evidence' => trim((string)($input['evidence'] ?? '')),
         ];
@@ -820,6 +846,8 @@ function pf_apply_entries(array &$data, array $inputs): array
 /**
  * --decide: records the developer's decision on an M or L fix. apply keeps it pending for the
  * apply-verify-revert procedure; defer and skip set deferred or skipped with the developer's reason.
+ * accept, on a fix of any size that is applied-unverified, keeps it applied without the check, with
+ * the developer's reason.
  *
  * @param array<string, mixed> $data
  *
@@ -827,8 +855,8 @@ function pf_apply_entries(array &$data, array $inputs): array
  */
 function pf_decide(array &$data, string $id, string $decision, string $reason): array
 {
-    if (!isset(PF_DECISION_STATUS[$decision])) {
-        return ["$id: --decision is apply, defer or skip"];
+    if (!isset(PF_DECISION_STATUS[$decision]) && $decision !== 'accept') {
+        return ["$id: --decision is apply, defer, skip or accept"];
     }
     foreach ((array)$data['pages'] as $slug => $page) {
         foreach ((array)($page['fixes'] ?? []) as $i => $fix) {
@@ -838,6 +866,20 @@ function pf_decide(array &$data, string $id, string $decision, string $reason): 
             $size = (string)($fix['size'] ?? '');
             $status = (string)($fix['status'] ?? '');
             $problems = [];
+            if ($decision === 'accept') {
+                if ($status !== 'applied-unverified') {
+                    $problems[] = "status '$status': accept is the decision on an applied-unverified fix";
+                }
+                if (trim($reason) === '') {
+                    $problems[] = "accept needs --reason (the developer's reason to keep the fix without the check)";
+                }
+                if ($problems !== []) {
+                    return array_map(static fn(string $p): string => "$id: $p", $problems);
+                }
+                $data['pages'][$slug]['fixes'][$i]['accepted'] = trim($reason);
+
+                return [];
+            }
             if (!in_array($size, ['M', 'L'], true)) {
                 $problems[] = $size === 'S' ? 'an S fix is applied without a decision' : 'no size recorded: --set the size first';
             }
@@ -884,6 +926,25 @@ function pf_open_decisions(array $data): array
     }
 
     return $open;
+}
+
+/**
+ * The applied-unverified fixes; with $open only those without the developer's accept.
+ *
+ * @param array<string, mixed> $data
+ *
+ * @return list<array<string, mixed>>
+ */
+function pf_unverified(array $data, bool $open): array
+{
+    $fixes = [];
+    foreach (pf_all_fixes($data) as [, $fix]) {
+        if (($fix['status'] ?? '') === 'applied-unverified' && (!$open || trim((string)($fix['accepted'] ?? '')) === '')) {
+            $fixes[] = $fix;
+        }
+    }
+
+    return $fixes;
 }
 
 /**
@@ -1094,9 +1155,9 @@ function pf_usage(): string
 {
     return "Usage: php check-performance.php [--before-lock <file>] | --scan-code | --init [--docs <dir>] | --verify\n"
         . "       | --set <ID> --status <status> [--title <t>] [--detected <t>] [--size S|M|L] [--touches <a,b>] [--gain <t>]\n"
-        . "         [--files <a,b>] [--reason <t>] [--evidence <t>]\n"
+        . "         [--files <a,b>] [--checked <page or flow>] [--reason <t>] [--evidence <t>]\n"
         . "       | --no-fix <page> --reason <t> --evidence <t> | --import <file.json> | --unreachable --evidence <t>\n"
-        . "       | --decisions | --decide <ID> --decision apply|defer|skip [--reason <t>] | --backlog\n";
+        . "       | --decisions | --decide <ID> --decision apply|defer|skip|accept [--reason <t>] | --backlog\n";
 }
 
 function pf_main(array $argv): int
@@ -1105,7 +1166,7 @@ function pf_main(array $argv): int
     $arguments = array_slice($argv, 1);
     $mode = 'detect';
     $options = [];
-    $valued = ['--before-lock', '--docs', '--set', '--status', '--title', '--detected', '--size', '--touches', '--gain', '--files', '--reason', '--evidence', '--import', '--no-fix', '--decide', '--decision'];
+    $valued = ['--before-lock', '--docs', '--set', '--status', '--title', '--detected', '--size', '--touches', '--gain', '--files', '--checked', '--reason', '--evidence', '--import', '--no-fix', '--decide', '--decision'];
     $modes = [
         '--scan-code' => 'scan', '--init' => 'init', '--verify' => 'verify', '--set' => 'set', '--import' => 'import', '--no-fix' => 'no-fix',
         '--unreachable' => 'unreachable', '--decide' => 'decide', '--decisions' => 'decisions', '--backlog' => 'backlog',
@@ -1211,6 +1272,22 @@ function pf_main(array $argv): int
         $result = pf_verify($data);
         $format = static fn(array $counts): string => $counts === [] ? 'none' : implode(', ', array_map(static fn(string $s, int $n): string => "$n $s", array_keys($counts), $counts));
         fwrite(STDOUT, sprintf("%d pages: %s\n%d fixes: %s\n", count($data['pages']), $format($result['pages']), array_sum($result['fixes']), $format($result['fixes'])));
+        $unverified = pf_unverified($data, false);
+        if ($unverified !== []) {
+            fwrite(STDOUT, "Applied without a passed check (the report lists each in section 12 as not proven):\n");
+        }
+        foreach ($unverified as $fix) {
+            fwrite(STDOUT, sprintf(
+                "  UNVERIFIED %s: %s — %s%s\n    - not-proven: %s — performance fix applied, %s not checked: %s\n",
+                $fix['id'] ?? '',
+                $fix['checked'] ?? '',
+                $fix['reason'] ?? '',
+                trim((string)($fix['accepted'] ?? '')) === '' ? '' : " (accepted: {$fix['accepted']})",
+                $fix['id'] ?? '',
+                $fix['checked'] ?? '',
+                $fix['reason'] ?? ''
+            ));
+        }
         foreach ($result['problems'] as $problem) {
             fwrite(STDOUT, "  OPEN $problem\n");
         }
@@ -1223,7 +1300,8 @@ function pf_main(array $argv): int
         fwrite(STDOUT, $unreachable !== ''
             ? "OK, NOT RUN: the guideline docs were unreachable ($unreachable). The report states that Phase 6.2 did not run for the not-checked pages.\n"
             : "OK: every page has fixes or a no-fix reason; every fix has a final status, its files or reason, and evidence;\n"
-                . "every applicable fix a size; every M and L fix the developer's decision.\n");
+                . "every applied fix a passed page or flow check or the developer's accept; every applicable fix a size;\n"
+                . "every M and L fix the developer's decision.\n");
 
         return 0;
     }
@@ -1257,6 +1335,13 @@ function pf_main(array $argv): int
                 $fix['gain'] ?? ''
             ));
         }
+        $unverified = pf_unverified($data, true);
+        if ($unverified !== []) {
+            fwrite(STDOUT, count($unverified) . " applied fixes without a passed check wait for the developer's decision (accept / revert / give the data and check):\n");
+        }
+        foreach ($unverified as $fix) {
+            fwrite(STDOUT, sprintf("  %s [%s] %s\n      not checked: %s — %s\n", $fix['id'], $fix['size'] ?? '', $fix['title'] ?? '', $fix['checked'] ?? '', $fix['reason'] ?? ''));
+        }
 
         return 0;
     }
@@ -1289,6 +1374,7 @@ function pf_main(array $argv): int
             'touches' => $options['--touches'] ?? '',
             'gain' => $options['--gain'] ?? '',
             'files' => $options['--files'] ?? '',
+            'checked' => $options['--checked'] ?? '',
             'reason' => $options['--reason'] ?? '',
             'evidence' => $options['--evidence'] ?? '',
         ]];

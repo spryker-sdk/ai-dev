@@ -931,6 +931,8 @@ function validate_preflight_invariants(array $entries, string $baseDir, array $l
     $priceNonInteger = [];
     $embeddedMissing = [];
     $undeclaredStore = [];
+    $countryMismatch = [];
+    $countryUnknown = [];
     $lineEndings = [];
     $discountShipmentByName = [];
     $categoryParents = [];
@@ -1106,6 +1108,14 @@ function validate_preflight_invariants(array $entries, string $baseDir, array $l
                     $undeclaredStore[] = ['file' => $entry['file'], 'column' => $col, 'values' => array_keys($unknown), 'rows' => array_sum($unknown)];
                 }
             }
+            if ($entity !== 'store' && $base !== 'store.csv') {
+                $undeclaredStore = array_merge($undeclaredStore, validate_json_store_refs($entry['file'], $data, $stores));
+            }
+        }
+        if (!$isVendor) {
+            $pairs = validate_country_pairs($entry['file'], $data);
+            $countryMismatch = array_merge($countryMismatch, $pairs['mismatch']);
+            $countryUnknown = array_merge($countryUnknown, $pairs['unknown']);
         }
         if (!$isVendor && $templates !== [] && ($entity === 'category' || $base === 'category.csv') && in_array('template_name', $data['header'], true)) {
             $seen = [];
@@ -1263,6 +1273,8 @@ function validate_preflight_invariants(array $entries, string $baseDir, array $l
         'priceNonInteger' => $priceNonInteger,
         'embeddedPathsMissing' => $embeddedMissing,
         'undeclaredStore' => $undeclaredStore,
+        'countryCodeMismatch' => $countryMismatch,
+        'countryCodeUnknown' => $countryUnknown,
         'lineEndings' => $lineEndings,
         'discountShipmentByName' => $discountShipmentByName,
         'categoryStoreIncomplete' => $categoryStoreIncomplete,
@@ -1273,7 +1285,167 @@ function validate_preflight_invariants(array $entries, string $baseDir, array $l
 function validate_preflight_groups(): array
 {
     return ['unreadableSources', 'urlDuplicates', 'searchableBlanks', 'priceMissing', 'foreignLocaleColumns', 'foreignLocaleRows', 'shapeWarnings', 'orderViolations',
-        'headerOnlySources', 'glossaryMultiLocale', 'duplicateEntitySources', 'storeDirMismatch', 'searchAttributeOverlap', 'categoryTemplateUnknown', 'rootCategoryNotInMenu', 'approvalStatusMissing', 'priceNonInteger', 'embeddedPathsMissing', 'undeclaredStore', 'lineEndings', 'discountShipmentByName', 'categoryStoreIncomplete'];
+        'headerOnlySources', 'glossaryMultiLocale', 'duplicateEntitySources', 'storeDirMismatch', 'searchAttributeOverlap', 'categoryTemplateUnknown', 'rootCategoryNotInMenu', 'approvalStatusMissing', 'priceNonInteger', 'embeddedPathsMissing', 'undeclaredStore', 'countryCodeMismatch', 'countryCodeUnknown', 'lineEndings', 'discountShipmentByName', 'categoryStoreIncomplete'];
+}
+
+/**
+ * Store names inside JSON cells (a cell that is a JSON object or array): the string values of the
+ * keys `store`, `store_name`, `store_names`, `stores`, `included_store_names` and
+ * `excluded_store_names`, at any depth, that the declared stores do not hold. One finding per column.
+ *
+ * @param array{header: list<string>, rows: list<array<string,string>>} $data
+ * @param array<string,bool> $stores
+ * @return list<array<string,mixed>>
+ */
+function validate_json_store_refs(string $file, array $data, array $stores): array
+{
+    $out = [];
+    foreach ($data['header'] as $col) {
+        $unknown = [];
+        $keys = [];
+        foreach ($data['rows'] as $row) {
+            $cell = trim((string) ($row[$col] ?? ''));
+            if ($cell === '' || ($cell[0] !== '{' && $cell[0] !== '[')) {
+                continue;
+            }
+            $decoded = json_decode($cell, true);
+            if (!is_array($decoded)) {
+                continue;
+            }
+            $found = [];
+            validate_json_store_values($decoded, null, $found);
+            $rowUnknown = [];
+            foreach ($found as [$key, $value]) {
+                if (!isset($stores[$value])) {
+                    $rowUnknown[$value] = true;
+                    $keys[$key] = true;
+                }
+            }
+            foreach (array_keys($rowUnknown) as $value) {
+                $unknown[$value] = ($unknown[$value] ?? 0) + 1;
+            }
+        }
+        if ($unknown !== []) {
+            ksort($unknown);
+            ksort($keys);
+            $out[] = ['file' => $file, 'column' => $col, 'jsonKeys' => array_map('strval', array_keys($keys)), 'values' => array_map('strval', array_keys($unknown)), 'rows' => array_sum($unknown)];
+        }
+    }
+
+    return $out;
+}
+
+/**
+ * Collect [key, store name] pairs from a decoded JSON value. A list key (`stores`, `*_store_names`)
+ * may hold a comma list or an array of strings.
+ *
+ * @param list<array{0:string,1:string}> $found
+ */
+function validate_json_store_values(mixed $node, ?string $key, array &$found): void
+{
+    $storeKeys = ['store' => false, 'store_name' => false, 'store_names' => true, 'stores' => true, 'included_store_names' => true, 'excluded_store_names' => true];
+    if (is_array($node)) {
+        foreach ($node as $k => $child) {
+            // An array item keeps its parent key ("stores": ["DE"]); an object key replaces it.
+            validate_json_store_values($child, is_int($k) ? $key : (isset($storeKeys[$k]) ? $k : null), $found);
+        }
+
+        return;
+    }
+    if ($key === null || !is_string($node)) {
+        return;
+    }
+    foreach ($storeKeys[$key] ? explode(',', $node) : [$node] as $value) {
+        $value = trim($value);
+        if ($value !== '') {
+            $found[] = [$key, $value];
+        }
+    }
+}
+
+/**
+ * ISO 3166-1 alpha-2 → alpha-3, the set the Spryker country installer writes (CLDR code mappings).
+ *
+ * @return array<string,string>
+ */
+function validate_iso_country_codes(): array
+{
+    static $map = null;
+    if ($map === null) {
+        $map = [];
+        $table = 'ACASC ADAND AEARE AFAFG AGATG AIAIA ALALB AMARM ANANT AOAGO AQATA ARARG ASASM ATAUT AUAUS AWABW AXALA AZAZE BABIH BBBRB '
+            . 'BDBGD BEBEL BFBFA BGBGR BHBHR BIBDI BJBEN BLBLM BMBMU BNBRN BOBOL BQBES BRBRA BSBHS BTBTN BVBVT BWBWA BYBLR BZBLZ CACAN '
+            . 'CCCCK CDCOD CFCAF CGCOG CHCHE CICIV CKCOK CLCHL CMCMR CNCHN COCOL CPCPT CRCRI CUCUB CVCPV CWCUW CXCXR CYCYP CZCZE DEDEU '
+            . 'DGDGA DJDJI DKDNK DMDMA DODOM DZDZA ECECU EEEST EGEGY EHESH ERERI ESESP ETETH EUQUU FIFIN FJFJI FKFLK FMFSM FOFRO FRFRA '
+            . 'GAGAB GBGBR GDGRD GEGEO GFGUF GGGGY GHGHA GIGIB GLGRL GMGMB GNGIN GPGLP GQGNQ GRGRC GSSGS GTGTM GUGUM GWGNB GYGUY HKHKG '
+            . 'HMHMD HNHND HRHRV HTHTI HUHUN IDIDN IEIRL ILISR IMIMN ININD IOIOT IQIRQ IRIRN ISISL ITITA JEJEY JMJAM JOJOR JPJPN KEKEN '
+            . 'KGKGZ KHKHM KIKIR KMCOM KNKNA KPPRK KRKOR KWKWT KYCYM KZKAZ LALAO LBLBN LCLCA LILIE LKLKA LRLBR LSLSO LTLTU LULUX LVLVA '
+            . 'LYLBY MAMAR MCMCO MDMDA MEMNE MFMAF MGMDG MHMHL MKMKD MLMLI MMMMR MNMNG MOMAC MPMNP MQMTQ MRMRT MSMSR MTMLT MUMUS MVMDV '
+            . 'MWMWI MXMEX MYMYS MZMOZ NANAM NCNCL NENER NFNFK NGNGA NINIC NLNLD NONOR NPNPL NRNRU NUNIU NZNZL OMOMN PAPAN PEPER PFPYF '
+            . 'PGPNG PHPHL PKPAK PLPOL PMSPM PNPCN PRPRI PSPSE PTPRT PWPLW PYPRY QAQAT QOQOO REREU ROROU RSSRB RURUS RWRWA SASAU SBSLB '
+            . 'SCSYC SDSDN SESWE SGSGP SHSHN SISVN SJSJM SKSVK SLSLE SMSMR SNSEN SOSOM SRSUR SSSSD STSTP SVSLV SXSXM SYSYR SZSWZ TATAA '
+            . 'TCTCA TDTCD TFATF TGTGO THTHA TJTJK TKTKL TLTLS TMTKM TNTUN TOTON TRTUR TTTTO TVTUV TWTWN TZTZA UAUKR UGUGA UMUMI USUSA '
+            . 'UYURY UZUZB VAVAT VCVCT VEVEN VGVGB VIVIR VNVNM VUVUT WFWLF WSWSM XKXKK YEYEM YTMYT ZAZAF ZMZMB ZWZWE ZZZZZ';
+        foreach (explode(' ', $table) as $pair) {
+            $map[substr($pair, 0, 2)] = substr($pair, 2);
+        }
+    }
+
+    return $map;
+}
+
+/**
+ * iso2/iso3 column pairs in one file (`*iso2*` with the same name using `iso3`, for example
+ * `country_iso2_code`/`country_iso3_code`): a row whose two codes name different countries
+ * (`mismatch`), and a code the country table does not hold (`unknown`). Case is ignored.
+ *
+ * @param array{header: list<string>, rows: list<array<string,string>>} $data
+ * @return array{mismatch: list<array<string,mixed>>, unknown: list<array<string,mixed>>}
+ */
+function validate_country_pairs(string $file, array $data): array
+{
+    $codes = validate_iso_country_codes();
+    $alpha3 = array_flip($codes);
+    $mismatch = [];
+    $unknown = [];
+    foreach ($data['header'] as $col2) {
+        if (stripos($col2, 'iso2') === false) {
+            continue;
+        }
+        $col3 = (string) preg_replace('/iso2/i', 'iso3', $col2);
+        if (!in_array($col3, $data['header'], true)) {
+            continue;
+        }
+        $pairs = [];
+        $bad = [$col2 => [], $col3 => []];
+        foreach ($data['rows'] as $row) {
+            $a2 = trim((string) ($row[$col2] ?? ''));
+            $a3 = trim((string) ($row[$col3] ?? ''));
+            $known2 = $a2 !== '' && isset($codes[strtoupper($a2)]);
+            $known3 = $a3 !== '' && isset($alpha3[strtoupper($a3)]);
+            if ($a2 !== '' && !$known2) {
+                $bad[$col2][$a2] = ($bad[$col2][$a2] ?? 0) + 1;
+            }
+            if ($a3 !== '' && !$known3) {
+                $bad[$col3][$a3] = ($bad[$col3][$a3] ?? 0) + 1;
+            }
+            if ($known2 && $known3 && $codes[strtoupper($a2)] !== strtoupper($a3)) {
+                $sig = strtoupper($a2) . '|' . strtoupper($a3);
+                $pairs[$sig] ??= ['file' => $file, 'columns' => [$col2, $col3], 'iso2' => $a2, 'iso3' => $a3, 'expectedIso3' => $codes[strtoupper($a2)], 'rows' => 0];
+                $pairs[$sig]['rows']++;
+            }
+        }
+        foreach ($pairs as $finding) {
+            $mismatch[] = $finding;
+        }
+        foreach ($bad as $col => $values) {
+            foreach ($values as $value => $n) {
+                $unknown[] = ['file' => $file, 'column' => $col, 'value' => (string) $value, 'rows' => $n];
+            }
+        }
+    }
+
+    return ['mismatch' => $mismatch, 'unknown' => $unknown];
 }
 
 /** A source under `vendor/` is package-owned data: checked for store references only. */
@@ -1299,7 +1471,7 @@ function validate_relative_path(string $file, string $baseDir): string
 
 /**
  * `data/import/...` paths embedded in CSV cell values (workflow.csv `definition`, SSP file
- * assets).
+ * assets), and file names with a known extension that contain `/` or sit in a `path`/`*_path` column.
  *
  * @param array{header: list<string>, rows: list<array<string,string>>} $data
  * @return array<string, list<string>> column → unique paths
@@ -1320,7 +1492,10 @@ function validate_embedded_paths(array $data): array
                 continue;
             }
             $trim = trim($cell);
-            if (preg_match('~^[A-Za-z0-9_][A-Za-z0-9_./ -]*\.(pdf|xml|json|csv|docx?|xlsx?|zip)$~i', $trim) === 1 && !str_starts_with($trim, 'http')) {
+            // A bare name (no `/`) is a path only in a path column: a glossary key such as
+            // `sales_invoice.order_documents.pdf` or a `file_name` label is not a file reference.
+            $pathCandidate = str_contains($trim, '/') || preg_match('~(^|[._])path$~i', (string) $column) === 1;
+            if ($pathCandidate && preg_match('~^[A-Za-z0-9_][A-Za-z0-9_./ -]*\.(pdf|xml|json|csv|docx?|xlsx?|zip)$~i', $trim) === 1 && !str_starts_with($trim, 'http')) {
                 $out[$column][$trim] = true;
             }
         }
@@ -2931,8 +3106,14 @@ function validate_locale_coverage(string $ymlPath, string $baseDir, array $local
  */
 function validate_translation_skip_base(string $base): bool
 {
+    if (preg_match('/(^|[._-])link[_-]?(?:text|title|label)$/i', $base) === 1) {
+        return false; // a link label is display text
+    }
+    if (preg_match('/(^|\.)is_[a-z_]+$/i', $base) === 1) {
+        return true; // a boolean flag such as is_searchable.<locale>
+    }
     $skip = [
-        'url', 'urls', 'image', 'images', 'imageurl', 'image_url', 'click_url', 'sku', 'skus',
+        'url', 'urls', 'image', 'images', 'imageurl', 'image_url', 'click_url', 'link', 'links', 'sku', 'skus',
         'key', 'keys', 'code', 'codes', 'reference', 'references', 'price', 'prices',
         'css', 'class', 'path', 'template', 'slug', 'id', 'uuid', 'type',
     ];
@@ -3783,7 +3964,7 @@ function validate_boot_log_signatures(): array
             'port is already allocated' => '/port is already allocated|address already in use/i',
             'composer authentication or rate limit' => '/could not authenticate against github\.com|api rate limit exceeded/i',
             'no space left on device' => '/no space left on device/i',
-            'out of memory (exit 137)' => '/\bcode 137\b|oomkilled/i',
+            'out of memory (exit 137)' => '/\bcode:?\s*137\b|oomkilled/i',
             'no TTY for the wrapped command' => '/tcgetattr\/ioctl|operation not supported on socket|the input device is not a tty|failed to get console/i',
             'Docker daemon not reachable' => '/cannot connect to the docker daemon/i',
         ],
@@ -3793,6 +3974,8 @@ function validate_boot_log_signatures(): array
             'Aborted' => '/\baborted\b/i',
             'SQLSTATE' => '/sqlstate\[/i',
             'Fatal error' => '/\bfatal error\b/i',
+            'Parse error' => '/\bparse error\b/i',
+            'non-zero exit code' => '/\bexit code:?\s*[1-9]/i',
             'Could not find' => '/could not find/i',
             'Product with SKU … not found' => '/product with sku .* not found/i',
             'not found in permanent storage' => '/not found in permanent storage/i',
@@ -3808,10 +3991,11 @@ function validate_boot_log_signatures(): array
 }
 
 /**
- * `boot-log` — the verdict of a `docker/sdk up` or `reset` log: green, project failure or
- * environment limit, with the lines that decided it.
+ * `boot-log` — the verdict of a `docker/sdk up` or `reset` log: green, project failure,
+ * environment limit or incomplete, with the lines that decided it. `tail` holds the last 15
+ * cleaned lines for `incomplete` (no line decided it), else it is empty.
  *
- * @return array{verdict: string, reason: string, demodata: string, importStatus: ?string, lines: int, findings: list<array{line: int, kind: string, signature: string, text: string}>}
+ * @return array{verdict: string, reason: string, demodata: string, importStatus: ?string, lines: int, findings: list<array{line: int, kind: string, signature: string, text: string}>, tail: list<array{line: int, text: string}>}
  */
 function validate_boot_log(string $path, bool $demodataLoaded): array
 {
@@ -3849,13 +4033,19 @@ function validate_boot_log(string $path, bool $demodataLoaded): array
         $failures !== [] => ['project failure', 'a failure signature: ' . implode(', ', array_unique(array_column($failures, 'signature')))],
         $demodata === 'ran' && $importStatus === 'Successful' => ['green', 'Overall Import status: Successful, the demo data section ran, no failure signature'],
         $demodata === 'ran' && $state['importFinished'] > 0 && $state['finished'] > 0 => ['green', 'compact log format: the demo data import command finished, the install finished, no failure signature'],
-        $demodata === 'ran' => ['environment limit', 'the demo data section started and the log ends without an Overall Import status: the run stopped, or still runs'],
+        $demodata === 'ran' => ['incomplete', 'the demo data section started and the log ends without an Overall Import status: the run stopped, or still runs — read the tail'],
         $demodata === 'skipped ([LOADED])' && $demodataLoaded && $state['finished'] > 0 => ['green', 'the demo data section was skipped ([LOADED]) on a database that --demodata-loaded declares complete, and the install finished'],
         $demodata === 'skipped ([LOADED])' => ['project failure', 'the demo data section was skipped ([LOADED]): after a partial or aborted boot the database holds no complete import — re-initialize (clean-data) and boot again'],
-        default => ['environment limit', 'the log ends before the demo data section: the run stopped, or still runs'],
+        default => ['incomplete', 'the log ends before the demo data section: the run stopped, or still runs — read the tail'],
     };
+    $tail = [];
+    if ($verdict === 'incomplete') {
+        foreach (array_slice($lines, -15) as $line) {
+            $tail[] = ['line' => $line['line'], 'text' => mb_strimwidth(trim($line['text']), 0, 200, '…')];
+        }
+    }
 
-    return ['verdict' => $verdict, 'reason' => $reason, 'demodata' => $demodata, 'importStatus' => $importStatus, 'lines' => count($lines), 'findings' => $found];
+    return ['verdict' => $verdict, 'reason' => $reason, 'demodata' => $demodata, 'importStatus' => $importStatus, 'lines' => count($lines), 'findings' => $found, 'tail' => $tail];
 }
 
 /**
@@ -3881,10 +4071,11 @@ function validate_boot_log_pitfalls(string $path, int $cap): ?array
 }
 
 /**
- * boot-log report: the validate.php envelope plus the verdict. Exit 0 green, 2 project failure or
- * environment limit (the `verdict` field tells them apart), 2 with `errors` when the log is missing.
+ * boot-log report: the validate.php envelope plus the verdict. Exit 0 green, 2 project failure,
+ * environment limit or incomplete (the `verdict` field tells them apart), 2 with `errors` when the
+ * log is missing.
  *
- * @param array{verdict: string, reason: string, demodata: string, importStatus: ?string, lines: int, findings: list<array<string, mixed>>} $result
+ * @param array{verdict: string, reason: string, demodata: string, importStatus: ?string, lines: int, findings: list<array<string, mixed>>, tail: list<array<string, mixed>>} $result
  * @param array{count: int, entries: list<array<string, mixed>>}|null $pitfalls
  */
 function validate_report_boot_log(string $path, array $result, ?array $pitfalls, int $cap): int
@@ -3903,6 +4094,7 @@ function validate_report_boot_log(string $path, array $result, ?array $pitfalls,
         'importStatus' => $result['importStatus'],
         'findingCount' => count($result['findings']),
         'findings' => $cap === 0 ? $result['findings'] : array_slice($result['findings'], 0, $cap),
+        'tail' => $result['tail'],
         'pitfallCount' => $pitfalls['count'] ?? null,
         'pitfalls' => $pitfalls['entries'] ?? 'not available: project-starter-wizard/scripts/pitfalls.php is not installed',
         'errors' => [],
@@ -3929,6 +4121,9 @@ function validate_cli(array $argv): int
     }
     $opts = validate_parse_opts(array_slice($argv, 2));
     validate_quiet(isset($opts['quiet']));
+    if ($opts['_unknown'] !== []) {
+        return validate_report(2, $check, [], ['unknown option ' . implode(', ', $opts['_unknown']), "Run `validate.php --help {$check}` for the options of the check."]);
+    }
 
     try {
         switch ($check) {
@@ -4108,12 +4303,27 @@ function validate_cli(array $argv): int
             case 'inventory':
                 $file = $opts['_pos'][0] ?? '';
                 $base = $opts['base'] ?? '.';
+                if ($file === '' && is_string($opts['classify'] ?? null) && preg_match('/\.ya?ml$/i', $opts['classify']) === 1) {
+                    // `inventory --classify <manifest>`: the value is the manifest, the evidence file is the default.
+                    $file = $opts['classify'];
+                    $opts['classify'] = '';
+                }
                 if ($file === '') {
                     $found = validate_discover_manifests($base);
                     $file = $found[0] ?? '';
                 }
                 if ($file === '') {
                     return validate_report(2, 'inventory', [], ['usage: validate.php inventory [<import-config.yml>] [--base dir] [--plain]  (every manifest source with entity, row count and a text sample — classify each project / generic-plumbing / demo-leftover before `done`)']);
+                }
+
+                if (isset($opts['classify'])) {
+                    $evidence = (string) ($opts['classify'] !== '' ? $opts['classify'] : '.ai-dev/evidence/project-data.md');
+                    if (!is_file($evidence)) {
+                        return validate_report(2, 'inventory', [], ["inventory --classify: cannot read {$evidence}"]);
+                    }
+                    $inv = validate_inventory($file, $base);
+
+                    return validate_report_check('inventory', validate_inventory_classes($inv, (string) file_get_contents($evidence)), ['classify' => $evidence, 'sourceCount' => count($inv)], true);
                 }
 
                 return validate_report_inventory(validate_inventory($file, $base), isset($opts['plain']));
@@ -4203,6 +4413,13 @@ function validate_cli(array $argv): int
                     return validate_report(2, 'translation-coverage', [], ['translation-coverage: no CSV found (give a manifest, a directory or CSV paths)']);
                 }
                 $tc = validate_translation_coverage($files, (string) $from, (string) $to);
+                $preserve = isset($opts['preserve']) && is_file((string) $opts['preserve']) ? array_values(array_filter(array_map('trim', file((string) $opts['preserve']) ?: []), static fn (string $v): bool => $v !== '')) : [];
+                $gd = validate_glossary_diff($files, (string) $from, (string) $to, $preserve);
+                $tc['findings'] = array_merge($tc['findings'], $gd['findings']);
+                $tc['columnsCompared'] += $gd['compared'];
+                if ($tc['columnsCompared'] === 0) {
+                    return validate_report(2, 'translation-coverage', [], ['translation-coverage: columnsCompared is 0, nothing was compared (no <base>.<from>/<base>.<to> column pair and no glossary.<from>.csv/glossary.<to>.csv pair among the files). This is not a pass.']);
+                }
 
                 return validate_report_check('translation-coverage', $tc['findings'], ['from' => $from, 'to' => $to, 'filesChecked' => $tc['filesChecked'], 'columnsCompared' => $tc['columnsCompared']], false);
 
@@ -4335,6 +4552,104 @@ function validate_cli(array $argv): int
 
                 return validate_report_known_set(validate_known_set($manifest, $map, $skills, $base));
 
+            case 'translation-targets':
+            case 'locale-paths':
+            case 'translation-done':
+            case 'banner-locale-set':
+                $base = $opts['base'] ?? '.';
+                $locale = (string) ($opts['locale'] ?? '');
+                $needsLocale = $check !== 'banner-locale-set';
+                if ($needsLocale && $locale === '') {
+                    return validate_report(2, $check, [], ["usage: validate.php {$check} --locale <locale> [<import-config.yml>|<dir>|<csv>...] [--base dir]" . ($check === 'translation-done' ? ' [--from en_US] [--preserve <file>]' : '') . ($check === 'locale-paths' ? ' [--referents] [--store S]' : '')]);
+                }
+                $files = validate_collect_files($opts['_pos'] ?? [], $base);
+                if ($files === []) {
+                    return validate_report(2, $check, [], ["{$check}: no CSV found (give a manifest, a directory or CSV paths)"]);
+                }
+                if ($check === 'translation-targets') {
+                    $t = validate_translation_targets($files, $locale);
+
+                    return validate_report_check($check, $t['unknown'], ['locale' => $locale, 'translate' => $t['translate'], 'never' => $t['never']], false);
+                }
+                if ($check === 'banner-locale-set') {
+                    if (validate_files_of_stem($files, 'content_banner') === []) {
+                        return validate_report(2, $check, [], ['banner-locale-set: no content_banner file among the sources — nothing compared']);
+                    }
+
+                    return validate_report_check($check, validate_banner_locale_set($files), ['filesChecked' => count($files)], true);
+                }
+                if ($check === 'locale-paths') {
+                    if (isset($opts['referents'])) {
+                        $r = validate_locale_referents($files, $locale, isset($opts['store']) ? (string) $opts['store'] : null);
+
+                        return validate_report_check($check, $r['findings'], ['locale' => $locale, 'mode' => 'referents', 'manualRoutes' => $r['manualRoutes']], false);
+                    }
+
+                    return validate_report_check($check, validate_locale_paths($files, $locale), ['locale' => $locale, 'mode' => 'form'], true);
+                }
+                $preserve = isset($opts['preserve']) && is_file((string) $opts['preserve']) ? array_values(array_filter(array_map('trim', file((string) $opts['preserve']) ?: []), static fn (string $v): bool => $v !== '')) : [];
+                $tdFrom = (string) ($opts['from'] ?? 'en_US');
+                if (!validate_locale_present($files, $tdFrom)) {
+                    return validate_report(2, $check, [], ["translation-done: no source rows or columns for --from {$tdFrom} (no glossary row and no <base>.{$tdFrom} column) — nothing compared"]);
+                }
+
+                return validate_report_check($check, validate_translation_done($files, $locale, (string) ($opts['from'] ?? 'en_US'), $preserve), ['locale' => $locale, 'from' => $opts['from'] ?? 'en_US'], true);
+
+            case 'importer-hazard':
+            case 'parent-refs':
+                $base = $opts['base'] ?? '.';
+                $manifests = $opts['_pos'] ?? [];
+                if ($manifests === []) {
+                    $manifests = validate_discover_manifests($base);
+                }
+                if ($manifests === []) {
+                    return validate_report(2, $check, [], ["usage: validate.php {$check} [<import-config.yml>...] [--base dir] [--ref HEAD]" . ($check === 'parent-refs' ? ' [--all]' : '')]);
+                }
+                $ref = (string) ($opts['ref'] ?? 'HEAD');
+                if (($check === 'importer-hazard' || !isset($opts['all'])) && !validate_git_ref_exists($base, $ref)) {
+                    return validate_report(2, $check, [], ["{$check}: git cannot read the ref '{$ref}' in {$base} (no git repository, no commit, or no such ref) — nothing compared" . ($check === 'parent-refs' ? '; --all runs without git' : '')]);
+                }
+                $show = static fn (string $rel): ?string => validate_git_show($base, $ref, $rel);
+                $entries = [];
+                foreach ($manifests as $manifest) {
+                    $entries = array_merge($entries, validate_manifest_entries($manifest, $base));
+                }
+                if ($check === 'importer-hazard') {
+                    $srcs = array_map(static fn (array $e): array => ['entity' => $e['data_entity'], 'file' => $e['file']], $entries);
+
+                    return validate_report_check($check, validate_importer_hazard($srcs, $base, $show), ['ref' => $ref], false);
+                }
+                $pr = validate_parent_refs($entries, $base, $show, isset($opts['all']));
+
+                return validate_report_check($check, $pr['findings'], ['ref' => $ref, 'checked' => $pr['checked'], 'skipped' => $pr['skipped']], true);
+
+            case 'business-screens':
+                $base = rtrim((string) ($opts['base'] ?? '.'), '/');
+                if (!is_dir($base . '/src')) {
+                    return validate_report(2, $check, [], ["business-screens: {$base} has no src/ folder — not a project, nothing scanned"]);
+                }
+                $findings = [];
+                $twig = glob($base . '/src/*/Yves') ?: [];
+                $count = 0;
+                foreach ($twig as $dir) {
+                    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
+                    foreach ($it as $f) {
+                        if ($f->isFile() && strtolower($f->getExtension()) === 'twig') {
+                            $count++;
+                            $findings = array_merge($findings, validate_business_screens((string) file_get_contents($f->getPathname()), validate_relative_path($f->getPathname(), $base)));
+                        }
+                    }
+                }
+                $expander = false;
+                foreach (glob($base . '/src/*/Zed/Customer/CustomerDependencyProvider.php') ?: [] as $dp) {
+                    $expander = $expander || validate_php_registers((string) file_get_contents($dp), 'CustomerTransferCompanyUserExpanderPlugin');
+                }
+                if (!$expander) {
+                    $findings[] = ['file' => 'src/*/Zed/Customer/CustomerDependencyProvider.php', 'line' => 0, 'token' => 'CustomerTransferCompanyUserExpanderPlugin not registered'];
+                }
+
+                return validate_report_check($check, $findings, ['twigFiles' => $count, 'expanderRegistered' => $expander], false);
+
             default:
                 return validate_report(2, $check, [], validate_usage_lines());
         }
@@ -4378,11 +4693,11 @@ function validate_help(?string $check): int
 function validate_usage_lines(): array
 {
     return [
-                    'usage: validate.php <gate|inventory|sku-coverage|preflight|paths|manifest-refs|threshold-glossary|orphan-files|refs|required|unique|absent|product-refs|manifest-diff|known-set|import-order|store-coverage|locale-coverage|translation-coverage|duplicate-keys|cms-block-store|attribute-glossary|bundle-stock|tree-scope|demo-needs|boot-log> ...',
-                    'import-order [<yml>...] [--base dir]  — an action must not precede an action it depends on (GATE, gating)',
+                    'usage: validate.php <gate|inventory|sku-coverage|preflight|paths|manifest-refs|threshold-glossary|orphan-files|refs|required|unique|absent|product-refs|manifest-diff|known-set|import-order|store-coverage|locale-coverage|translation-coverage|duplicate-keys|cms-block-store|attribute-glossary|bundle-stock|tree-scope|demo-needs|boot-log|translation-targets|locale-paths|translation-done|banner-locale-set|importer-hazard|business-screens|parent-refs> ...',
+                    'import-order [<yml>...] [--base dir]  — an action must not precede an action it depends on (gating, not in gate)',
                     'store-coverage [<yml>...] [--base dir] [--stores a,b]  — a declared store with zero rows where other stores have rows (GATE, warning)',
                     'locale-coverage [<yml>...] [--base dir] [--locales a,b]  — a project locale with zero rows where other locales have rows (GATE, warning)',
-                    'translation-coverage --from <locale> --to <locale> [<yml>|<dir>|<csv>...]  — <base>.<to> cells identical to <base>.<from> (not in gate: it needs the two locales named)',
+                    'translation-coverage --from <locale> --to <locale> [--preserve <file>] [<yml>|<dir>|<csv>...]  — per-locale glossary files (glossary.<from>.csv vs glossary.<to>.csv, by key) too; exit 2 when nothing was compared; <base>.<to> cells identical to <base>.<from> (not in gate: it needs the two locales named)',
                     'duplicate-keys [<yml>...] [--base dir]  — the same primary key twice in one file; conflicting rows gate, identical repeats are reported only (GATE, gating)',
                     'cms-block-store [<yml>...] [--stores a,b]  — an active block with no cms_block_store row renders nowhere (GATE, gating)',
                     'attribute-glossary [<yml>...] [--locales a,b]  — every attribute_key needs product.attribute.<key> per locale (GATE, warning)',
@@ -4390,7 +4705,15 @@ function validate_usage_lines(): array
                     'tree-scope [<yml>...]  — every project source under ONE top-level directory below data/import/ (GATE, warning)',
                     'demo-needs [<demo-prep.md>] [<yml>...] [--base dir]  — does the data support the demo: each named product exists and has a variant in stock, categories and blocks exist and are active, a named facet has more than one value among that beat\'s own products, the persona exists, and quoted wording is present verbatim in content rows or shipment/payment method names; a value that is not a SKU/key (prose) is listed under `skipped`, never a finding (not in gate: it needs a demo needs list)',
                     'gate [<import-config.yml> ...] [--locales a,b] [--base dir] [--baseline <gate-or-preflight.json>] [--root dir]... [--strict] [--save <path>] [--quiet]  — one verdict over paths+preflight+manifest-refs+threshold-glossary+duplicate-keys+cms-block-store (gating), orphan-files (gating only with --strict) and sku-coverage+store-coverage+locale-coverage+attribute-glossary+bundle-stock+tree-scope (warnings); --save writes the report AFTER the run (the only safe way to capture a baseline — never `>`); auto-discovers the booted regions\' data/import/local/full_*.yml + the install recipe\'s --config manifests, the project locales, and .ai-dev/gate-baseline.json (else preflight-baseline.json)',
-                    'boot-log [<log>] [--limit N] [--demodata-loaded]  — the verdict of a docker/sdk up or reset log (default .ai-dev/boot.log): green, project failure or environment limit, with the matching lines and the pitfalls.md entries (not in gate: it reads a log, not the import data)',
+                    'translation-targets --locale <l> [<yml>|<dir>|<csv>...]  — each column of the files: display text to translate, key to leave alone, or unknown (listed as findings) (not in gate)',
+                    'locale-paths --locale <l> [--referents] [--store S] [<yml>|<dir>|<csv>...]  — url.<l>/click_url.<l> cells and glossary path values start with /<lang>/ (gating); --referents: the locale is in locale_store and each page.* path has a cms_page url.<l> (warning)',
+                    'translation-done --locale <l> [--from en_US] [--preserve <file>] [<yml>|<dir>|<csv>...]  — glossary, navigation_node, content_banner and cms_page carry the locale\'s label and URL columns, non-empty and not identical to the source (gating, not in gate)',
+                    'banner-locale-set [<yml>|<dir>|<csv>...]  — per content_banner row and locale, title/subtitle/click_url/image_url/alt_text are all filled or all empty (gating, not in gate)',
+                    'importer-hazard [<yml>...] [--ref HEAD] [--base dir]  — a changed template on an existing cms_block key, a block moved across slots or a deleted row, against the file at the git ref: the insert-only importers cannot apply it (warning, not in gate)',
+                    'business-screens [--base dir]  — each business widget or route in src/*/Yves twig is inside an isCompanyUser / SeeCompanyMenuPermissionPlugin guard; the company-user expander is registered (warning, not in gate)',
+                    'parent-refs [<yml>...] [--ref HEAD] [--all] [--base dir]  — generic-key relations (product-label-store -> product-label by name, stock-address -> stock, ...) for each parent file that differs from the git ref (gating, not in gate)',
+                    'inventory [<yml>] [--plain] [--classify [<evidence.md>]]  — --classify: every source has a project|generic-plumbing|demo-leftover class line in the evidence file (default .ai-dev/evidence/project-data.md) and no demo-leftover stays (gating)',
+                    'boot-log [<log>] [--limit N] [--demodata-loaded]  — the verdict of a docker/sdk up or reset log (default .ai-dev/boot.log): green, project failure, environment limit or incomplete, with the matching lines and the pitfalls.md entries (not in gate: it reads a log, not the import data)',
         'Help: --help (this list, the output format and exit codes) | --help <check> (full explanation and examples)',
     ];
 }
@@ -4448,7 +4771,8 @@ function validate_ref_from_file(array $opts): ?array
 
 /**
  * Parse opts: repeatable flags (--column, --string) collect into lists; other
- * --key value pairs are scalars; bare args collect into $opts['_pos'].
+ * --key value pairs are scalars; bare args collect into $opts['_pos']. An option
+ * that no check reads goes into $opts['_unknown'] (the CLI rejects it as a usage error).
  *
  * @param list<string> $args
  * @return array<string,mixed>
@@ -4456,8 +4780,9 @@ function validate_ref_from_file(array $opts): ?array
 function validate_parse_opts(array $args): array
 {
     $repeatable = ['column' => true, 'string' => true, 'ref-column' => true, 'keep-from' => true, 'exclude' => true, 'exclude-column' => true, 'root' => true];
-    $flags = ['quiet' => true, 'composite' => true, 'emit-map' => true, 'strict' => true, 'plain' => true, 'demodata-loaded' => true]; // valueless boolean flags
-    $opts = ['_pos' => []];
+    $flags = ['quiet' => true, 'composite' => true, 'emit-map' => true, 'strict' => true, 'plain' => true, 'demodata-loaded' => true, 'referents' => true, 'all' => true]; // valueless boolean flags
+    $scalars = array_fill_keys(['base', 'baseline', 'classify', 'from', 'in', 'keep-in', 'limit', 'list-suffix', 'locale', 'locales', 'manifest', 'map', 'needs', 'out', 'pattern', 'preserve', 'ref', 'ref-file', 'save', 'skills', 'split', 'store', 'stores', 'to'], true);
+    $opts = ['_pos' => [], '_unknown' => []];
     for ($i = 0; $i < count($args); $i++) {
         $arg = $args[$i];
         if (str_starts_with($arg, '--')) {
@@ -4466,8 +4791,10 @@ function validate_parse_opts(array $args): array
                 $opts[$key] = true;
             } elseif (isset($repeatable[$key])) {
                 $opts[$key][] = $args[++$i] ?? '';
-            } else {
+            } elseif (isset($scalars[$key])) {
                 $opts[$key] = $args[++$i] ?? '';
+            } else {
+                $opts['_unknown'][] = $arg;
             }
         } else {
             $opts['_pos'][] = $arg;
@@ -4713,7 +5040,13 @@ directory not distinguished by a store/locale token — the `<entity>.csv` + `<e
 `storeDirMismatch` (a source under a `<STORE>/` dir whose `store`/`store_name`/`included_store_names` name
 another store — the `cp -r` seeding leftover that boots a silently half-empty store), `undeclaredStore` (a
 store value not in the `store` source — a vendor config hardcoding a removed store aborts the reset after
-the project import reported Successful), `searchAttributeOverlap` (a key in both
+the project import reported Successful; a JSON cell is also read: the `store`, `store_name`, `store_names`,
+`stores`, `included_store_names` and `excluded_store_names` values at any depth, for example
+`product_configuration.csv` `availableQuantity[].condition.store_name`, reported with `jsonKeys`),
+`countryCodeMismatch` (an `*iso2*` column and the same name with `iso3` in one file whose codes in a row
+name different countries, for example `country_iso2_code` AT beside `country_iso3_code` DEU; checked
+against a built-in ISO 3166-1 table, case ignored), `countryCodeUnknown` (a code in such a column pair that
+the table does not hold — the country lookup of the importer fails), `searchAttributeOverlap` (a key in both
 `product_search_attribute_map` and `product_search_attribute` — every facet count exactly doubled),
 `categoryTemplateUnknown` (`category.csv` `template_name` not in the category-template source — every
 category then fails, then every abstract, three importers later, aborting the install),
@@ -4723,7 +5056,9 @@ silently), `priceNonInteger` (`value_gross`/`value_net`/`value_cost`/`amount`/`t
 Spryker money is minor units; a decimal renders 100x wrong), `embeddedPathsMissing` (a path inside a CSV cell
 — workflow XML, file assets — that does not exist; relative paths such as `file.csv`'s
 `common/common/files/X.pdf` are resolved against the base dir, `data/import/` and the CSV's own directory, so
-a relative asset reference is checked, never skipped), `lineEndings` (a manifest CSV containing CRLF —
+a relative asset reference is checked, never skipped; a value is a path only when it contains `/` or sits in
+a `path`/`*_path` column, so a glossary key such as `sales_invoice.order_documents.pdf` or a `file_name`
+label is not checked), `lineEndings` (a manifest CSV containing CRLF —
 Python's `csv` writer default; the repo is LF and git flags it only at `add` time), `discountShipmentByName`
 (a discount `decision_rule_query_string`/`collector_query_string` clause `shipment-method`/`shipment-carrier`
 with a non-numeric value — both rules compare the numeric id, so `shipment-method = 'DHL Standard'` imports
@@ -4902,16 +5237,26 @@ TXT,
 untranslated text in a translated column: for every `<base>.<from>` column with a `<base>.<to>` twin, the rows
 whose two cells are identical (non-empty, at least three letters) — an English copy left in a `.<to>` column
 reads as translated to every other check. Not in `gate` (it needs the two locales named); run it after
-`duplicate-columns` and again when the translation is claimed done.
+`duplicate-columns` and again when the translation is claimed done. Per-locale glossary files
+(`glossary.<from>.csv` against `glossary.<to>.csv`, joined by `key`) are compared too: a target value identical
+to its source (after trim) is a finding unless its key or value is a line of the `--preserve <file>`; a source key with
+no or an empty target value is a `missing` finding. `columnsCompared: 0`
+(nothing could be compared) exits 2 — it is not a pass.
 TXT,
         'inventory' => <<<'TXT'
-`inventory <import-config.yml> [--base dir] [--plain]` — the semantic read every referential check skips.
+`inventory <import-config.yml> [--base dir] [--plain] [--classify [<evidence.md>]]` — the semantic read every referential check skips.
 One line per manifest source: `data_entity`, source path, row count, and a sample of its free-text values (the
 first distinctive cells). This is the artifact the [[project-data]] consolidation pass records (in its
 evidence file) and classifies `project` / `generic-plumbing` / `demo-leftover` before `done` — the sample
 cells show, for example, another vertical's demo assets ("Example Asset A") that are still imported under a
 green `gate --strict`. Not a gate, by design: project-data closes on the classified inventory, not on a green
-gate alone.
+gate alone. `--classify [<evidence.md>]` (default `.ai-dev/evidence/project-data.md`) checks that record:
+every source needs a line that holds the source path as the inventory prints it (the path from the project root,
+for example `data/import/common/common/glossary.csv`, not the file name alone) and its class: a table row
+`| <path> | <class> |` whose class cell starts with the class word, or a list line `<path> — <class>` (`:`, `-`,
+`—` or `->` between). The class word is `project`, `generic-plumbing` or `demo-leftover`; a cell or line with a
+`?` is no class. A source classified `demo-leftover` is a finding while it is still in the manifest; exit 2 on a
+finding. `--classify <manifest.yml>` reads the manifest and the default evidence file.
 
 Example / flag note: `sku-coverage` / `inventory` take a manifest yml, like `preflight` — `validate
 sku-coverage data/import/local/full_EU.yml --base .` after every product add; `validate inventory
@@ -4929,14 +5274,17 @@ One verdict:
   no importer lines, the `Command import-demodata […] (<duration>)` line and `Install … finished in` —
   and no failure or environment signature.
 - `project failure` (exit 2): `Overall Import status: Failed`, an importer's `Import status: Failed`,
-  `Aborted`, `SQLSTATE[`, `Fatal error`, `Could not find`, `Product with SKU … not found`, `not found in
-  permanent storage`, the timeout signature (`exceeded the timeout`, `In Process.php` — a `script`-wrapped
-  run exits 0 even then), `Cannot find module`; or the demo data section skipped as `[LOADED]` (after a
-  partial or aborted boot the database holds no complete import).
+  `Aborted`, `SQLSTATE[`, `Fatal error`, `Parse error`, a non-zero `exit code` (also after a success line),
+  `Could not find`, `Product with SKU … not found`, `not found in permanent storage`, the timeout signature
+  (`exceeded the timeout`, `In Process.php` — a `script`-wrapped run exits 0 even then), `Cannot find
+  module`; or the demo data section skipped as `[LOADED]` (after a partial or aborted boot the database
+  holds no complete import).
 - `environment limit` (exit 2): an empty log; a port already allocated, composer authentication or the GitHub
   rate limit, no space left on device, exit 137 / OOM, no TTY (`tcgetattr/ioctl`, `failed to get console`),
-  no Docker daemon; or a log that ends before an import result (the run stopped, or still runs). An
-  environment signature decides over a failure signature: the failure is its consequence.
+  no Docker daemon. An environment signature decides over a failure signature: the failure is its consequence.
+- `incomplete` (exit 2): the log ends before an import result, with no failure or environment signature (the
+  run stopped, or still runs). `tail` holds the last 15 cleaned lines with their raw line numbers; for the
+  other verdicts `tail` is empty.
 `--demodata-loaded`: the database already holds a complete import from an earlier green boot (for example
 `up -t` on a running stack); a `[LOADED]` skip is then green when the install finished. Output: the
 validate.php envelope with `verdict`, `reason`, `demodata` (`ran` | `skipped ([LOADED])` | `not reached`),
@@ -4944,11 +5292,1134 @@ validate.php envelope with `verdict`, `reason`, `demodata` (`ran` | `skipped ([L
 20, 0 = all; `findingCount` is the total), and up to three matching entries of
 `project-starter-wizard/references/pitfalls.md` (`pitfallCount` is the total). Not part of `gate`.
 TXT,
+        'translation-targets' => <<<'TXT'
+`translation-targets --locale <l> [<import-config.yml>|<dir>|<csv>…]` — lists every column to translate
+(`translate`), every column to leave alone with the reason (`never`: `attribute_key_N.<l>`, the unsuffixed
+`key`/`values` of `product_management_attribute`, `url.<l>`, link/image/class/code columns, `is_*` flags), and the columns it
+cannot classify (`findings`, exit 1: decide by hand). Display labels with key-like names
+(`key_translation.<l>`, `value_translations.<l>`, `key.<l>` of `product_search_attribute`) are `translate`.
+TXT,
+        'locale-paths' => <<<'TXT'
+`locale-paths --locale <l> [<yml>|<dir>|<csv>…]` — every `url.<l>` / `click_url.<l>` cell and every glossary
+path value (a value that starts with a single `/`, no spaces; `/assets/` exempt) starts with `/<lang>/`;
+exit 2 on a finding. `--referents [--store S]` — the locale has a row in `locale_store.csv`, and each
+glossary path value of a `page.*` key has a `cms_page.csv` `url.<l>` row (finding, exit 1); other routes are
+listed as `manualRoutes` for a manual check.
+TXT,
+        'translation-done' => <<<'TXT'
+`translation-done --locale <l> [--from en_US] [--preserve <file>] [<yml>|<dir>|<csv>…]` — the four files
+carry the locale: glossary `translation` per key, `navigation_node` `title`/`url`, `content_banner`
+`title`/`subtitle`/`click_url`/`image_url`/`alt_text`, `cms_page` `name`/`url`. Each cell is non-empty and, for
+labels and URLs, not identical to the `--from` locale's cell. A file with the locale's columns but no `--from` column, or a `--from` column whose cells are all empty while the
+locale's are filled, is a finding (not compared); an empty `--from` column falls back to `<base>.default`. A `label` navigation node needs no URL; a banner
+row with the locale left fully empty passes. A `--from` locale with no rows or columns exits 2. `--preserve` names keys or source values (one per
+line) left identical on purpose. A missing file or column is a finding. Exit 2 on a finding.
+TXT,
+        'banner-locale-set' => <<<'TXT'
+`banner-locale-set [<yml>|<dir>|<csv>…]` — per `content_banner` row and locale, the five columns
+(`title`, `subtitle`, `click_url`, `image_url`, `alt_text`) are all filled or all empty; a partial set fails the
+import with `This value should not be blank`. A banner file with none of these columns, a camelCase column
+(`imageUrl`, `altText`) and no `content_banner` file at all are exit 2 too.
+TXT,
+        'importer-hazard' => <<<'TXT'
+`importer-hazard [<yml>…] [--ref HEAD] [--base dir]` — compares the `cms-block` and `cms-slot-block` sources
+with their text at the git ref (default `HEAD`; a file not at the ref is new and clean). Findings: a changed
+`template*` value on an existing block key (the importer is insert-only), a block moved to another slot (the
+importer adds a second relation, the block renders twice), a deleted row. Exit 1 on a finding. Exit 2 when git
+cannot read the ref (no repository, no such ref). The check sees only the difference to the ref: with the default
+`HEAD` it covers uncommitted changes. After a commit, pass `--ref <the commit that was last imported>` (for
+example the commit of the last green boot); a change committed since then is invisible with `HEAD`.
+TXT,
+        'business-screens' => <<<'TXT'
+`business-screens [--base dir]` — scans `src/*/Yves/**/*.twig` for the business widgets and routes of
+`match-reference-design/references/business-screens.md`; each must sit inside an `if` that names
+`isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')` that a consumer cannot pass, or in the `else` of a
+negated one. The template is read as Twig nodes (strings and comments skipped) with its `if`/`elseif`/`else` and
+`for`/`else` structure. No guard: `not`, `== false`, `!= true`, `is empty`, `is not defined`, `or` with another
+condition, a guard variable set to a constant. `|default(…)`, a ternary or a condition on a value read from the
+widget is a finding with the note "check by hand". A macro counts where it is called; a guard variable set once
+(`set showBusiness = isCompanyUser`) is read as its value, one set more than once is "check by hand". A widget fetched with `set w = findWidget('X')` counts where
+`w` is printed or rendered. `set` tags and the widget's own templates are not a render. Also checks that
+`CustomerTransferCompanyUserExpanderPlugin` is registered (`new …(` or `::class`, not a comment) in
+`src/*/Zed/Customer/CustomerDependencyProvider.php`. Exit 1 on a finding, 2 when `--base` has no `src/`. A surface outside the list
+needs a manual check.
+TXT,
+        'parent-refs' => <<<'TXT'
+`parent-refs [<yml>…] [--ref HEAD] [--all] [--base dir]` — for each generic-key relation in the table
+(`product_label_store` `name` -> `product_label` `name`, `warehouse_address`/`warehouse_store` `warehouse_name`
+and `product_stock` `name` -> `warehouse` `name`, `product_management_attribute`/`product_search_attribute` `key`
+-> `product_attribute_key` `attribute_key`) whose parent or child file differs from the git ref, every child
+value must exist in the parent. A file with none of the relation's column names is a finding (not compared).
+`--all` checks every relation and needs no git; without it, a ref git cannot read is exit 2. `checked` and `skipped` (with the reason) are in the output. Exit 2 on
+an orphan.
+TXT,
         '_general' => <<<'TXT'
 Output: JSON `{status, check, findingCount, findings, errors}`, exit `0` clean, `1` warnings only (a
 warning-only check such as `sku-coverage`, or `gate` with warnings and no gating finding), `2` on a gating
-finding. Add `--quiet` to branch on the exit code alone. Run `php <path>/validate.php` with no arguments first
+finding. An unknown option is a usage error: exit `2` with the option in `errors`. Add `--quiet` to branch
+on the exit code alone. Run `php <path>/validate.php` with no arguments first
 — it lists every check; the prose names only a subset of them.
 TXT,
     ];
+}
+
+/**
+ * CSV files named by positional arguments (a CSV, a directory or a manifest); with none, the project
+ * sources of the discovered manifests.
+ *
+ * @param list<string> $pos
+ * @return list<string>
+ */
+function validate_collect_files(array $pos, string $base): array
+{
+    $files = [];
+    foreach ($pos as $p) {
+        if (is_dir($p)) {
+            $files = array_merge($files, validate_discover_csvs($p, ['/vendor/']));
+        } elseif (strtolower(pathinfo($p, PATHINFO_EXTENSION)) === 'csv') {
+            $files[] = $p;
+        } else {
+            $files = array_merge($files, array_column(validate_project_sources($p, $base), 'file'));
+        }
+    }
+    if ($pos === []) {
+        foreach (validate_discover_manifests($base) as $manifest) {
+            $files = array_merge($files, array_column(validate_project_sources($manifest, $base), 'file'));
+        }
+    }
+    $files = array_values(array_unique($files));
+    sort($files);
+
+    return $files;
+}
+
+/** Files whose basename is `<stem>.csv` or `<stem>.<anything>.csv`. @param list<string> $files @return list<string> */
+function validate_files_of_stem(array $files, string $stem): array
+{
+    return array_values(array_filter($files, static fn (string $f): bool => preg_match('/^' . preg_quote($stem, '/') . '(\..+)?\.csv$/i', basename($f)) === 1));
+}
+
+/**
+ * translation-targets — for each CSV column of `<base>.<locale>` (and the glossary `translation`
+ * column), whether it is display text to translate or a key to leave alone.
+ *
+ * @param list<string> $files
+ * @return array{translate: list<array<string,string>>, never: list<array<string,string>>, unknown: list<array<string,string>>}
+ */
+function validate_translation_targets(array $files, string $locale): array
+{
+    $out = ['translate' => [], 'never' => [], 'unknown' => []];
+    $display = '/(^|[._-])(name|description|title|subtitle|content|alt_?text|alttext|text|label|placeholder|meta_title|meta_description|meta_keywords|translation|value_\d+|message)([._\d-]|$)/i';
+    foreach ($files as $file) {
+        $stem = strtolower(preg_replace('/(\.[A-Za-z]{2}_[A-Za-z]{2})?\.csv$/i', '', basename($file)) ?? '');
+        $header = validate_read_csv($file)['header'];
+        foreach ($header as $column) {
+            $row = ['file' => $file, 'column' => $column];
+            if ($column === 'translation' && $stem === 'glossary') {
+                $out['translate'][] = $row + ['reason' => 'glossary text (path values: locale-paths)'];
+                continue;
+            }
+            if ($stem === 'product_management_attribute' && in_array($column, ['key', 'values'], true)) {
+                $out['never'][] = $row + ['reason' => 'unsuffixed machine code'];
+                continue;
+            }
+            if (!str_ends_with($column, '.' . $locale)) {
+                continue;
+            }
+            $base = substr($column, 0, -strlen('.' . $locale));
+            if (preg_match('/^attribute_key_\d+$/', $base) === 1) {
+                $out['never'][] = $row + ['reason' => 'machine key: must equal the unsuffixed attribute_key_N'];
+            } elseif (($stem === 'product_management_attribute' && in_array($base, ['key_translation', 'value_translations'], true)) || ($stem === 'product_search_attribute' && $base === 'key')) {
+                $out['translate'][] = $row + ['reason' => 'attribute display label'];
+            } elseif (strtolower($base) === 'url') {
+                $out['never'][] = $row + ['reason' => 'slug: re-point only (url-rebuild, CMS page), never translate'];
+            } elseif (validate_translation_skip_base($base)) {
+                $out['never'][] = $row + ['reason' => 'identical by design (key, url, image, code, class)'];
+            } elseif (preg_match($display, $base) === 1) {
+                $out['translate'][] = $row + ['reason' => 'display text'];
+            } else {
+                $out['unknown'][] = $row + ['reason' => 'unknown column family: decide by hand'];
+            }
+        }
+    }
+
+    return $out;
+}
+
+/** The glossary rows of one locale: a per-locale file, or the interleaved file filtered on `locale`. @param list<string> $files @return array<string,string> key => translation, or [] when no glossary file */
+function validate_glossary_map(array $files, string $locale): ?array
+{
+    $map = null;
+    foreach (validate_files_of_stem($files, 'glossary') as $file) {
+        $data = validate_read_csv($file);
+        $named = preg_match('/\.' . preg_quote($locale, '/') . '\.csv$/i', basename($file)) === 1;
+        foreach ($data['rows'] as $row) {
+            $rowLocale = $row['locale'] ?? '';
+            if (!isset($row['key'])) {
+                continue;
+            }
+            if ($rowLocale === $locale || ($rowLocale === '' && $named)) {
+                $map[$row['key']] = $row['translation'] ?? '';
+            } elseif ($map === null && $named) {
+                $map = [];
+            }
+        }
+        if ($named && $map === null) {
+            $map = [];
+        }
+    }
+
+    return $map;
+}
+
+/** Does this cell look like a path (not prose, not ASCII art)? */
+function validate_is_path_value(string $v): bool
+{
+    return preg_match('~^/(?!/)\S*$~', $v) === 1 && !str_starts_with($v, '/assets/');
+}
+
+/**
+ * locale-paths (form) — every `url.<locale>`/`click_url.<locale>` cell and every glossary path value
+ * starts with `/<lang>/`.
+ *
+ * @param list<string> $files
+ * @return list<array<string,string>>
+ */
+function validate_locale_paths(array $files, string $locale): array
+{
+    $lang = strtolower(substr($locale, 0, 2));
+    // The language prefix is lower case: `/IT/` is the shape of a store prefix, not a locale prefix.
+    $ok = static fn (string $v): bool => preg_match('~^/' . preg_quote($lang, '~') . '(/|$|[?#])~', $v) === 1;
+    $findings = [];
+    foreach (validate_glossary_map($files, $locale) ?? [] as $key => $value) {
+        $trimmed = trim($value);
+        if (validate_is_path_value($trimmed) && (!$ok($trimmed) || $trimmed !== $value)) {
+            $findings[] = ['file' => 'glossary', 'where' => $key, 'value' => $value, 'expected' => $trimmed !== $value ? "/{$lang}/… without leading or trailing space" : "/{$lang}/"];
+        }
+    }
+    foreach ($files as $file) {
+        if (preg_match('/^glossary/i', basename($file)) === 1) {
+            continue;
+        }
+        $data = validate_read_csv($file);
+        foreach (['url.' . $locale, 'click_url.' . $locale] as $column) {
+            if (!in_array($column, $data['header'], true)) {
+                continue;
+            }
+            foreach ($data['rows'] as $i => $row) {
+                $raw = $row[$column] ?? '';
+                $v = trim($raw);
+                if ($v === '' || preg_match('~^(https?:|mailto:|tel:|#)~i', $v) === 1 || str_starts_with($v, '/assets/') || ($ok($v) && $v === $raw)) {
+                    continue;
+                }
+                $findings[] = ['file' => $file, 'where' => $column . ' row ' . ($i + 2), 'value' => $v, 'expected' => "/{$lang}/"];
+            }
+        }
+    }
+
+    return $findings;
+}
+
+/**
+ * locale-paths --referents — the locale is served by the store, and each glossary path value of a
+ * `page.*` key has a `cms_page` `url.<locale>` row. Other routes are returned as `manualRoutes`.
+ *
+ * @param list<string> $files
+ * @return array{findings: list<array<string,string>>, manualRoutes: list<array<string,string>>}
+ */
+function validate_locale_referents(array $files, string $locale, ?string $store): array
+{
+    $findings = [];
+    $stores = validate_files_of_stem($files, 'locale_store');
+    $served = false;
+    foreach ($stores as $file) {
+        foreach (validate_read_csv($file)['rows'] as $row) {
+            if (($row['locale_name'] ?? '') === $locale && ($store === null || ($row['store_name'] ?? '') === $store)) {
+                $served = true;
+            }
+        }
+    }
+    if ($stores === []) {
+        $findings[] = ['file' => 'locale_store', 'where' => 'source', 'value' => 'MISSING FILE', 'expected' => 'locale_store.csv among the sources'];
+    } elseif (!$served) {
+        $findings[] = ['file' => $stores[0], 'where' => 'locale_name', 'value' => $locale, 'expected' => 'a row for ' . ($store ?? 'a store')];
+    }
+    $pages = [];
+    foreach (validate_files_of_stem($files, 'cms_page') as $file) {
+        foreach (validate_read_csv($file)['rows'] as $row) {
+            $v = trim($row['url.' . $locale] ?? '');
+            if ($v !== '') {
+                $pages[rtrim($v, '/')] = true;
+            }
+        }
+    }
+    $manual = [];
+    foreach (validate_glossary_map($files, $locale) ?? [] as $key => $value) {
+        if (!validate_is_path_value($value) || isset($pages[rtrim((string) preg_replace('~[?#].*$~', '', $value), '/')])) {
+            continue;
+        }
+        if (str_starts_with($key, 'page.')) {
+            $findings[] = ['file' => 'glossary', 'where' => $key, 'value' => $value, 'expected' => 'a cms_page url.' . $locale . ' row'];
+        } else {
+            $manual[] = ['where' => $key, 'value' => $value];
+        }
+    }
+
+    return ['findings' => $findings, 'manualRoutes' => $manual];
+}
+
+/**
+ * translation-done — the four link-bearing files carry the locale's label and URL columns,
+ * non-empty and not identical to the source locale's.
+ *
+ * @param list<string> $files
+ * @param list<string> $preserve keys or source values left identical on purpose
+ * @return list<array<string,string>>
+ */
+function validate_translation_done(array $files, string $locale, string $from, array $preserve = []): array
+{
+    $findings = [];
+    $keep = array_fill_keys($preserve, true);
+    $letters = static fn (string $v): int => (int) preg_match_all('/\p{L}/u', validate_translatable_text($v));
+    $target = validate_glossary_map($files, $locale);
+    $source = validate_glossary_map($files, $from);
+    if ($target === null) {
+        $findings[] = ['file' => 'glossary.' . $locale . '.csv', 'where' => 'file', 'problem' => 'no glossary rows for the locale'];
+    } else {
+        foreach ($source ?? [] as $key => $sv) {
+            $tv = $target[$key] ?? null;
+            if ($tv === null || trim($tv) === '') {
+                $findings[] = ['file' => 'glossary', 'where' => $key, 'problem' => 'empty or missing'];
+            } elseif ($tv === $sv && !validate_is_path_value($sv) && $letters($sv) >= 3 && !isset($keep[$key]) && !isset($keep[$sv])) {
+                $findings[] = ['file' => 'glossary', 'where' => $key, 'problem' => 'identical to ' . $from];
+            }
+        }
+    }
+    // stem => [column bases needing a value, bases that must also differ from the source]
+    $plan = [
+        'navigation_node' => [['title', 'url'], ['title', 'url']],
+        'content_banner' => [validate_banner_bases(), ['title', 'subtitle', 'click_url', 'alt_text']],
+        'cms_page' => [['name', 'url'], ['name', 'url']],
+    ];
+    foreach ($plan as $stem => [$bases, $differ]) {
+        $found = validate_files_of_stem($files, $stem);
+        if ($found === []) {
+            $findings[] = ['file' => $stem . '.csv', 'where' => 'file', 'problem' => 'not among the sources'];
+            continue;
+        }
+        foreach ($found as $file) {
+            $data = validate_read_csv($file);
+            // content_banner: a row with the locale left fully empty is allowed (banner-locale-set rule).
+            $skipRow = [];
+            if ($stem === 'content_banner') {
+                foreach ($data['rows'] as $i => $row) {
+                    $filled = array_filter($bases, static fn (string $b): bool => trim($row[$b . '.' . $locale] ?? '') !== '');
+                    $skipRow[$i] = $filled === [];
+                }
+            }
+            $differIn = array_values(array_filter($differ, static fn (string $b): bool => in_array($b . '.' . $locale, $data['header'], true)));
+            $fromCols = array_filter($differIn, static fn (string $b): bool => in_array($b . '.' . $from, $data['header'], true));
+            if ($differIn !== [] && $fromCols === []) {
+                $findings[] = ['file' => $file, 'where' => implode(',', $differIn) . '.' . $from, 'problem' => "no {$from} column: not compared"];
+            }
+            // The source column of each base: `<base>.<from>`, or `<base>.default` when every `<from>` cell is empty
+            // (the demo-shop banners keep the English text in `.default`).
+            $srcCol = [];
+            foreach ($bases as $b) {
+                $srcCol[$b] = $b . '.' . $from;
+            }
+            $filled = static fn (string $col): bool => array_filter($data['rows'], static fn (array $r): bool => trim($r[$col] ?? '') !== '') !== [];
+            foreach ($fromCols as $b) {
+                if (!$filled($b . '.' . $from) && $filled($b . '.default')) {
+                    $srcCol[$b] = $b . '.default';
+                    continue;
+                }
+                if (!$filled($b . '.' . $from) && $filled($b . '.' . $locale)) { // a locale left out in both columns is allowed
+                    $findings[] = ['file' => $file, 'where' => $b . '.' . $from, 'problem' => "every {$from} cell is empty: not compared"];
+                }
+            }
+            foreach ($bases as $b) {
+                $col = $b . '.' . $locale;
+                if (!in_array($col, $data['header'], true)) {
+                    $findings[] = ['file' => $file, 'where' => $col, 'problem' => 'MISSING COLUMN'];
+                    continue;
+                }
+                foreach ($data['rows'] as $i => $row) {
+                    $v = trim($row[$col] ?? '');
+                    $sv = trim($row[$srcCol[$b]] ?? '');
+                    if (($skipRow[$i] ?? false) || ($stem === 'navigation_node' && $b === 'url' && $v === '' && strtolower(trim($row['node_type'] ?? '')) === 'label')) {
+                        continue; // a label node has no URL by design
+                    }
+                    if ($v === '') {
+                        $findings[] = ['file' => $file, 'where' => $col . ' row ' . ($i + 2), 'problem' => 'empty'];
+                    } elseif (in_array($b, $differ, true) && $v === $sv && ($b === 'title' || $b === 'subtitle' || $b === 'name' || $b === 'alt_text' ? $letters($v) >= 3 : validate_is_path_value($v)) && !isset($keep[$v])) {
+                        $findings[] = ['file' => $file, 'where' => $col . ' row ' . ($i + 2), 'problem' => 'identical to ' . $from];
+                    }
+                }
+            }
+        }
+    }
+
+    return $findings;
+}
+
+/**
+ * banner-locale-set — per content_banner row and locale, the five columns are all filled or all empty.
+ *
+ * @param list<string> $files
+ * @return list<array<string,string|int>>
+ */
+function validate_banner_locale_set(array $files): array
+{
+    $bases = validate_banner_bases();
+    $findings = [];
+    foreach (validate_files_of_stem($files, 'content_banner') as $file) {
+        $data = validate_read_csv($file);
+        foreach (validate_banner_header_findings($file, $data['header']) as $f) {
+            $findings[] = $f;
+        }
+        $locales = [];
+        foreach ($data['header'] as $column) {
+            if (preg_match('/^(?:' . implode('|', $bases) . ')\.(.+)$/', $column, $m) === 1) {
+                $locales[$m[1]] = true;
+            }
+        }
+        foreach ($data['rows'] as $i => $row) {
+            foreach (array_keys($locales) as $loc) {
+                $empty = [];
+                foreach ($bases as $b) {
+                    if (($row[$b . '.' . $loc] ?? '') === '') { // a space is a value for the importer (the demo shops use it)
+                        $empty[] = $b;
+                    }
+                }
+                if ($empty !== [] && count($empty) < count($bases)) {
+                    $findings[] = ['file' => $file, 'row' => $i + 2, 'locale' => $loc, 'empty' => implode(',', $empty)];
+                }
+            }
+        }
+    }
+
+    return $findings;
+}
+
+/** The per-locale columns of a content_banner row, as the importer and the demo shops name them. @return list<string> */
+function validate_banner_bases(): array
+{
+    return ['title', 'subtitle', 'click_url', 'image_url', 'alt_text'];
+}
+
+/** A banner header with none of the importer columns, or with a camelCase name the importer does not read. @param list<string> $header @return list<array<string,string|int>> */
+function validate_banner_header_findings(string $file, array $header): array
+{
+    $findings = [];
+    $known = preg_grep('/^(?:' . implode('|', validate_banner_bases()) . ')\./', $header) ?: [];
+    if ($known === []) {
+        $findings[] = ['file' => $file, 'row' => 'header', 'locale' => '*', 'empty' => 'none of the columns ' . implode('/', validate_banner_bases()) . '.<locale> — nothing compared'];
+    }
+    foreach (preg_grep('/^(?:imageUrl|altText|clickUrl)\./', $header) ?: [] as $col) {
+        $findings[] = ['file' => $file, 'row' => 'header', 'locale' => (string) substr($col, strpos($col, '.') + 1), 'empty' => "{$col} is not an importer column (image_url, alt_text, click_url)"];
+    }
+
+    return $findings;
+}
+
+/** Does any file carry the locale (a glossary row or a `<base>.<locale>` column)? @param list<string> $files */
+function validate_locale_present(array $files, string $locale): bool
+{
+    if ((validate_glossary_map($files, $locale) ?? []) !== []) {
+        return true;
+    }
+    foreach ($files as $file) {
+        if (preg_match('/^glossary/i', basename($file)) === 1) {
+            continue;
+        }
+        foreach (validate_read_csv($file)['header'] as $col) {
+            if (str_ends_with($col, '.' . $locale)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/** Does `<ref>` name a commit in the git repository at $base? */
+function validate_git_ref_exists(string $base, string $ref): bool
+{
+    if ($ref === '' || str_starts_with($ref, '-')) {
+        return false;
+    }
+    $proc = @proc_open(['git', '-C', $base, 'rev-parse', '--verify', '--quiet', $ref . '^{commit}'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) {
+        return false;
+    }
+    stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return proc_close($proc) === 0;
+}
+
+/** `git show <ref>:./<path>` in $base (the path is relative to $base, also below the repository top); null when the file is not at that ref. */
+function validate_git_show(string $base, string $ref, string $relPath): ?string
+{
+    $proc = @proc_open(['git', '-C', $base, 'show', $ref . ':./' . $relPath], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) {
+        return null;
+    }
+    $out = stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return proc_close($proc) === 0 && is_string($out) ? $out : null;
+}
+
+/** Parse CSV text as validate_read_csv does. @return array{header: list<string>, rows: list<array<string,string>>} */
+function validate_parse_csv_text(string $text): array
+{
+    $tmp = tempnam(sys_get_temp_dir(), 'vcsv');
+    file_put_contents($tmp, $text);
+    try {
+        return validate_read_csv($tmp);
+    } finally {
+        @unlink($tmp);
+    }
+}
+
+/** First header name present among the candidates, else the first column. @param list<string> $header @param list<string> $candidates */
+function validate_pick_column(array $header, array $candidates): string
+{
+    foreach ($candidates as $c) {
+        if (in_array($c, $header, true)) {
+            return $c;
+        }
+    }
+
+    return $header[0] ?? '';
+}
+
+/**
+ * importer-hazard — changes the insert-only CMS importers cannot apply: a changed template on an
+ * existing block key, a block moved to another slot (a second relation), a deleted row.
+ *
+ * @param list<array{entity:string, file:string}> $sources
+ * @param callable(string):?string $show returns the file text at the reference, by path relative to $base
+ * @return list<array<string,string>>
+ */
+function validate_importer_hazard(array $sources, string $base, callable $show): array
+{
+    $findings = [];
+    foreach ($sources as $src) {
+        $stem = strtolower(preg_replace('/(\.[A-Za-z_]+)?\.csv$/i', '', basename($src['file'])) ?? '');
+        $kind = in_array($src['entity'], ['cms-block', 'cms-slot-block'], true) ? $src['entity'] : str_replace('_', '-', $stem);
+        if (!in_array($kind, ['cms-block', 'cms-slot-block'], true) || !is_file($src['file'])) {
+            continue;
+        }
+        $rel = validate_relative_path($src['file'], $base);
+        $old = $show($rel);
+        if ($old === null) {
+            continue; // not at the reference: a new file, every row is an insert
+        }
+        $was = validate_parse_csv_text($old);
+        $now = validate_read_csv($src['file']);
+        if ($kind === 'cms-block') {
+            $key = validate_pick_column($now['header'], ['block_key', 'key', 'block_name']);
+            $templates = array_values(array_filter($now['header'], static fn (string $h): bool => str_starts_with($h, 'template')));
+            $nowRows = [];
+            foreach ($now['rows'] as $r) {
+                $nowRows[$r[$key] ?? ''] = $r;
+            }
+            foreach ($was['rows'] as $r) {
+                $k = $r[$key] ?? '';
+                if (!isset($nowRows[$k])) {
+                    $findings[] = ['file' => $rel, 'key' => $k, 'hazard' => 'row deleted: the importer cannot delete (reset, or set active=0)'];
+                    continue;
+                }
+                foreach ($templates as $t) {
+                    if (($r[$t] ?? '') !== ($nowRows[$k][$t] ?? '')) {
+                        $findings[] = ['file' => $rel, 'key' => $k, 'hazard' => "{$t} changed on an existing block_key: cms-block is insert-only (new block key, or reset)"];
+                    }
+                }
+            }
+            continue;
+        }
+        $slot = validate_pick_column($now['header'], ['slot_key', 'cms_slot_key', 'slot']);
+        $block = validate_pick_column($now['header'], ['block_key', 'block']);
+        $tpl = in_array('template_path', $now['header'], true) ? 'template_path' : '';
+        $pair = static fn (array $r): string => ($tpl !== '' ? ($r[$tpl] ?? '') . '|' : '') . ($r[$slot] ?? '');
+        $oldPairs = [];
+        $newPairs = [];
+        foreach ($was['rows'] as $r) {
+            $oldPairs[$r[$block] ?? ''][$pair($r)] = true;
+        }
+        foreach ($now['rows'] as $r) {
+            $newPairs[$r[$block] ?? ''][$pair($r)] = true;
+        }
+        foreach ($oldPairs as $b => $pairs) {
+            foreach (array_keys($pairs) as $p) {
+                if (!isset($newPairs[$b][$p])) {
+                    $gained = array_diff_key($newPairs[$b] ?? [], $pairs);
+                    $findings[] = ['file' => $rel, 'key' => (string) $b, 'hazard' => $gained !== []
+                        ? "block moved from {$p} to " . array_key_first($gained) . ': cms-slot-block is add-only, the block renders in both slots'
+                        : "relation {$p} deleted: the importer cannot delete (reset)"];
+                }
+            }
+        }
+    }
+
+    return $findings;
+}
+
+/**
+ * Generic-key parent relations: child entity, child column candidates, parent entity, parent column
+ * candidates. The first candidate is the demo-shop name (b2b and b2c demo shops); the others are older names.
+ *
+ * @return list<array{0:string,1:list<string>,2:string,3:list<string>}>
+ */
+function validate_parent_relations(): array
+{
+    return [
+        ['product-label-store', ['name', 'label_name', 'product_label_name'], 'product-label', ['name']],
+        ['product-label-product-abstract', ['label_name', 'name', 'product_label_name'], 'product-label', ['name']],
+        ['stock-address', ['warehouse_name', 'name'], 'stock', ['name']],
+        ['stock-store', ['warehouse_name', 'name'], 'stock', ['name']],
+        ['product-stock', ['name', 'warehouse_name'], 'stock', ['name']],
+        ['product-management-attribute', ['key'], 'product-attribute-key', ['attribute_key', 'key']],
+        ['product-search-attribute', ['key'], 'product-attribute-key', ['attribute_key', 'key']],
+    ];
+}
+
+/**
+ * parent-refs — for each relation in the table whose parent or child file differs from the reference
+ * (or all of them), every child value must exist in the parent. A file with none of the column names of
+ * the relation is a finding: the relation could not be compared.
+ *
+ * @param list<array{data_entity:string, file:string, exists:bool}> $entries
+ * @param callable(string):?string $show file text at the reference
+ * @return array{findings: list<array<string,string|int>>, checked: list<string>, skipped: list<string>}
+ */
+function validate_parent_refs(array $entries, string $base, callable $show, bool $all): array
+{
+    $byEntity = [];
+    foreach ($entries as $e) {
+        if ($e['exists'] && strtolower(pathinfo($e['file'], PATHINFO_EXTENSION)) === 'csv' && !validate_is_vendor_source($e['file'], $base)) {
+            $byEntity[$e['data_entity']][] = $e['file'];
+        }
+    }
+    $pick = static fn (array $header, array $candidates): ?string => array_values(array_intersect($candidates, $header))[0] ?? null;
+    $values = static function (array $rows, string $col): array {
+        $set = [];
+        foreach ($rows as $r) {
+            if (($r[$col] ?? '') !== '') {
+                $set[$r[$col]] = true;
+            }
+        }
+
+        return $set;
+    };
+    $changed = static function (string $file) use ($show, $base): bool {
+        $old = $show(validate_relative_path($file, $base));
+
+        return $old === null || validate_parse_csv_text($old)['rows'] !== validate_read_csv($file)['rows'];
+    };
+    $findings = [];
+    $checked = [];
+    $skipped = [];
+    foreach (validate_parent_relations() as [$child, $childCols, $parent, $parentCols]) {
+        $label = "{$child}." . $childCols[0] . " -> {$parent}." . $parentCols[0];
+        if (!isset($byEntity[$child], $byEntity[$parent])) {
+            $skipped[] = $label . ' (entity not in the manifest)';
+            continue;
+        }
+        $parentSet = [];
+        $parentOk = true;
+        foreach ($byEntity[$parent] as $pf) {
+            $d = validate_read_csv($pf);
+            $col = $pick($d['header'], $parentCols);
+            if ($col === null) {
+                $findings[] = ['relation' => $label, 'file' => $pf, 'row' => 'header', 'value' => '', 'problem' => 'no column of: ' . implode(', ', $parentCols) . ' — not compared'];
+                $parentOk = false;
+                continue;
+            }
+            $parentSet += $values($d['rows'], $col);
+        }
+        if (!$parentOk) {
+            continue;
+        }
+        if (!$all) {
+            $any = false;
+            foreach (array_merge($byEntity[$parent], $byEntity[$child]) as $f) {
+                $any = $any || $changed($f);
+            }
+            if (!$any) {
+                $skipped[] = $label . ' (parent and child unchanged)';
+                continue;
+            }
+        }
+        $checked[] = $label;
+        foreach ($byEntity[$child] as $cf) {
+            $d = validate_read_csv($cf);
+            $col = $pick($d['header'], $childCols);
+            if ($col === null) {
+                $findings[] = ['relation' => $label, 'file' => $cf, 'row' => 'header', 'value' => '', 'problem' => 'no column of: ' . implode(', ', $childCols) . ' — not compared'];
+                continue;
+            }
+            foreach ($d['rows'] as $i => $r) {
+                $v = $r[$col] ?? '';
+                if ($v !== '' && !isset($parentSet[$v])) {
+                    $findings[] = ['relation' => $label, 'file' => $cf, 'row' => $i + 2, 'value' => $v];
+                }
+            }
+        }
+    }
+
+    return ['findings' => $findings, 'checked' => $checked, 'skipped' => $skipped];
+}
+
+/** Widgets and routes of a business surface that a consumer must not see. */
+function validate_business_tokens(): array
+{
+    return ['MenuItemCompanyWidget', 'BusinessOnBehalfStatusWidget', 'QuoteRequestCreateWidget', 'QuoteRequestCartWidget', 'QuoteApprovalWidget', 'ShoppingListNavigationMenuWidget', 'AddToShoppingListWidget', 'ShoppingListMenuItemWidget', "url('quick-order')", "url('quote-request')"];
+}
+
+/**
+ * Twig nodes of a template: tags and prints with their inner text and offset. Comments are dropped;
+ * a delimiter inside a string literal does not end a node.
+ *
+ * @return list<array{type: string, text: string, at: int}> type 'tag' or 'print'
+ */
+function validate_twig_nodes(string $text): array
+{
+    $nodes = [];
+    $n = strlen($text);
+    $i = 0;
+    while ($i < $n && preg_match('/\{[%{#]/', $text, $m, PREG_OFFSET_CAPTURE, $i) === 1) {
+        $start = $m[0][1];
+        $kind = $text[$start + 1];
+        if ($kind === '#') {
+            $end = strpos($text, '#}', $start + 2);
+            $i = $end === false ? $n : $end + 2;
+            continue;
+        }
+        $close = $kind === '%' ? '%}' : '}}';
+        $j = $start + 2;
+        $quote = null;
+        for (; $j < $n; $j++) {
+            $c = $text[$j];
+            if ($quote !== null) {
+                if ($c === '\\') {
+                    $j++;
+                } elseif ($c === $quote) {
+                    $quote = null;
+                }
+                continue;
+            }
+            if ($c === '"' || $c === "'") {
+                $quote = $c;
+            } elseif (substr($text, $j, 2) === $close) {
+                break;
+            }
+        }
+        $inner = trim(substr($text, $start + 2, $j - $start - 2), " \t\r\n-~");
+        $nodes[] = ['type' => $kind === '%' ? 'tag' : 'print', 'text' => $inner, 'at' => $start];
+        $i = $j + 2;
+    }
+
+    return $nodes;
+}
+
+/** Split an expression at a top-level keyword (`or`, `and`), outside strings and brackets. @return list<string> */
+function validate_twig_split(string $expr, string $word): array
+{
+    $parts = [];
+    $depth = 0;
+    $quote = null;
+    $last = 0;
+    $n = strlen($expr);
+    for ($i = 0; $i < $n; $i++) {
+        $c = $expr[$i];
+        if ($quote !== null) {
+            if ($c === $quote) {
+                $quote = null;
+            }
+            continue;
+        }
+        if ($c === '"' || $c === "'") {
+            $quote = $c;
+        } elseif ($c === '(' || $c === '[' || $c === '{') {
+            $depth++;
+        } elseif ($c === ')' || $c === ']' || $c === '}') {
+            $depth--;
+        } elseif ($depth === 0 && preg_match('/\G\s' . $word . '\s/', $expr, $m, 0, $i) === 1) {
+            $parts[] = trim(substr($expr, $last, $i - $last));
+            $i += strlen($m[0]) - 1;
+            $last = $i + 1;
+        }
+    }
+    $parts[] = trim(substr($expr, $last));
+
+    return $parts;
+}
+
+/**
+ * Does an `if` condition require the company user? 'pos' (only a company user reaches the branch),
+ * 'neg' (only a consumer reaches it: the `else` requires the company user), 'none' (no guard) or
+ * 'unknown' (names the guard in a shape this check cannot decide: check by hand).
+ */
+function validate_business_guard_kind(string $cond, bool $constant): string
+{
+    $cond = trim($cond);
+    if (preg_match('/isCompanyUser|SeeCompanyMenuPermissionPlugin/', $cond) !== 1) {
+        return 'none';
+    }
+    $or = validate_twig_split($cond, 'or');
+    if (count($or) > 1) {
+        $kinds = array_map(static fn (string $p): string => validate_business_guard_kind($p, $constant), $or);
+        if (in_array('neg', $kinds, true)) {
+            return 'neg';
+        }
+        if (in_array('unknown', $kinds, true)) {
+            return 'unknown';
+        }
+
+        return array_unique($kinds) === ['pos'] ? 'pos' : 'none'; // `or` with another condition is no guard
+    }
+    $and = validate_twig_split($cond, 'and');
+    if (count($and) > 1) {
+        $kinds = array_map(static fn (string $p): string => validate_business_guard_kind($p, $constant), $and);
+        if (in_array('pos', $kinds, true)) {
+            return 'pos';
+        }
+
+        return in_array('unknown', $kinds, true) ? 'unknown' : 'none';
+    }
+    while (preg_match('/^\((.*)\)$/s', $cond, $m) === 1 && validate_twig_split($m[1], 'or') !== [] && substr_count($m[1], '(') === substr_count($m[1], ')')) {
+        $cond = trim($m[1]);
+    }
+    if (preg_match('/^not\b\s*(.*)$/s', $cond, $m) === 1) {
+        return ['pos' => 'neg', 'neg' => 'pos'][validate_business_guard_kind($m[1], $constant)] ?? validate_business_guard_kind($m[1], $constant);
+    }
+    if (preg_match('/^can\(\s*[\'"]SeeCompanyMenuPermissionPlugin[\'"]\s*\)$/', $cond) === 1) {
+        return 'pos';
+    }
+    if (preg_match('/^((?:[\w]+\.)*)isCompanyUser\s*(.*)$/s', $cond, $m) !== 1) {
+        return 'unknown';
+    }
+    if ($constant && $m[1] === '') {
+        return 'none'; // a guard variable set to a constant in the same file
+    }
+    $rest = trim($m[2]);
+    if ($rest === '' || preg_match('/^(?:==\s*(?:true|1)|!=\s*(?:false|0|null)|is\s+not\s+empty|is\s+not\s+null|is\s+same\s+as\s*\(\s*true\s*\))$/', $rest) === 1) {
+        return 'pos';
+    }
+    if (preg_match('/^(?:==\s*(?:false|0|null)|!=\s*(?:true|1)|is\s+empty|is\s+null|is\s+not\s+defined|is\s+same\s+as\s*\(\s*false\s*\))$/', $rest) === 1) {
+        return 'neg';
+    }
+
+    return 'unknown'; // `|default(true)`, a ternary, `in`, …
+}
+
+/**
+ * business-screens — each business widget or route in a Yves Twig file is reached only in a branch that
+ * requires the company user: an `if` on `isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')`, or the
+ * `else` of a negated one. The template is read as nodes (strings and comments skipped) and the block
+ * structure (`if`/`elseif`/`else`/`endif`, `for`/`else`/`endfor`) is tracked. A widget fetched into a variable
+ * (`set w = findWidget('X')`) counts where the variable is printed or rendered. A guard this check cannot
+ * decide is a finding with the note "check by hand".
+ *
+ * @return list<array{file:string, line:int, token:string, note?:string}>
+ */
+function validate_business_screens(string $twigText, string $file): array
+{
+    $nodes = validate_twig_nodes($twigText);
+    $constant = false;
+    foreach ($nodes as $node) {
+        if ($node['type'] === 'tag' && preg_match('/^set\s+isCompanyUser\s*=\s*(?:true|1|\'1\'|"1")$/', $node['text']) === 1) {
+            $constant = true;
+        }
+    }
+    $path = str_replace('\\', '/', $file);
+    $tokens = array_values(array_filter(validate_business_tokens(), static fn (string $t): bool => !(str_contains($path, '/' . $t . '/') || (str_starts_with($t, 'url(') && preg_match('~/Yves/\w+Widget/~', $path) === 1))));
+    $tokensIn = static function (string $t) use ($tokens): array {
+        $out = [];
+        foreach ($tokens as $token) {
+            $pos = 0;
+            while (($at = strpos($t, $token, $pos)) !== false) {
+                $pos = $at + strlen($token);
+                $before = substr($t, 0, $at);
+                if (str_ends_with($before, ':') || preg_match('/(?:molecule|atom|organism|template|view)\(\s*[\'"][^\'"]*[\'"]\s*,\s*[\'"]$/', $before) === 1 || preg_match('/findWidget\(\s*[\'"]$/', $before) === 1) {
+                    continue;
+                }
+                $out[] = $token;
+            }
+        }
+
+        return $out;
+    };
+    // Pre-pass: macros (a macro renders where it is called) and guard aliases (`set showBusiness = isCompanyUser`).
+    $macros = [];
+    $sets = [];
+    $macro = null;
+    foreach ($nodes as $node) {
+        if ($node['type'] === 'tag' && preg_match('/^macro\s+(\w+)/', $node['text'], $mm) === 1) {
+            $macro = $mm[1];
+            $macros[$macro] = [];
+            continue;
+        }
+        if ($node['type'] === 'tag' && str_starts_with($node['text'], 'endmacro')) {
+            $macro = null;
+            continue;
+        }
+        if ($macro !== null && !preg_match('/^(?:if|elseif|for|set)\b/', $node['text'])) {
+            $macros[$macro] = array_merge($macros[$macro], $tokensIn($node['text']));
+        }
+        if ($node['type'] === 'tag' && preg_match('/^set\s+(\w+)\s*=\s*(.+)$/s', $node['text'], $mm) === 1) {
+            $sets[$mm[1]][] = trim($mm[2]);
+        }
+    }
+    $macros = array_filter($macros);
+    $resolve = static function (string $cond) use ($sets): string {
+        foreach ($sets as $var => $values) {
+            if ($var === 'isCompanyUser' || preg_match('/(?<![.\w])' . preg_quote($var, '/') . '\b(?!\s*\()/', $cond) !== 1) {
+                continue;
+            }
+            $guardish = array_filter($values, static fn (string $v): bool => preg_match('/isCompanyUser|SeeCompanyMenuPermissionPlugin/', $v) === 1);
+            if ($guardish === []) {
+                continue;
+            }
+            // Set once: the alias is its value. Set more than once: undecided (check by hand).
+            $with = count($values) === 1 ? '(' . $values[0] . ')' : '(isCompanyUser in __set_more_than_once__)';
+            $cond = (string) preg_replace('/(?<![.\w])' . preg_quote($var, '/') . '\b(?!\s*\()/', $with, $cond);
+        }
+
+        return $cond;
+    };
+    $findings = [];
+    $stack = [];
+    $vars = [];
+    $derived = [];
+    $inMacro = false;
+    // A condition on the widget itself or a value read from it may be its own access check: check by hand.
+    $widgetCond = static function (string $cond, string $kind) use (&$vars, &$derived): string {
+        $names = array_keys($vars + $derived);
+        if ($kind !== 'none' || $names === []) {
+            return $kind;
+        }
+
+        return preg_match('/\b(?:' . implode('|', array_map('preg_quote', $names)) . ')\b/', $cond) === 1 ? 'unknown' : 'none';
+    };
+    $state = static function () use (&$stack): string {
+        $states = array_column($stack, 'state');
+
+        return in_array('pos', $states, true) ? 'pos' : (in_array('unknown', $states, true) ? 'unknown' : 'none');
+    };
+    $hit = static function (string $token, int $at) use (&$findings, $state, $file, $twigText): void {
+        $s = $state();
+        if ($s === 'pos') {
+            return;
+        }
+        $f = ['file' => $file, 'line' => substr_count($twigText, "\n", 0, $at) + 1, 'token' => $token];
+        if ($s === 'unknown') {
+            $f['note'] = 'guard shape not decided: check by hand';
+        }
+        $findings[] = $f;
+    };
+    foreach ($nodes as $node) {
+        $t = $node['text'];
+        if ($node['type'] === 'tag' && preg_match('/^(\w+)\b\s*(.*)$/s', $t, $m) === 1) {
+            [$name, $arg] = [$m[1], $m[2]];
+            if ($name === 'macro' || $name === 'endmacro') {
+                $inMacro = $name === 'macro';
+                continue;
+            }
+            if ($inMacro) {
+                continue; // a macro body is checked where the macro is called
+            }
+            if ($name === 'if') {
+                $arg = $resolve($arg);
+                $k = $widgetCond($arg, validate_business_guard_kind($arg, $constant));
+                $stack[] = ['type' => 'if', 'kinds' => [$k], 'state' => $k === 'pos' ? 'pos' : ($k === 'unknown' ? 'unknown' : 'none')];
+                continue;
+            }
+            if ($name === 'for') {
+                $stack[] = ['type' => 'for', 'kinds' => [], 'state' => 'none'];
+                continue;
+            }
+            if ($name === 'elseif' || $name === 'else') {
+                $top = array_pop($stack);
+                if ($top === null) {
+                    continue;
+                }
+                if ($top['type'] === 'for') {
+                    $stack[] = $top; // the empty branch of a loop: the guard around the loop still holds
+                    continue;
+                }
+                $priorNeg = in_array('neg', $top['kinds'], true);
+                $priorUnknown = in_array('unknown', $top['kinds'], true);
+                if ($name === 'elseif') {
+                    $arg = $resolve($arg);
+                    $k = $widgetCond($arg, validate_business_guard_kind($arg, $constant));
+                    $top['kinds'][] = $k;
+                    $top['state'] = $priorNeg || $k === 'pos' ? 'pos' : ($priorUnknown || $k === 'unknown' ? 'unknown' : 'none');
+                } else {
+                    $top['state'] = $priorNeg ? 'pos' : ($priorUnknown ? 'unknown' : 'none');
+                }
+                $stack[] = $top;
+                continue;
+            }
+            if ($name === 'endif' || $name === 'endfor') {
+                $want = substr($name, 3);
+                while (($top = array_pop($stack)) !== null && $top['type'] !== $want) {
+                }
+                continue;
+            }
+            if ($name === 'set') {
+                if (preg_match('/^(\w+)\s*=\s*findWidget\(\s*[\'"](\w+)[\'"]/', $arg, $mm) === 1) {
+                    $vars[$mm[1]] = $mm[2];
+                } elseif (preg_match('/^(\w+)\s*=\s*(.*)$/s', $arg, $mm) === 1 && $vars !== [] && preg_match('/\b(?:' . implode('|', array_map('preg_quote', array_keys($vars + $derived))) . ')\b/', $mm[2]) === 1) {
+                    $derived[$mm[1]] = true; // a value read from a widget (`set hasAccess = w.hasCompanyAccess`)
+                }
+                continue; // a set is no render; a set block's body is read as nodes
+            }
+            if (($name === 'widget' || $name === 'widgetGlobal') && preg_match('/^(\w+)\b/', $arg, $mm) === 1 && isset($vars[$mm[1]])) {
+                if (in_array($vars[$mm[1]], $tokens, true)) {
+                    $hit($vars[$mm[1]], $node['at']);
+                }
+                continue;
+            }
+        }
+        if ($inMacro) {
+            continue;
+        }
+        foreach ($macros as $mName => $mTokens) {
+            if (preg_match('/(?<![\w])(?:\w+\.)?' . preg_quote($mName, '/') . '\s*\(/', $t) === 1) {
+                foreach (array_unique($mTokens) as $token) {
+                    $hit($token, $node['at']);
+                }
+            }
+        }
+        if ($node['type'] === 'print' && preg_match('/^(\w+)\b/', $t, $mm) === 1 && isset($vars[$mm[1]]) && in_array($vars[$mm[1]], $tokens, true)) {
+            $hit($vars[$mm[1]], $node['at']);
+            continue;
+        }
+        foreach ($tokensIn($t) as $token) {
+            $hit($token, $node['at']);
+        }
+    }
+
+    return $findings;
+}
+
+/** Is the plugin registered in PHP code (`new X(` or `X::class`), not only named in a comment or a string? */
+function validate_php_registers(string $php, string $class): bool
+{
+    $code = '';
+    foreach (token_get_all($php) as $t) {
+        if (is_array($t) && in_array($t[0], [T_COMMENT, T_DOC_COMMENT, T_CONSTANT_ENCAPSED_STRING, T_INLINE_HTML], true)) {
+            continue;
+        }
+        $code .= is_array($t) ? $t[1] : $t;
+    }
+    $name = '(?:\\\\?(?:[A-Za-z_]\w*\\\\)*)' . preg_quote($class, '/');
+
+    return preg_match('/\bnew\s+' . $name . '\s*\(|\b' . $name . '::class\b/', $code) === 1;
+}
+
+/**
+ * inventory --classify — every inventory source has a class line in the evidence file, and no
+ * source classified `demo-leftover` is still in the manifest.
+ *
+ * @param list<array<string,mixed>> $inventory rows of validate_inventory
+ * @return list<array<string,string>>
+ */
+function validate_inventory_classes(array $inventory, string $evidence): array
+{
+    $findings = [];
+    $lines = explode("\n", $evidence);
+    $classWord = '(project|generic-plumbing|demo-leftover)(?![\w-])';
+    foreach ($inventory as $row) {
+        $source = (string) $row['source'];
+        $class = null;
+        foreach ($lines as $line) {
+            $at = strpos($line, $source);
+            if ($at === false || preg_match('~^[\w./-]~', substr($line, $at + strlen($source), 1)) === 1 || ($at > 0 && preg_match('~[\w.-]$~', substr($line, 0, $at)) === 1 && !str_ends_with(substr($line, 0, $at), './'))) {
+                continue;
+            }
+            $rest = substr($line, $at + strlen($source));
+            if (str_contains($line, '|')) {
+                // A table row: the class is the first cell after the path cell, and it starts with the class word.
+                $cells = array_map('trim', explode('|', $rest));
+                array_shift($cells);
+                $cell = trim((string) (array_values(array_filter($cells, static fn (string $c): bool => $c !== ''))[0] ?? ''), " `*");
+                if (!str_contains($cell, '?') && preg_match('/^' . $classWord . '/', $cell, $m) === 1) {
+                    $class = $m[1];
+                }
+                continue;
+            }
+            // A list line: the path, a separator, then the class word.
+            if (!str_contains($rest, '?') && preg_match('/^[`*]*\s*(?:[:=—–-]+|->)?\s*[`*]*' . $classWord . '/u', $rest, $m) === 1) {
+                $class = $m[1];
+            }
+        }
+        if ($class === null) {
+            $findings[] = ['source' => $source, 'problem' => 'no class (project|generic-plumbing|demo-leftover) in the evidence file'];
+        } elseif ($class === 'demo-leftover') {
+            $findings[] = ['source' => $source, 'problem' => 'classified demo-leftover but still in the manifest'];
+        }
+    }
+
+    return $findings;
+}
+
+/**
+ * Glossary half of translation-coverage: `glossary.<from>` against `glossary.<to>` by key; a target
+ * value identical to the source (three letters or more, not a path, not on the preserve list) is untranslated.
+ *
+ * @param list<string> $files
+ * @param list<string> $preserve
+ * @return array{findings: list<array<string,mixed>>, compared: int}
+ */
+function validate_glossary_diff(array $files, string $from, string $to, array $preserve = []): array
+{
+    $src = validate_glossary_map($files, $from);
+    $dst = validate_glossary_map($files, $to);
+    if ($src === null || $dst === null || $src === []) {
+        return ['findings' => [], 'compared' => 0];
+    }
+    $keep = array_fill_keys($preserve, true);
+    $identical = 0;
+    $compared = 0;
+    $sample = [];
+    $missing = [];
+    foreach ($src as $key => $sv) {
+        $sv = trim($sv);
+        $tv = trim($dst[$key] ?? '');
+        if ($sv === '') {
+            continue;
+        }
+        if ($tv === '') {
+            $missing[] = $key;
+            continue;
+        }
+        $compared++;
+        $text = validate_translatable_text($sv);
+        if ($tv !== $sv || validate_is_path_value($sv) || preg_match_all('/\p{L}/u', $text) < 3 || isset($keep[$key]) || isset($keep[$sv])) {
+            continue;
+        }
+        $identical++;
+        if (count($sample) < 3) {
+            $sample[] = $key;
+        }
+    }
+    $findings = [];
+    if ($identical > 0) {
+        $findings[] = ['file' => 'glossary', 'base' => 'translation', 'identical' => $identical, 'compared' => $compared, 'sample' => $sample];
+    }
+    if ($missing !== []) {
+        $findings[] = ['file' => 'glossary', 'base' => 'translation', 'missing' => count($missing), 'compared' => $compared, 'sample' => array_slice($missing, 0, 3), 'problem' => "keys of glossary.{$from} with no or an empty glossary.{$to} value"];
+    }
+
+    return ['findings' => $findings, 'compared' => 1];
 }

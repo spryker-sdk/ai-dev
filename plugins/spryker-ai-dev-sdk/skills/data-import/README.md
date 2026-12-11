@@ -77,6 +77,8 @@ flowchart TD
   idempotent.
 - **Transaction-aware broker.** The step broker wraps the pipeline so a partial import doesn't leave
   half-written rows.
+- **The project's PHP version.** The generated code runs on PHP 7.4 and newer. Class constants are typed
+  from PHP 8.3; before 8.3 they carry a `@var` doc block. A project older than PHP 7.4 stops the run.
 
 ## Files
 
@@ -85,7 +87,7 @@ flowchart TD
 | [`SKILL.md`](SKILL.md) | The skill — the schema and generator commands with a `picker` example, the P&S boundary and the row-delta verification rule. |
 | `scripts/data-import.php` | The module generator: reads the table from its schema file, writes the nine pieces and the transfer from `templates/module/`, registers the plugin, adds the yml entry, writes the CSV header. Refuses to overwrite a module file without `--force`. |
 | `templates/module/` | One `.tpl` per generated file (config, DataSet, validator, lookup and writer steps, factory, facade, interface, plugin, transfer). |
-| Tests (in the repository, not shipped): `tests/plugins/spryker-ai-dev-sdk/skills/data-import/scripts/` | Tests on a fixture project: each generated PHP file passes `php -l`, the transfer parses, the registration and yml edits, refusals. |
+| Tests (in the repository, not shipped): `tests/plugins/spryker-ai-dev-sdk/skills/data-import/scripts/` | Tests on a fixture project: each generated PHP file passes `php -l`, the transfer parses, the registration and yml edits, refusals. `tests/bin/php74-data-import.test.php`: the output for a PHP 7.4 project passes `bin/php74-check.php`; the version sources and the refusal of PHP 7.3. |
 
 ## Packaging note
 

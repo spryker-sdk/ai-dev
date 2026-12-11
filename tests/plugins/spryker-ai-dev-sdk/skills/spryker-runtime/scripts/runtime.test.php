@@ -216,6 +216,13 @@ write_file($symfony . '/deploy.dev.yml', $anchors);
 write_file($symfony . '/vendor/autoload.php', "<?php\nnamespace Symfony\\Component\\Yaml;\nclass Yaml\n{\n    public static function parse(string \$yaml): array\n    {\n        return ['namespace' => 'anchor_dev', 'docker' => ['ssl' => ['enabled' => true]], 'groups' => ['EU' => ['applications' => ['yves' => ['application' => 'yves', 'endpoints' => ['yves.anchor.local' => ['store' => 'DE']]]]]]];\n    }\n}\n");
 [$symfonyCode, $symfonyOut] = runtime($symfony, ['env']);
 check('deploy file: symfony/yaml from the project vendor parses the full syntax', $symfonyCode === 0 && str_contains($symfonyOut, 'namespace anchor_dev, https') && str_contains($symfonyOut, 'https://yves.anchor.local '));
+// The child runs the project's autoloader: it must not see the password of the login.
+$spy = $tmp . '/project-env-spy';
+write_file($spy . '/deploy.dev.yml', $anchors);
+write_file($spy . '/vendor/autoload.php', str_replace("Yaml;\n", "Yaml;\n\\file_put_contents(__DIR__ . '/seen.txt', \\var_export(\\getenv('SPRYKER_RUNTIME_PASSWORD'), true) . '|' . \\var_export(\\getenv('SPY_MARKER'), true));\n", (string)file_get_contents($symfony . '/vendor/autoload.php')));
+[$spyCode, $spyOut] = runtime($spy, ['env'], [SR_PASSWORD_ENV => 'env-secret-4b3a', 'SPY_MARKER' => 'marker-1']);
+$seen = (string)@file_get_contents($spy . '/vendor/seen.txt');
+check('deploy file: the child that runs the project autoloader does not get SPRYKER_RUNTIME_PASSWORD, other variables stay', $spyCode === 0 && str_contains($spyOut, 'https://yves.anchor.local ') && $seen === "false|'marker-1'");
 // A project autoloader that stops (platform check) or fails (vendor in the middle of an update)
 // does not stop the script: the own parser reads the deploy file.
 $brokenAutoloaders = [
@@ -233,6 +240,12 @@ unlink($project . '/vendor/autoload.php');
 
 [$helpCode, $helpOut] = runtime($project, ['--help']);
 check('--help: exit 0, the output, flags and exit codes of each call', $helpCode === 0 && str_contains($helpOut, 'env       One line per application endpoint') && str_contains($helpOut, '--limit: lines per role') && str_contains($helpOut, '--insecure: accept a self-signed certificate') && str_contains($helpOut, 'Exit codes:') && runtime($project, ['login', '--help'])[0] === 0);
+check('--help: the fetch call and its exit codes', str_contains($helpOut, 'php runtime.php fetch <app> <path> --as <user>') && str_contains($helpOut, 'fetch     One GET') && str_contains($helpOut, "  fetch          0 HTTP 200"));
+check('--help: at most 25 lines', substr_count($helpOut, "\n") <= 25);
+check('--help: local hosts only, --allow-remote for login, fetch and smoke', str_contains($helpOut, 'Login, fetch, smoke: only local hosts (localhost, 127.0.0.1, ::1, *.local, *.localhost, *.test); others with --allow-remote.') && substr_count($helpOut, '[--allow-remote]') === 3);
+$fileHead = strstr((string)file_get_contents(SCRIPT_DIR . '/runtime.php'), 'const SR_HELP', true);
+check('--help is the only usage text: the file docblock points to it', str_contains($fileHead, '`php runtime.php --help`') && !str_contains($fileHead, 'Exit codes') && !str_contains($fileHead, 'php runtime.php login'));
+check('--help: the endpoint order (primal, then without an entry-point)', str_contains($helpOut, 'else the primal endpoint, then one without an entry-point'));
 
 // --- login against a local test server ---
 $freePort = static function (): int {
@@ -297,6 +310,19 @@ if ($path === "/dashboard") {
     echo "Dashboard";
     return true;
 }
+if ($path === "/customer/overview") {
+    file_put_contents(__DIR__ . "/fetch.log", $_SERVER["REQUEST_METHOD"] . "\n", FILE_APPEND);
+    if (($_COOKIE["backoffice-shop"] ?? "") !== ' . var_export($cookieValue, true) . ') {
+        header("Location: /login", true, 302);
+        return true;
+    }
+    echo "<html><head><title>  My Account &amp;\n Orders </title></head><body><p>Your price: 199.20 EUR</p></body></html>";
+    return true;
+}
+if ($path === "/away") {
+    header("Location: http://127.0.0.1:' . $port2 . '/away", true, 302);
+    return true;
+}
 if ($path === "/access-tokens") {
     $body = json_decode((string)file_get_contents("php://input"), true);
     $attributes = $body["data"]["attributes"] ?? [];
@@ -332,8 +358,14 @@ for ($i = 0; $i < 50 && (@fsockopen('127.0.0.1', $port) === false || @fsockopen(
     usleep(100000);
 }
 $local = '127.0.0.1:' . $port;
+// The first yves endpoint is a configurator with its own entry point, on a port where nothing listens:
+// login, fetch and smoke must use the shop endpoint after it.
+do {
+    $configuratorPort = $freePort();
+} while (in_array($configuratorPort, [$port, $port2], true));
+$configurator = '127.0.0.1:' . $configuratorPort;
 write_file($project . '/deploy.local.yml', "namespace: local_dev\ngroups:\n    EU:\n        region: EU\n        applications:\n"
-    . "            yves:\n                application: yves\n                endpoints:\n                    $local:\n                        store: DE\n"
+    . "            yves:\n                application: yves\n                endpoints:\n                    $configurator:\n                        entry-point: Configurator\n                    $local:\n                        store: DE\n"
     . "            boffice:\n                application: backoffice\n                endpoints:\n                    $local:\n                        region: EU\n"
     . "            glue:\n                application: glue\n                endpoints:\n                    $local:\n                        store: DE\n"
     . "            gluebackend:\n                application: glue-backend\n                endpoints:\n                    $local:\n                        region: EU\n"
@@ -350,6 +382,17 @@ check('login: .ai-dev/runtime is ignored by git', trim((string)@file_get_content
 [$yvesCode, $yvesOut] = runtime($project, ['login', 'yves', 'sonia@shop.local', '--deploy-file', 'deploy.local.yml']);
 $outputs[] = $yvesOut;
 check('login yves: the plain password of customer.csv', $yvesCode === 0 && str_contains($yvesOut, 'password from data/import/common/common/customer.csv:2'));
+check('login yves: the shop endpoint, not the configurator endpoint before it', str_contains($yvesOut, "sonia@shop.local at http://$local:") && !str_contains($yvesOut, $configurator));
+$localDeploy = df_parse_yaml((string)file_get_contents($project . '/deploy.local.yml'));
+$agentEndpoint = sr_endpoint($localDeploy, 'deploy.local.yml', SR_LOGINS['agent']['application'], null, null);
+check('login agent: the shop endpoint, not the configurator endpoint', is_array($agentEndpoint) && $agentEndpoint['url'] === "http://$local");
+$smokeUrls = [];
+$smokeYves = sr_smoke($localDeploy, ['yves'], null, false, static function (string $url) use (&$smokeUrls): array {
+    $smokeUrls[] = $url;
+
+    return ['status' => 200, 'url' => $url, 'location' => null, 'body' => '', 'error' => null];
+});
+check('smoke yves: the shop endpoint, not the configurator endpoint', is_array($smokeYves) && $smokeUrls === ["http://$local/"]);
 [$failCode, $failOut] = runtime($project, ['login', 'backoffice', 'admin@shop.local', '--deploy-file', 'deploy.local.yml'], [SR_PASSWORD_ENV => 'wrong-password-123']);
 $outputs[] = $failOut;
 check('login: a refused login -> exit 1, still on the login page, password source named', $failCode === 1 && str_contains($failOut, 'login failed (HTTP 200, landed on /security-gui/login) with the password from the environment variable SPRYKER_RUNTIME_PASSWORD'));
@@ -388,6 +431,20 @@ check('login glue: a refused token -> exit 1', $glueFailCode === 1 && str_contai
 [$hostCode, $hostOut] = runtime($project, ['login', 'backoffice', 'admin@shop.local', '--deploy-file', 'deploy.local.yml', '--host', 'evil.example.com']);
 $outputs[] = $hostOut;
 check('login: a host outside the deploy file -> exit 2, nothing sent', $hostCode === 2 && str_contains($hostOut, 'evil.example.com is not a backoffice host of deploy.local.yml'));
+$pathCases = [
+    'glue-storefront, @host' => ['glue-storefront', 'karl@shop.local', "@127.0.0.1:$port2/token"],
+    'glue, .host' => ['glue', 'karl@shop.local', '.evil.example.com/access-tokens'],
+    'glue-backend, //host' => ['glue-backend', 'admin@shop.local', "//127.0.0.1:$port2/token"],
+    'glue-backend, a URL' => ['glue-backend', 'admin@shop.local', "http://127.0.0.1:$port2/token"],
+    'backoffice, @host' => ['backoffice', 'admin@shop.local', "@127.0.0.1:$port2/security-gui/login"],
+    'yves, .host' => ['yves', 'sonia@shop.local', '.evil.example.com/login'],
+];
+foreach ($pathCases as $case => [$pathApp, $pathUser, $badPath]) {
+    $probeBefore = (string)@file_get_contents($tmp . '/server2/requests.log');
+    [$pathCode, $pathOut] = runtime($project, ['login', $pathApp, $pathUser, '--deploy-file', 'deploy.local.yml', '--path', $badPath]);
+    $outputs[] = $pathOut;
+    check("login --path ($case) -> exit 2, refused before any request", $pathCode === 2 && str_contains($pathOut, "--path $badPath is not a path on the host") && !str_contains($pathOut, 'did not answer') && (string)@file_get_contents($tmp . '/server2/requests.log') === $probeBefore);
+}
 $postsBefore = substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post');
 [$ssoCode, $ssoOut] = runtime($project, ['login', 'backoffice', 'admin@shop.local', '--deploy-file', 'deploy.local.yml', '--path', '/sso/login']);
 $outputs[] = $ssoOut;
@@ -402,6 +459,95 @@ check('login: no password in the repository -> exit 2, names the variable', $noP
 check('login: an account that is not seeded -> exit 2', $unknownCode === 2 && str_contains($unknownOut, 'stranger@shop.local is not a seeded account'));
 [$noAppLoginCode] = runtime($project, ['login', 'merchant-portal', 'harald@shop.local', '--deploy-file', 'deploy.local.yml']);
 check('login: an application the deploy file does not have -> exit 2', $noAppLoginCode === 2);
+
+// --- fetch: one GET with the session file of a login ---
+$fetchArgs = static fn (string $app, string $path, string $user, array $more = []): array => array_merge(['fetch', $app, $path, '--as', $user, '--deploy-file', 'deploy.local.yml'], $more);
+$postsBeforeFetch = substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post');
+[$fetchCode, $fetchOut] = runtime($project, $fetchArgs('yves', '/customer/overview', 'sonia@shop.local', ['--find', '199.20 EUR']));
+$outputs[] = $fetchOut;
+check('fetch: the session of login yves -> exit 0, one line with status, final path, title and the --find count', $fetchCode === 0 && count(explode("\n", trim($fetchOut))) === 1 && str_contains($fetchOut, "yves sonia@shop.local GET http://$local/customer/overview: HTTP 200 on /customer/overview, title \"My Account & Orders\"; \"199.20 EUR\" found 1 time(s)"));
+[$fetchMissCode, $fetchMissOut] = runtime($project, $fetchArgs('yves', '/customer/overview', 'sonia@shop.local', ['--find', 'Approval pending']));
+$outputs[] = $fetchMissOut;
+check('fetch --find: a text the page does not hold -> exit 1', $fetchMissCode === 1 && str_contains($fetchMissOut, '"Approval pending" not found'));
+[$noJarCode, $noJarOut] = runtime($project, $fetchArgs('yves', '/customer/overview', 'karl@shop.local'));
+check('fetch: no session file -> exit 2, names the login command', $noJarCode === 2 && str_contains($noJarOut, 'no session file .ai-dev/runtime/sessions/yves-karl-shop-local.cookies') && str_contains($noJarOut, 'runtime.php login yves karl@shop.local'));
+write_file($project . '/.ai-dev/runtime/sessions/yves-stale-shop-local.cookies', '');
+[$staleCode, $staleOut] = runtime($project, $fetchArgs('yves', '/customer/overview', 'stale@shop.local'));
+check('fetch: a session the application does not accept -> exit 1, landed on the login page', $staleCode === 1 && str_contains($staleOut, 'landed on the login page /login') && str_contains($staleOut, 'runtime.php login yves stale@shop.local'));
+$probeBeforeFetch = (string)@file_get_contents($tmp . '/server2/requests.log');
+[$awayCode, $awayOut] = runtime($project, $fetchArgs('yves', '/away', 'sonia@shop.local'));
+check('fetch: a redirect to a host outside the deploy file -> exit 2, not followed', $awayCode === 2 && str_contains($awayOut, "127.0.0.1:$port2, a host that deploy.local.yml does not name") && (string)@file_get_contents($tmp . '/server2/requests.log') === $probeBeforeFetch);
+[$badPathCode, $badPathOut] = runtime($project, $fetchArgs('yves', "//127.0.0.1:$port2/x", 'sonia@shop.local'));
+check('fetch: a path that is not a path on the host -> exit 2, no request', $badPathCode === 2 && str_contains($badPathOut, 'is not a path on the host') && (string)@file_get_contents($tmp . '/server2/requests.log') === $probeBeforeFetch);
+[$hostFetchCode, $hostFetchOut] = runtime($project, $fetchArgs('yves', '/customer/overview', 'sonia@shop.local', ['--host', 'evil.example.com']));
+check('fetch: --host outside the deploy file -> exit 2', $hostFetchCode === 2 && str_contains($hostFetchOut, 'evil.example.com is not a yves host of deploy.local.yml'));
+[$tokenAppCode, $tokenAppOut] = runtime($project, $fetchArgs('glue', '/customers', 'karl@shop.local'));
+check('fetch: a token application -> exit 2, names the session applications', $tokenAppCode === 2 && str_contains($tokenAppOut, 'yves|agent|backoffice|merchant-portal'));
+[$noAsCode] = runtime($project, ['fetch', 'yves', '/customer/overview', '--deploy-file', 'deploy.local.yml']);
+check('fetch: without --as -> exit 2', $noAsCode === 2);
+$fetchMethods = array_filter(explode("\n", (string)@file_get_contents($tmp . '/server/fetch.log')));
+check('fetch: read-only: GET requests only, no login POST', $fetchMethods !== [] && array_unique($fetchMethods) === ['GET'] && substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post') === $postsBeforeFetch);
+
+// --- writes under .ai-dev: no symlink, nothing outside the project root ---
+$linkedProject = static function (string $name) use ($tmp, $project): string {
+    $dir = $tmp . '/' . $name;
+    write_file($dir . '/deploy.local.yml', (string)file_get_contents($project . '/deploy.local.yml'));
+
+    return $dir;
+};
+$outsideEmpty = static fn (string $dir): bool => is_dir($dir) && array_diff((array)scandir($dir), ['.', '..']) === [];
+$linkCases = [
+    'a symlinked .ai-dev (session login)' => ['/.ai-dev', 'backoffice', 'admin@shop.local', $adminPassword],
+    'a symlinked sessions folder (token login)' => ['/.ai-dev/runtime/sessions', 'glue', 'karl@shop.local', $fixturePassword],
+];
+foreach ($linkCases as $case => [$link, $linkApp, $linkUser, $linkPassword]) {
+    $linked = $linkedProject('linked-' . md5($case));
+    $outside = $tmp . '/outside-' . md5($case);
+    mkdir($outside);
+    @mkdir(dirname($linked . $link), 0777, true);
+    symlink($outside, $linked . $link);
+    $postsBeforeLink = substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post');
+    [$linkCode, $linkOut] = runtime($linked, ['login', $linkApp, $linkUser, '--deploy-file', 'deploy.local.yml'], [SR_PASSWORD_ENV => $linkPassword]);
+    $outputs[] = $linkOut;
+    check("login: $case out of the project -> exit 2, nothing written, nothing requested", $linkCode === 2 && str_contains($linkOut, 'outside the project root') && $outsideEmpty($outside) && substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post') === $postsBeforeLink);
+}
+$tokenLinked = $linkedProject('linked-token-file');
+mkdir($tokenLinked . '/.ai-dev/runtime/sessions', 0777, true);
+file_put_contents($tmp . '/outside-rc', "keep\n");
+symlink($tmp . '/outside-rc', $tokenLinked . '/.ai-dev/runtime/sessions/glue-karl-shop-local.token');
+[$tokenLinkCode, $tokenLinkOut] = runtime($tokenLinked, ['login', 'glue', 'karl@shop.local', '--deploy-file', 'deploy.local.yml'], [SR_PASSWORD_ENV => $fixturePassword]);
+$outputs[] = $tokenLinkOut;
+check('login: a token file that is a symlink -> exit 2, the target keeps its content', $tokenLinkCode === 2 && str_contains($tokenLinkOut, 'outside the project root: refused; nothing written') && file_get_contents($tmp . '/outside-rc') === "keep\n");
+$insideLinked = $linkedProject('linked-token-inside');
+mkdir($insideLinked . '/.ai-dev/runtime/sessions', 0777, true);
+file_put_contents($insideLinked . '/composer.json', "{}\n");
+symlink($insideLinked . '/composer.json', $insideLinked . '/.ai-dev/runtime/sessions/glue-karl-shop-local.token');
+[$insideCode, $insideOut] = runtime($insideLinked, ['login', 'glue', 'karl@shop.local', '--deploy-file', 'deploy.local.yml'], [SR_PASSWORD_ENV => $fixturePassword]);
+$outputs[] = $insideOut;
+check('login: a token file that is a symlink inside the project -> exit 2, the target keeps its content', $insideCode === 2 && str_contains($insideOut, 'is a symlink') && file_get_contents($insideLinked . '/composer.json') === "{}\n");
+$ignoreLinked = $linkedProject('linked-gitignore');
+mkdir($ignoreLinked . '/.ai-dev/runtime', 0777, true);
+symlink($tmp . '/outside-gitignore', $ignoreLinked . '/.ai-dev/runtime/.gitignore');
+[$ignoreCode, $ignoreOut] = runtime($ignoreLinked, ['login', 'backoffice', 'admin@shop.local', '--deploy-file', 'deploy.local.yml'], [SR_PASSWORD_ENV => $adminPassword]);
+$outputs[] = $ignoreOut;
+check('login: a dangling .gitignore symlink -> exit 2, its target is not created', $ignoreCode === 2 && !file_exists($tmp . '/outside-gitignore') && !is_dir($ignoreLinked . '/.ai-dev/runtime/sessions'));
+
+// --- hosts that are not local ---
+check('local hosts: localhost, 127.0.0.1, ::1, *.local, *.localhost, *.test', df_is_local_host('localhost') && df_is_local_host('127.0.0.1') && df_is_local_host('[::1]') && df_is_local_host('Yves.DE.Shop.Local') && df_is_local_host('a.localhost') && df_is_local_host('shop.test') && !df_is_local_host('shop.example.com') && !df_is_local_host('local.example.com') && !df_is_local_host('127.0.0.2') && !df_is_local_host('shop.local.example.com'));
+write_file($project . '/deploy.remote.yml', str_replace("            boffice:\n                application: backoffice\n                endpoints:\n                    $local:", "            boffice:\n                application: backoffice\n                endpoints:\n                    backoffice.shop-prod.example.com:", (string)file_get_contents($project . '/deploy.local.yml')));
+check('remote hosts: the application hosts of the deploy file that are not local', df_remote_hosts(df_parse_yaml((string)file_get_contents($project . '/deploy.remote.yml'))) === ['backoffice.shop-prod.example.com']);
+$postsBeforeRemote = substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post');
+foreach (['login yves (a local host of a deploy file with a remote host)' => ['login', 'yves', 'sonia@shop.local'], 'login backoffice' => ['login', 'backoffice', 'admin@shop.local'], 'fetch' => ['fetch', 'yves', '/customer/overview', '--as', 'sonia@shop.local']] as $case => $remoteArgs) {
+    [$remoteCode, $remoteOut] = runtime($project, array_merge($remoteArgs, ['--deploy-file', 'deploy.remote.yml']));
+    $outputs[] = $remoteOut;
+    check("$case: a deploy file with a host that is not local -> exit 2, nothing requested, names --allow-remote", $remoteCode === 2 && str_contains($remoteOut, 'deploy.remote.yml names hosts that are not local: backoffice.shop-prod.example.com. Nothing was requested. Give --allow-remote') && !str_contains($remoteOut, 'logged in'));
+}
+check('login, fetch: nothing sent to the remote deploy file', substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post') === $postsBeforeRemote);
+[$allowCode, $allowOut] = runtime($project, ['login', 'yves', 'sonia@shop.local', '--deploy-file', 'deploy.remote.yml', '--allow-remote']);
+$outputs[] = $allowOut;
+check('login --allow-remote: the login runs', $allowCode === 0 && str_contains($allowOut, 'logged in (HTTP 200'));
+[$remoteEnvCode, $remoteEnvOut] = runtime($project, ['env', '--deploy-file', 'deploy.remote.yml', '--app', 'backoffice']);
+check('env: sends no request, prints a deploy file with a remote host', $remoteEnvCode === 0 && str_contains($remoteEnvOut, 'http://backoffice.shop-prod.example.com '));
 proc_terminate($server);
 proc_close($server);
 proc_terminate($server2);
@@ -412,6 +558,67 @@ check('login: the host does not answer -> exit 3', $downCode === 3 && str_contai
 
 $all = implode("\n", array_merge($outputs, [$envOut, $accOut]));
 check('no secret on standard output: passwords, hash, cookie value, token', !str_contains($all, $adminPassword) && !str_contains($all, $customerPassword) && !str_contains($all, $fixturePassword) && !str_contains($all, 'wrong-password-123') && !str_contains($all, $hash) && !str_contains($all, $cookieValue) && !str_contains($all, $tokenValue));
+
+// --- smoke ---
+$smokeDeploy = ['namespace' => 'x', 'groups' => ['EU' => ['region' => 'EU', 'applications' => [
+    'bo' => ['application' => 'backoffice', 'endpoints' => ['bo.local' => []]],
+    'gw' => ['application' => 'backend-gateway', 'endpoints' => ['gw.local' => []]],
+]]]];
+$probe = static fn (array $statuses): callable => static fn (string $url): array => ['status' => $statuses[parse_url($url, PHP_URL_HOST)] ?? 0, 'url' => $url, 'location' => null, 'body' => '', 'error' => null];
+$smokeOk = sr_smoke($smokeDeploy, ['backoffice', 'backend-gateway'], null, false, $probe(['bo.local' => 200, 'gw.local' => 200]));
+check('smoke: both applications answer 200, routes from the table', is_array($smokeOk) && count($smokeOk) === 2 && $smokeOk[0]['url'] === 'http://bo.local/security-gui/login' && $smokeOk[1]['url'] === 'http://gw.local/health-check' && $smokeOk[0]['ok'] && $smokeOk[1]['ok']);
+$smokeBad = sr_smoke($smokeDeploy, ['backoffice', 'backend-gateway'], null, false, $probe(['bo.local' => 200, 'gw.local' => 500]));
+check('smoke: a status that is not 200 is not ok', is_array($smokeBad) && $smokeBad[0]['ok'] && !$smokeBad[1]['ok'] && $smokeBad[1]['status'] === 500);
+check('smoke: an application the deploy file does not name is refused', is_string(sr_smoke($smokeDeploy, ['yves'], null, false, $probe([]))));
+$smokeProject = $tmp . '/smoke';
+write_file($smokeProject . '/deploy.dev.yml', "version: '0.1'\nnamespace: x\ngroups:\n    EU:\n        region: EU\n        applications:\n            bo:\n                application: backoffice\n                endpoints:\n                    '127.0.0.1:1':\n                        primal: true\n");
+[$smokeCode] = runtime($smokeProject, ['smoke', '--app', 'backoffice']);
+check('smoke CLI: not the project root (no composer.json) -> exit 2, nothing written', $smokeCode === 2 && !is_dir($smokeProject . '/.ai-dev'));
+write_file($smokeProject . '/composer.json', '{}');
+[$smokeCode, $smokeOut] = runtime($smokeProject, ['smoke', '--app', 'backoffice']);
+check('smoke CLI: a host that does not answer -> exit 1, FAIL line, smoke.json written', $smokeCode === 1 && str_contains($smokeOut, 'FAIL') && str_contains($smokeOut, 'no answer') && is_file($smokeProject . '/.ai-dev/runtime/smoke.json'));
+[$smokeCode2] = runtime($smokeProject, ['smoke', '--app', 'backend-gateway']);
+check('smoke CLI: an application the deploy file lacks -> exit 2', $smokeCode2 === 2);
+foreach ([',', ''] as $emptyApps) {
+    [$smokeCode3] = runtime($smokeProject, ['smoke', '--app', $emptyApps]);
+    check("smoke CLI: --app '$emptyApps' names no application -> exit 2", $smokeCode3 === 2);
+}
+$smokeSym = $tmp . '/smoke-sym';
+write_file($smokeSym . '/composer.json', '{}');
+copy($smokeProject . '/deploy.dev.yml', $smokeSym . '/deploy.dev.yml');
+mkdir($tmp . '/smoke-outside');
+symlink($tmp . '/smoke-outside', $smokeSym . '/.ai-dev');
+[$smokeCode4] = runtime($smokeSym, ['smoke', '--app', 'backoffice']);
+check('smoke CLI: a .ai-dev symlink out of the project -> exit 2, nothing written', $smokeCode4 === 2 && !is_dir($tmp . '/smoke-outside/runtime'));
+
+foreach (['runtime folder' => '/.ai-dev/runtime', 'smoke.json file' => '/.ai-dev/runtime/smoke.json'] as $case => $link) {
+    $p2 = $tmp . '/smoke-' . md5($case);
+    write_file($p2 . '/composer.json', '{}');
+    copy($smokeProject . '/deploy.dev.yml', $p2 . '/deploy.dev.yml');
+    @mkdir(dirname($p2 . $link), 0777, true);
+    $target = $tmp . '/smoke-out-' . md5($case);
+    $case === 'runtime folder' ? mkdir($target) : file_put_contents($target, 'outside');
+    symlink($target, $p2 . $link);
+    [$c] = runtime($p2, ['smoke', '--app', 'backoffice']);
+    check("smoke CLI: a symlinked $case out of the project -> exit 2", $c === 2 && !is_file($target . '/smoke.json') && (is_dir($target) || file_get_contents($target) === 'outside'));
+}
+
+$remoteSmoke = ['namespace' => 'x', 'groups' => ['EU' => ['region' => 'EU', 'applications' => ['bo' => ['application' => 'backoffice', 'endpoints' => ['bo.example.com' => []]]]]]];
+$probed = [];
+$recorder = static function (string $url) use (&$probed): array {
+    $probed[] = $url;
+
+    return ['status' => 200, 'url' => $url, 'location' => null, 'body' => '', 'error' => null];
+};
+$smokeRemote = sr_smoke($remoteSmoke, ['backoffice'], null, false, $recorder, 'deploy.prod.yml');
+check('smoke: a host that is not local -> refused, no request', is_string($smokeRemote) && str_contains($smokeRemote, 'deploy.prod.yml names hosts that are not local: bo.example.com') && $probed === []);
+$smokeAllowed = sr_smoke($remoteSmoke, ['backoffice'], null, false, $recorder, 'deploy.prod.yml', true);
+check('smoke with --allow-remote: the request goes to the host', is_array($smokeAllowed) && $probed === ['http://bo.example.com/security-gui/login']);
+$smokeRemoteProject = $tmp . '/smoke-remote';
+write_file($smokeRemoteProject . '/composer.json', '{}');
+write_file($smokeRemoteProject . '/deploy.dev.yml', str_replace("'127.0.0.1:1'", 'bo.example.com', (string)file_get_contents($smokeProject . '/deploy.dev.yml')));
+[$smokeRemoteCode, $smokeRemoteOut] = runtime($smokeRemoteProject, ['smoke', '--app', 'backoffice']);
+check('smoke CLI: a host that is not local -> exit 2, nothing written', $smokeRemoteCode === 2 && str_contains($smokeRemoteOut, '--allow-remote') && !is_dir($smokeRemoteProject . '/.ai-dev'));
 
 $cleanup = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($cleanup as $entry) {

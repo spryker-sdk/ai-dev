@@ -13,11 +13,14 @@
  *                       [--schema <file>] [--namespace <Ns>] [--force]
  *
  * The script writes only inside the project, and its detail to .ai-dev/data-import/data-import.md. It
- * refuses to overwrite an existing module file unless --force is given; the registration and the yml entry
- * are added only when absent. It runs no console command.
+ * refuses to overwrite an existing module file unless --force is given. It never replaces an existing
+ * transfer file or CSV, also with --force. The registration and the yml entry are added only when absent.
+ * It runs no console command. The generated code runs on the project's PHP version (7.4 and newer): typed
+ * class constants only from PHP 8.3.
  *
  * Exit codes: 0 everything written; 1 refused (a file exists) or an edit left for a hand edit; 2 the script
- * could not run (usage, no schema for the table, no composer.json in the working folder).
+ * could not run (usage, no schema for the table, no composer.json in the working folder, a PHP version
+ * older than 7.4).
  */
 
 declare(strict_types=1);
@@ -27,6 +30,8 @@ const DI_TEMPLATES = __DIR__ . '/../templates/module';
 const DI_CSV_DIR = 'data/import/common/common';
 const DI_INT_TYPES = ['INTEGER', 'BIGINT', 'SMALLINT', 'TINYINT'];
 const DI_MAX_LINES = 12;
+const DI_MIN_PHP = '7.4';
+const DI_TYPED_CONSTANTS_PHP = '8.3';
 
 const DI_HELP = <<<'HELP'
 Usage (from the project root):
@@ -60,8 +65,15 @@ after the last data_entity entry of that file.
   --type     the import type (default: the entity in kebab-case)
   <Ns>       --namespace, else the first entry of KernelConstants::PROJECT_NAMESPACES, else Pyz
 
-An existing module file stops the run before any write (--force replaces them). Each written PHP file is
-checked with the PHP tokenizer. The CSV gets the header row only: the rows are yours.
+An existing module file stops the run before any write (--force replaces the files of <Module>DataImport).
+The script never replaces an existing transfer file or CSV, also with --force: it keeps them and names the
+transfer properties or the CSV header row to add by hand. Each written PHP file is checked with the PHP
+tokenizer. A new CSV gets the header row only: the rows are yours.
+
+The PHP version of the project: composer.json config.platform.php, else the lowest version that
+require.php allows, else the lowest spryker/php image of the deploy*.yml files. From PHP 8.3 the class
+constants are typed; before 8.3 they are untyped with a @var doc block. The rest of the code runs on
+PHP 7.4 and newer. An older version stops the run (exit 2); no version found gives the PHP 7.4 form.
 
 Output: at most 12 lines; the detail goes to .ai-dev/data-import/data-import.md.
 
@@ -86,6 +98,56 @@ function di_project_namespace(string $root): string
     }
 
     return 'Pyz';
+}
+
+/** The lowest major.minor version that a composer version constraint allows, or null. */
+function di_constraint_lowest(string $constraint): ?string
+{
+    $lowest = null;
+    foreach (preg_split('/\s*\|\|?\s*/', $constraint) ?: [] as $alternative) {
+        $lowerBounds = (string) preg_replace('/(?:<=?|!=)\s*[0-9.*x]+/', '', $alternative);
+        if (preg_match('/(\d+)(?:\.(\d+))?/', $lowerBounds, $m) !== 1) {
+            continue;
+        }
+        $version = $m[1] . '.' . ($m[2] ?? '0');
+        if ($lowest === null || version_compare($version, $lowest, '<')) {
+            $lowest = $version;
+        }
+    }
+
+    return $lowest;
+}
+
+/**
+ * The PHP version the generated code runs on: composer.json config.platform.php, else the lowest version
+ * that require.php allows, else the lowest spryker/php image of the deploy*.yml files.
+ *
+ * @return array{version: ?string, source: string}
+ */
+function di_php_version(string $root): array
+{
+    $composer = json_decode((string) @file_get_contents($root . '/composer.json'), true);
+    $platform = is_array($composer) ? ($composer['config']['platform']['php'] ?? null) : null;
+    if (is_string($platform) && preg_match('/^(\d+)\.(\d+)/', $platform, $m) === 1) {
+        return ['version' => "{$m[1]}.{$m[2]}", 'source' => "composer.json config.platform.php {$platform}"];
+    }
+    $require = is_array($composer) ? ($composer['require']['php'] ?? null) : null;
+    $lowest = is_string($require) ? di_constraint_lowest($require) : null;
+    if ($lowest !== null) {
+        return ['version' => $lowest, 'source' => "composer.json require.php {$require}"];
+    }
+    $found = ['version' => null, 'source' => 'no version found in composer.json or deploy*.yml'];
+    foreach (glob($root . '/deploy*.yml') ?: [] as $file) {
+        preg_match_all('#spryker/php:(\d+)\.(\d+)#', (string) file_get_contents($file), $images, PREG_SET_ORDER);
+        foreach ($images as $image) {
+            $version = "{$image[1]}.{$image[2]}";
+            if ($found['version'] === null || version_compare($version, $found['version'], '<')) {
+                $found = ['version' => $version, 'source' => basename($file) . " image spryker/php:{$version}"];
+            }
+        }
+    }
+
+    return $found;
 }
 
 function di_camel(string $snake): string
@@ -358,7 +420,7 @@ function di_finish(string $root, array $lines, array $detail, int $exit): int
 // --- generation ------------------------------------------------------------------------------------
 
 /**
- * @return array{files: array<string, string>, notes: list<string>, plugin: string, csv: string, type: string}|string
+ * @return array{files: array<string, string>, shared: array<string, string>, properties: list<string>, entity: string, notes: list<string>, plugin: string, csv: string, type: string}|string
  */
 function di_build(string $root, array $o): array|string
 {
@@ -482,11 +544,14 @@ function di_build(string $root, array $o): array|string
     $common = [
         '{{NS}}' => $ns, '{{MODULE}}' => $module, '{{ENTITY}}' => $entity, '{{ENTITY_UPPER}}' => $upper,
         '{{TYPE}}' => $type, '{{CSV}}' => "common/common/{$csvName}", '{{PLURAL}}' => di_plural($entity), '{{TABLE}}' => $o['table'],
+        // Typed class constants from PHP 8.3; before, the type goes into a @var doc block.
+        '{{CONST_STRING}}' => $o['typedConstants'] ? 'string ' : '', '{{CONST_ARRAY}}' => $o['typedConstants'] ? 'array ' : '',
+        '{{CONST_STRING_DOC}}' => $o['typedConstants'] ? '' : "/**\n     * @var string\n     */\n    ",
     ];
     $files = [];
     $files["{$base}/{$module}Config.php"] = di_render('Config.php.tpl', $common);
     $files["{$base}/Business/DataSet/{$set}.php"] = di_render('DataSetInterface.php.tpl', $common + [
-        '{{CONSTANTS}}' => implode("\n", array_map(static fn (string $c, string $v): string => "    public const string {$c} = '{$v}';", array_keys($constants), $constants)),
+        '{{CONSTANTS}}' => implode($o['typedConstants'] ? "\n" : "\n\n", array_map(static fn (string $c, string $v): string => "    {$common['{{CONST_STRING_DOC}}']}public const {$common['{{CONST_STRING}}']}{$c} = '{$v}';", array_keys($constants), $constants)),
     ]);
     $files["{$stepDir}/{$entity}RequiredFieldValidatorStep.php"] = di_render('RequiredFieldValidatorStep.php.tpl', $common + [
         '{{REQUIRED}}' => implode("\n", array_map(static fn (string $c): string => "        {$set}::{$c},", $required)),
@@ -522,9 +587,12 @@ function di_build(string $root, array $o): array|string
     foreach ($files as $path => $code) {
         $files[$path] = di_sort_uses($code);
     }
-    $files["src/{$ns}/Shared/{$o['module']}/Transfer/" . strtolower(di_upper($o['module'])) . '.transfer.xml'] = di_render('transfer.xml.tpl', $common + ['{{PROPERTIES}}' => implode("\n", $properties)]);
+    // Files outside the module: written only when absent, never replaced.
     $header = array_values(array_diff(array_values($constants), array_keys($lookups)));
-    $files[$csv] = implode(',', $header) . "\n";
+    $shared = [
+        "src/{$ns}/Shared/{$o['module']}/Transfer/" . strtolower(di_upper($o['module'])) . '.transfer.xml' => di_render('transfer.xml.tpl', $common + ['{{PROPERTIES}}' => implode("\n", $properties)]),
+        $csv => implode(',', $header) . "\n",
+    ];
 
     $notes = ["schema: {$table['file']} ({$table['phpName']}), upsert key {$key}"];
     foreach ($table['fks'] as $fk => $ref) {
@@ -533,7 +601,7 @@ function di_build(string $root, array $o): array|string
         }
     }
 
-    return ['files' => $files, 'notes' => $notes, 'plugin' => "{$ns}\\Zed\\{$module}\\Communication\\Plugin\\{$entity}DataImportPlugin", 'csv' => $csv, 'type' => $type];
+    return ['files' => $files, 'shared' => $shared, 'properties' => $properties, 'entity' => $entity, 'notes' => $notes, 'plugin' => "{$ns}\\Zed\\{$module}\\Communication\\Plugin\\{$entity}DataImportPlugin", 'csv' => $csv, 'type' => $type];
 }
 
 // --- main ------------------------------------------------------------------------------------------
@@ -582,17 +650,31 @@ function di_main(array $argv): int
         return di_fail("--yml {$o['yml']}: no such file.");
     }
     $o['namespace'] ??= di_project_namespace($root);
+    $php = di_php_version($root);
+    if ($php['version'] !== null && version_compare($php['version'], DI_MIN_PHP, '<')) {
+        return di_fail("PHP {$php['version']} ({$php['source']}): the generated module needs PHP 7.4 or newer (typed properties). Nothing is written. Write the module by hand for PHP {$php['version']}, or raise the project's PHP version first.");
+    }
+    $o['typedConstants'] = $php['version'] !== null && version_compare($php['version'], DI_TYPED_CONSTANTS_PHP, '>=');
     $build = di_build($root, $o);
     if (is_string($build)) {
         return di_fail($build);
     }
     $existing = array_values(array_filter(array_keys($build['files']), static fn (string $p): bool => is_file($root . '/' . $p)));
     if ($existing !== [] && !$o['force']) {
-        return di_finish($root, ['refused: ' . count($existing) . ' file(s) exist (first: ' . $existing[0] . ') — nothing written; --force replaces them'], array_map(static fn (string $p): string => "exists: {$p}", $existing), 1);
+        return di_finish($root, ['refused: ' . count($existing) . " module file(s) exist (first: {$existing[0]}) — nothing written; --force replaces the files of {$o['module']}DataImport"], array_map(static fn (string $p): string => "exists: {$p}", $existing), 1);
     }
     foreach ($build['files'] as $path => $code) {
         if (str_ends_with($path, '.php') && !di_parses($code)) {
             return di_finish($root, ["refused: the generated {$path} does not parse — nothing written"], [], 2);
+        }
+    }
+    // The transfer file and the CSV can hold other transfers and rows: an existing one is kept, also with --force.
+    $kept = [];
+    foreach ($build['shared'] as $path => $code) {
+        if (is_file($root . '/' . $path)) {
+            $kept[$path] = (string) file_get_contents($root . '/' . $path);
+        } else {
+            $build['files'][$path] = $code;
         }
     }
     foreach ($build['files'] as $path => $code) {
@@ -602,8 +684,24 @@ function di_main(array $argv): int
     $exit = 0;
     $lines = [
         'module: ' . count($build['files']) . " file(s) written for {$o['module']}DataImport (" . ($existing === [] ? 'new' : count($existing) . ' replaced with --force') . "), import type {$build['type']}",
+        ($php['version'] === null ? "php: {$php['source']}" : "php: {$php['version']} from {$php['source']}") . ' — ' . ($o['typedConstants'] ? 'typed class constants' : 'class constants with a @var doc block, the PHP 7.4 form'),
         ...$build['notes'],
     ];
+    $detail = [];
+    foreach ($kept as $path => $text) {
+        if ($path === $build['csv']) {
+            continue;
+        }
+        $defined = str_contains($text, '<transfer name="' . $build['entity'] . '"');
+        $missing = array_values(array_filter(array_map('trim', $build['properties']), static fn (string $p): bool => !$defined || !str_contains($text, $p)));
+        if ($missing === []) {
+            $lines[] = "transfer: {$path} kept, it defines {$build['entity']} already";
+        } else {
+            $lines[] = "transfer: {$path} exists and is kept — add the {$build['entity']} transfer properties by hand (listed in the detail file)";
+            $detail[] = "add to {$path}, in <transfer name=\"{$build['entity']}\">: " . implode(' ', $missing);
+            $exit = 1;
+        }
+    }
 
     // Registration.
     $providers = [];
@@ -645,9 +743,17 @@ function di_main(array $argv): int
             $lines[] = "yml: entry added to {$o['yml']}";
         }
     }
-    $lines[] = "csv: {$build['csv']} has the header row only — add the rows";
+    $header = rtrim($build['shared'][$build['csv']], "\n");
+    if (!isset($kept[$build['csv']])) {
+        $lines[] = "csv: {$build['csv']} has the header row only — add the rows";
+    } elseif (rtrim((string) strtok($kept[$build['csv']], "\n"), "\r") === $header) {
+        $lines[] = "csv: {$build['csv']} kept, its header row matches";
+    } else {
+        $lines[] = "csv: {$build['csv']} exists and is kept — its header row must be: {$header}";
+        $exit = 1;
+    }
 
-    return di_finish($root, $lines, array_map(static fn (string $p): string => "written: {$p}", array_keys($build['files'])), $exit);
+    return di_finish($root, $lines, array_merge($detail, array_map(static fn (string $p): string => "written: {$p}", array_keys($build['files'])), array_map(static fn (string $p): string => "kept: {$p}", array_keys($kept))), $exit);
 }
 
 if (realpath($argv[0] ?? '') === __FILE__) {

@@ -27,7 +27,7 @@ class {{ENTITY}}DataImportPlugin extends AbstractPlugin implements DataImportPlu
      * @api
      */
     public function import(
-        ?DataImporterConfigurationTransfer $dataImporterConfigurationTransfer = null,
+        ?DataImporterConfigurationTransfer $dataImporterConfigurationTransfer = null
     ): DataImporterReportTransfer {
         return $this->getFacade()->import{{PLURAL}}($dataImporterConfigurationTransfer);
     }

@@ -19,6 +19,8 @@
  * Usage:
  *   php $UP/twig-shadow-map.php snapshot   # BEFORE composer update
  *   php $UP/twig-shadow-map.php diff       # AFTER composer update
+ *   php $UP/twig-shadow-map.php resolve <project file> --reason <text>   # ported by hand
+ *   php $UP/twig-shadow-map.php skip-app <Yves|Zed> --reason <text>     # the project does not run it
  *   [--limit N]                            # findings printed (default 10, 0 = counts only)
  *
  * snapshot: maps every shadowing project file to its vendor counterpart, records the vendor
@@ -27,6 +29,14 @@
  * diff:     reports (exit 1) every shadowed vendor file that CHANGED or was REMOVED, with a
  *           ready three-way merge command — plus, informationally (no exit-code impact),
  *           NEW vendor files that appeared inside a module scope the project overrides.
+ *           A changed file is PORTED, not a conflict, when the three-way merge of the vendor change
+ *           into the project file changes nothing. A file marked with `resolve` is RESOLVED while
+ *           its vendor file stays as it was when marked. Files of an application marked with
+ *           `skip-app` are SKIPPED. PORTED, RESOLVED and SKIPPED do not set exit 1.
+ * resolve:  records a project file whose vendor change was ported by hand (a semantic merge, or an
+ *           override that extends the core file and whose blocks were checked).
+ * skip-app: records an application the project does not run, after the developer confirmed it.
+ * Both write twig-shadow-decisions.json. Exit 2: usage, no snapshot, or a file not in the snapshot.
  */
 
 declare(strict_types=1);
@@ -38,14 +48,97 @@ $stateDir = spryker_upgrade_state_dir($root);
 $mapFile = $stateDir . '/twig-shadow-map.json';
 $baselineDir = $stateDir . '/vendor-baseline';
 $reportFile = $stateDir . '/twig-conflicts-report.json';
+$decisionsFile = $stateDir . '/twig-shadow-decisions.json';
 
 $extensions = ['twig', 'scss', 'ts', 'js', 'css'];
 
 $options = spryker_upgrade_output_options($argv);
 $mode = $argv[1] ?? '';
-if (!in_array($mode, ['snapshot', 'diff'], true)) {
-    fwrite(STDERR, "Usage: twig-shadow-map.php <snapshot|diff>\n");
+$usage = "Usage: twig-shadow-map.php snapshot|diff | resolve <project file> --reason <text> | skip-app <Yves|Zed> --reason <text>\n";
+if (!in_array($mode, ['snapshot', 'diff', 'resolve', 'skip-app'], true)) {
+    fwrite(STDERR, $usage);
     exit(2);
+}
+
+/**
+ * The application (Yves or Zed) of a project or vendor path.
+ */
+function shadowApp(string $path): string
+{
+    return preg_match('#(^|/)src/[^/]+/(Yves|Zed)/#', $path, $m) ? $m[2] : '';
+}
+
+/**
+ * Whether the vendor change is already in the project file: the three-way merge of baseline -> new
+ * vendor into the project file returns the project file unchanged and without a conflict.
+ */
+function shadowChangePorted(string $projectFile, string $baselineFile, string $vendorFile): bool
+{
+    if (!is_file($baselineFile)) {
+        return false;
+    }
+    $process = proc_open(['git', 'merge-file', '-p', $projectFile, $baselineFile, $vendorFile], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($process)) {
+        return false;
+    }
+    $merged = (string)stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return proc_close($process) === 0 && $merged === (string)file_get_contents($projectFile);
+}
+
+/**
+ * @return array{resolved: array<string, array{vendorHash: string, reason: string}>, skippedApps: array<string, string>}
+ */
+function shadowDecisions(string $file): array
+{
+    $data = is_file($file) ? json_decode((string)file_get_contents($file), true) : null;
+
+    return [
+        'resolved' => is_array($data['resolved'] ?? null) ? $data['resolved'] : [],
+        'skippedApps' => is_array($data['skippedApps'] ?? null) ? $data['skippedApps'] : [],
+    ];
+}
+
+if (in_array($mode, ['resolve', 'skip-app'], true)) {
+    $subject = $argv[2] ?? '';
+    $reasonAt = array_search('--reason', $argv, true);
+    $reason = $reasonAt === false ? '' : trim((string)($argv[$reasonAt + 1] ?? ''));
+    if ($subject === '' || $subject === '--reason' || $reason === '') {
+        fwrite(STDERR, $usage);
+        exit(2);
+    }
+    $decisions = shadowDecisions($decisionsFile);
+    if ($mode === 'skip-app') {
+        if (!in_array($subject, ['Yves', 'Zed'], true)) {
+            fwrite(STDERR, "skip-app takes Yves or Zed\n");
+            exit(2);
+        }
+        $decisions['skippedApps'][$subject] = $reason;
+        $done = "Recorded: $subject files are skipped";
+    } else {
+        $snapshot = is_file($mapFile) ? json_decode((string)file_get_contents($mapFile), true) : null;
+        $relPath = str_starts_with($subject, $root . '/') ? substr($subject, strlen($root) + 1) : $subject;
+        $entry = null;
+        foreach ($snapshot['entries'] ?? [] as $candidate) {
+            if ($candidate['project'] === $relPath) {
+                $entry = $candidate;
+            }
+        }
+        if ($entry === null) {
+            fwrite(STDERR, "$relPath is not a shadowing file of the snapshot ($mapFile)\n");
+            exit(2);
+        }
+        $vendorAbs = $root . '/' . $entry['vendor'];
+        $decisions['resolved'][$relPath] = ['vendorHash' => is_file($vendorAbs) ? (string)md5_file($vendorAbs) : '', 'reason' => $reason];
+        $done = "Recorded: $relPath is resolved while its vendor file stays as it is now";
+    }
+    ksort($decisions['resolved']);
+    file_put_contents($decisionsFile, json_encode($decisions, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+    echo $done . "\n";
+    exit(0);
 }
 
 /**
@@ -236,17 +329,38 @@ if (!is_file($mapFile)) {
 }
 
 $snapshot = json_decode((string)file_get_contents($mapFile), true);
+$decisions = shadowDecisions($decisionsFile);
 $conflicts = [];
+$settled = [];
+$skipped = [];
 $info = [];
 
 foreach ($snapshot['entries'] as $entry) {
     if (!is_file($root . '/' . $entry['project'])) {
         continue; // project override was removed meanwhile
     }
+    if (isset($decisions['skippedApps'][shadowApp($entry['project'])])) {
+        $skipped[] = $entry;
+        continue;
+    }
     $vendorAbs = $root . '/' . $entry['vendor'];
     $baseline = spryker_upgrade_rel($baselineDir, $root) . '/' . $entry['vendor'];
+    $vendorHash = is_file($vendorAbs) ? (string)md5_file($vendorAbs) : '';
+    if ($vendorHash === $entry['hash']) {
+        continue;
+    }
+    $type = $vendorHash === '' ? 'VENDOR_FILE_REMOVED' : 'VENDOR_FILE_CHANGED';
+    $resolved = $decisions['resolved'][$entry['project']] ?? null;
+    if ($resolved !== null && $resolved['vendorHash'] === $vendorHash) {
+        $settled[] = $entry + ['type' => 'RESOLVED', 'was' => $type, 'reason' => $resolved['reason']];
+        continue;
+    }
+    if ($type === 'VENDOR_FILE_CHANGED' && shadowChangePorted($root . '/' . $entry['project'], $root . '/' . $baseline, $vendorAbs)) {
+        $settled[] = $entry + ['type' => 'PORTED', 'was' => $type, 'reason' => 'the three-way merge of the vendor change changes nothing'];
+        continue;
+    }
 
-    if (!is_file($vendorAbs)) {
+    if ($type === 'VENDOR_FILE_REMOVED') {
         $conflicts[] = $entry + [
             'type' => 'VENDOR_FILE_REMOVED',
             'mergeCommand' => null,
@@ -256,19 +370,20 @@ foreach ($snapshot['entries'] as $entry) {
         continue;
     }
 
-    if (md5_file($vendorAbs) !== $entry['hash']) {
-        $conflicts[] = $entry + [
-            'type' => 'VENDOR_FILE_CHANGED',
-            'mergeCommand' => sprintf('git merge-file -p %s %s %s', $entry['project'], $baseline, $entry['vendor']),
-            'detail' => 'Vendor changed this file, but the project override shadows it — '
-                . 'the change is NOT active in the shop. Port it via three-way merge.',
-        ];
-    }
+    $conflicts[] = $entry + [
+        'type' => 'VENDOR_FILE_CHANGED',
+        'mergeCommand' => sprintf('git merge-file -p %s %s %s', $entry['project'], $baseline, $entry['vendor']),
+        'detail' => 'Vendor changed this file, but the project override shadows it — '
+            . 'the change is NOT active in the shop. Port it via three-way merge.',
+    ];
 }
 
 // NEW vendor files inside scopes the project overrides (informational: often a template was
 // split, or a new sub-component must be referenced by the overridden parent).
 foreach ($snapshot['scopes'] ?? [] as $vendorRoot => $oldListing) {
+    if (isset($decisions['skippedApps'][shadowApp($vendorRoot)])) {
+        continue;
+    }
     $newListing = listFiles($root . '/' . $vendorRoot, $extensions);
     foreach (array_diff($newListing, $oldListing) as $added) {
         $info[] = [
@@ -283,11 +398,14 @@ foreach ($snapshot['scopes'] ?? [] as $vendorRoot => $oldListing) {
 file_put_contents($reportFile, json_encode([
     'createdAt' => date('c'),
     'conflicts' => $conflicts,
+    'settled' => $settled,
+    'skippedApps' => $decisions['skippedApps'],
+    'skipped' => array_column($skipped, 'project'),
     'info' => $info,
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
 
-$counts = ['VENDOR_FILE_CHANGED' => 0, 'VENDOR_FILE_REMOVED' => 0];
-foreach ($conflicts as $c) {
+$counts = ['VENDOR_FILE_CHANGED' => 0, 'VENDOR_FILE_REMOVED' => 0, 'PORTED' => 0, 'RESOLVED' => 0, 'SKIPPED' => count($skipped)];
+foreach (array_merge($conflicts, $settled) as $c) {
     $counts[$c['type']]++;
 }
 $findings = array_map(
@@ -298,10 +416,11 @@ foreach ($info as $i) {
     $findings[] = spryker_upgrade_finding('NEW_VENDOR_FILE', $i['vendor']);
 }
 $actions = [
-    'VENDOR_FILE_CHANGED' => sprintf('port the vendor change with a three-way merge: git merge-file -p <project file> %s/<vendor file> <vendor file>', spryker_upgrade_rel($baselineDir, $root)),
-    'VENDOR_FILE_REMOVED' => 'the vendor file is gone: see the module changelog',
+    'VENDOR_FILE_CHANGED' => sprintf('port the vendor change with a three-way merge: git merge-file -p <project file> %s/<vendor file> <vendor file>; a port by hand: twig-shadow-map.php resolve <project file> --reason <text>', spryker_upgrade_rel($baselineDir, $root)),
+    'VENDOR_FILE_REMOVED' => 'the vendor file is gone: see the module changelog; when the override is re-pointed or dropped: twig-shadow-map.php resolve <project file> --reason <text>',
     'NEW_VENDOR_FILE' => 'informational: check whether the overridden templates must reference or include it',
 ];
+$notes = $decisions['skippedApps'] === [] ? [] : [sprintf('Skipped applications (skip-app): %s', implode(', ', array_keys($decisions['skippedApps'])))];
 spryker_upgrade_print_summary(
     sprintf('twig-shadow-map diff (%d shadowed vendor files, %d new vendor files)', count($snapshot['entries']), count($info)),
     $conflicts !== [],
@@ -310,7 +429,7 @@ spryker_upgrade_print_summary(
     $reportFile,
     $root,
     $options['limit'],
-    [],
+    $notes,
     $actions,
     ['VENDOR_FILE_CHANGED', 'VENDOR_FILE_REMOVED', 'NEW_VENDOR_FILE']
 );

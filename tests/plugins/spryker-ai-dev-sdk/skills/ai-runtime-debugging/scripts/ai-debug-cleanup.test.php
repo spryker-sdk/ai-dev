@@ -128,6 +128,18 @@ check('the fallback write is found when the path is on the line after file_put_c
 check('a tag on the line after getLogger() still marks the logger call as debug (new untracked file)', in_array('src/Pyz/Zed/Baz/Business/BazReader.php:5 logger-trait', hits($out), true));
 check('a committed LoggerTrait is not a hit', !str_contains($out, 'BarImporter.php:5') && !str_contains($out, 'BarImporter.php:9'));
 check('a token value in a hit line is printed as ***', str_contains($out, 'token=***') && !str_contains($out, 'abcd1234secret'));
+// the redaction table of rl_clean() in run-log.php: dc_redact() hides the same values
+foreach (require __DIR__ . '/../../spryker-customization/scripts/fixtures/redaction-cases.php' as $case => [$input, $hidden, $kept]) {
+    $clean = dc_redact($input);
+    $ok = true;
+    foreach ($hidden as $value) {
+        $ok = $ok && !str_contains($clean, $value);
+    }
+    foreach ($kept as $value) {
+        $ok = $ok && str_contains($clean, $value);
+    }
+    check("dc_redact: {$case}" . ($ok ? '' : " → {$clean}"), $ok);
+}
 $detail = (string) file_get_contents($q . '/.ai-dev/ai-debug-cleanup.md');
 check('the detail file lists every hit, no secret', substr_count($detail, "\n| `") === 9 && !str_contains($detail, 'abcd1234secret'));
 check('read-only: no project file changed', snapshot($q) === $before);
@@ -146,7 +158,11 @@ check('after a commit: the markers stay, the added LoggerTrait lines leave the d
 [$code, $out] = cleanup($q, ['--base', 'HEAD~1']);
 check('--base HEAD~1: the LoggerTrait lines of the branch are hits again', $code === 1 && hits($out) === $expected);
 [$code, $out] = cleanup($q, ['--base', 'no-such-ref']);
-check('a base that is not a commit: the logger check is reported not checked', $code === 1 && str_contains($out, 'LoggerTrait lines added (base `no-such-ref` is not a commit)'));
+check('a base that is not a commit: the logger check is reported not checked', $code === 1 && str_contains($out, 'LoggerTrait lines and log writes added (base `no-such-ref` is not a commit)'));
+[$code, $out] = cleanup($p, ['--base', 'no-such-ref']);
+check('no hit and a base that is not a commit: exit 1, "incomplete" with the check and the reason, never "clean"', $code === 1 && !str_contains($out, 'ai-debug-cleanup: clean')
+    && str_contains($out, 'ai-debug-cleanup: incomplete — the LoggerTrait check could not run (base `no-such-ref` is not a commit); no other hit in src/, tests/')
+    && str_contains((string) file_get_contents($p . '/.ai-dev/ai-debug-cleanup.md'), 'Result: incomplete — the LoggerTrait check could not run (base `no-such-ref` is not a commit)'));
 
 // --- LoggerTrait added in a file that also logs without the tag: to check ---
 $u = project('untagged');
@@ -189,6 +205,22 @@ copyTree(FIXTURES . '/logging-change', $l);
 [$code, $out] = cleanup($l);
 check('a committed LoggerTrait, a new untagged log line, no trait change: clean, exit 0, nothing to check', $code === 0 && str_contains($out, 'ai-debug-cleanup: clean') && !str_contains($out, 'TO CHECK'));
 
+// --- .log writes on added lines ---
+$w = project('log-write');
+mkdir($w . '/src/Pyz/Zed/Log', 0777, true);
+mkdir($w . '/vendor/acme/lib', 0777, true);
+$committed = "<?php\n\nfile_put_contents('/data/data/logs/import.log', \$row, FILE_APPEND);\n";
+file_put_contents($w . '/src/Pyz/Zed/Log/Committed.php', $committed);
+git($w, 'add', '.');
+git($w, 'commit', '-q', '-m', 'a feature log write');
+file_put_contents($w . '/src/Pyz/Zed/Log/Committed.php', $committed . "\nfile_put_contents('/data/data/export.json', \$json);\nerror_log('reached');\n");
+file_put_contents($w . '/src/Pyz/Zed/Log/Trace.php', "<?php\n\nfile_put_contents(\n    '/data/data/tmp/trace-' . getmypid() . '.log',\n    \$line,\n    FILE_APPEND\n);\nerror_log(\$message, 3, '/data/data/tmp/trace.log');\n");
+file_put_contents($w . '/vendor/acme/lib/Lib.php', "<?php\nfile_put_contents('/tmp/lib.log', \$x, FILE_APPEND);\n");
+[$code, $out] = cleanup($w, ['--paths', 'src,vendor']);
+check('an added file_put_contents .log write with FILE_APPEND and an error_log type 3: log-write hits, exit 1', $code === 1
+    && hits($out) === ['src/Pyz/Zed/Log/Trace.php:3 log-write', 'src/Pyz/Zed/Log/Trace.php:8 log-write']);
+check('no log-write hit: a committed write, a write without .log and FILE_APPEND, error_log without a file, a vendor file', preg_match('#^  (src/Pyz/Zed/Log/Committed\.php|vendor/)#m', $out) === 0);
+
 // --- ignored files ---
 mkdir($l . '/src/Generated/Shared', 0777, true);
 file_put_contents($l . '/src/Generated/Shared/X.php', "<?php // [AI-DEBUG] generated\n");
@@ -199,7 +231,14 @@ check('a file git ignores is not scanned', $code === 0);
 $n = project('no-git', false);
 copyTree(FIXTURES . '/instrumented', $n);
 [$code, $out] = cleanup($n);
-check('without git: the markers are found, the logger check is not checked', $code === 1 && count(hits($out)) === 5 && str_contains($out, 'LoggerTrait lines added (needs git)'));
+check('without git: the markers are found, the logger check is not checked', $code === 1 && count(hits($out)) === 5 && str_contains($out, 'LoggerTrait lines and log writes added (needs git)')
+    && str_contains($out, '; incomplete — the LoggerTrait check could not run (needs git)'));
+$n2 = project('no-git-clean', false);
+[$code, $out] = cleanup($n2);
+check('without git and no hit: exit 1, "incomplete", never "clean"', $code === 1 && str_contains($out, 'ai-debug-cleanup: incomplete — the LoggerTrait check could not run (needs git)') && !str_contains($out, 'ai-debug-cleanup: clean'));
+file_put_contents($n2 . '/src/Utf8.php', "<?php\n// ✅ Å checked\n// [AI-DEBUG] here\n");
+[$code, $out] = cleanup($n2);
+check('a UTF-8 character with byte 0x85 (✅, Å) does not split a line: the tag is on line 3', in_array('src/Utf8.php:3 tag', hits($out), true));
 
 // --- errors and help ---
 [$code, $out] = cleanup($tmp);

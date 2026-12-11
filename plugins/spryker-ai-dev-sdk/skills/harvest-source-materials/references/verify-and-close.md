@@ -1,5 +1,7 @@
 # harvest-source-materials — verify and close
 
+Run `php harvest.php verify --root <harvest-root>` (the demo-prep wizard runs it through `wizard-step.php done`): exit 0 every item of the needs list is harvested or on the README `## Gaps` list; exit 1 names the uncovered items (`out/coverage-check.txt`). An item counts as harvested only when it equals a whole value: a product name, title, key, SKU, master or master-variant (`products.csv` key); a category name, key or path (`Women > Jackets`, also a product breadcrumb); a colour, size, detail, brand or material value for a facet; whole words of a harvested text for a block; for an image, the `<what>` of `select --as <what>` (a ratio such as `16:9` after it is ignored). A gap matches the item of a `## Gaps` line: the text before its first `:` or dash, or the item of `<id> needs <item> — …`. Only the keys `products`, `categories`, `facets`, `blocks`, `strings` and `imagery` are read; every other line is prose. Text in brackets after an item is dropped.
+
 Confirm each, in one line each:
 
 - [ ] Every fetched thing appears on the confirmed fetch list, and the fetch list cites a demo

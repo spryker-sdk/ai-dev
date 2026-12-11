@@ -70,9 +70,31 @@ function plan_commands(string $output): array
     return $m[1];
 }
 
-$tmp = sys_get_temp_dir() . '/refresher_' . getmypid();
-@mkdir($tmp, 0777, true);
+/**
+ * Remove a directory and everything in it; a symlink is removed, never followed.
+ */
+function remove_tree(string $dir): void
+{
+    if (!is_dir($dir) || is_link($dir)) {
+        return;
+    }
+    $entries = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+    foreach ($entries as $entry) {
+        $entry->isDir() && !$entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
+    }
+    @rmdir($dir);
+}
+
+$tmp = sys_get_temp_dir() . '/refresher_' . bin2hex(random_bytes(8));
+if (!@mkdir($tmp, 0700)) {
+    fwrite(STDERR, "Cannot create the temp folder $tmp\n");
+    exit(1);
+}
 $tmp = (string)realpath($tmp);
+// Every temp folder of this test is under $tmp: the cleanup runs also after a failure or a fatal error.
+register_shutdown_function(static function () use ($tmp): void {
+    remove_tree($tmp);
+});
 
 // --- fixture project: committed base, then changes in the working tree ---
 $project = $tmp . '/project';
@@ -308,6 +330,23 @@ check('run: an importer missing from console list does not run', $listCode === 1
 
 [$tableCode, $tableOut] = refresh($project, ['table']);
 check('table: every row of the mapping, and the run order', $tableCode === 0 && substr_count($tableOut, "\n| ") === count(RF_ROWS) && str_contains($tableOut, '6 class resolver build (cache:class-resolver:build)'));
+
+// full refresh: printed, never run; --data is not offered
+@unlink($stub . '/calls.log');
+@unlink($project . '/.ai-dev/refresher/plan.json');
+[$fullCode, $fullOut] = refresh($project, ['full'], $env);
+check('full: writes no plan', !is_file($project . '/.ai-dev/refresher/plan.json'));
+check('full: prints the background command with its log, runs nothing', $fullCode === 0 && str_contains($fullOut, 'docker/sdk up --build --assets') && str_contains($fullOut, '.ai-dev/refresher/logs/full-refresh.log') && str_contains($fullOut, 'in the background') && !is_file($stub . '/calls.log'));
+check('full: --data is named as destructive and not part of the command', str_contains($fullOut, 'Not offered: --data') && str_contains($fullOut, 'propel:tables:drop') && !str_contains($fullOut, '--assets --data'));
+check('full: no claim that the data load is skipped without --data', !str_contains($fullOut, 'data load is skipped') && str_contains($fullOut, 'depends on the Docker SDK version'));
+check('full: names what it does not cover', str_contains($fullOut, 'Not covered: data imports of changed CSVs') && str_contains($fullOut, 'phpstan result cache'));
+check('full --data -> exit 2, nothing printed as a command', ($fullData = refresh($project, ['full', '--data'], $env))[0] === 2 && !str_contains($fullData[1], 'docker/sdk up'));
+check('full: the command for Linux and for macOS', rf_full_command('Linux') === "script -q -e -c 'docker/sdk up --build --assets' .ai-dev/refresher/logs/full-refresh.log" && rf_full_command('Darwin') === 'script -q .ai-dev/refresher/logs/full-refresh.log docker/sdk up --build --assets');
+[, $unmatchedOut] = refresh($project, ['plan', 'M:docs/page1.md', '--print-only'], $env);
+check('plan: "No row matches" points to the install recipes and to `refresh.php full`', str_contains($unmatchedOut, "No row matches:\n  - docs/page1.md\n  The table does not know project-specific steps.") && str_contains($unmatchedOut, '`refresh.php full` prints it'));
+[, $matchedOut] = refresh($project, ['plan', 'M:config/Zed/navigation.xml', '--print-only'], $env);
+check('plan: every file matched -> no pointer to the full refresh', !str_contains($matchedOut, 'refresh.php full'));
+
 check('plan: no file and nothing changed -> exit 2', refresh($tmp, ['plan'], $env)[0] === 2);
 check('plan: unknown option -> exit 2', refresh($project, ['plan', '--everything'], $env)[0] === 2);
 
@@ -451,11 +490,122 @@ check('run --from --force: runs the step', refresh($project, ['run', '--from', '
 refresh($project, ['plan', 'M:config/Zed/navigation.xml'], $env);
 check('run --from: a finished log -> runs the step', refresh($project, ['run', '--from', '2'], $env)[0] === 0);
 
-$cleanup = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
-foreach ($cleanup as $entry) {
-    $entry->isDir() && !$entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
-}
-@rmdir($tmp);
+// --base: a value that starts with - is no git option
+$injected = $tmp . '/injected.txt';
+[$dashCode, $dashOut] = refresh($project, ['plan', '--base', '--output=' . $injected, '--print-only'], $env);
+check('plan --base: a value that starts with - -> exit 2, git does not get it', $dashCode === 2 && !is_file($injected) && str_contains($dashOut, '--base takes a git ref'));
+
+// a deleted schema file: a decision, no propel:install
+$schema = 'src/Pyz/Zed/Cart/Persistence/Propel/Schema/spy_cart.schema.xml';
+[, $deletedSchemaOut] = refresh($project, ['plan', 'D:' . $schema, '--print-only'], $env);
+check('plan: a deleted schema file -> a decision, no propel:install', plan_commands($deletedSchemaOut) === [] && str_contains($deletedSchemaOut, "Needs a decision:\n  - propel:install is not planned: $schema was deleted"));
+[, $mixedSchemaOut] = refresh($project, ['plan', 'D:' . $schema, 'A:src/Pyz/Zed/Cart/Persistence/Propel/Schema/pyz_brand.schema.xml', '--print-only'], $env);
+check('plan: a deleted and an added schema file -> no propel:install, the other file named',plan_commands($mixedSchemaOut) === [] && str_contains($mixedSchemaOut, 'also needed for 1 other change'));
+
+// run: the data gate before a data import and before docker/sdk up --assets
+write_file($stub . '/gate.php', "<?php\nfile_put_contents('" . $stub . "/gate.calls', getcwd() . \"\\n\", FILE_APPEND);\n\$mode = trim((string)@file_get_contents('" . $stub . "/gate.mode'));\nif (\$mode === 'gating') {\n    echo json_encode(['status' => 'error', 'gatingCount' => 1, 'summary' => ['paths: 1 finding(s)'], 'checks' => ['paths' => ['status' => 'error', 'findingCount' => 1, 'findings' => ['data/import/x.csv missing']]]]);\n    exit(2);\n}\nif (\$mode === 'broken') {\n    echo json_encode(['status' => 'error', 'gatingCount' => 1, 'errors' => ['no manifest'], 'checks' => []]);\n    exit(2);\n}\necho json_encode(['status' => 'warning', 'gatingCount' => 0, 'warningCount' => 1, 'checks' => []]);\nexit(1);\n");
+$gateEnv = $env + ['AIDEV_HOOK_TEST' => '1', 'AIDEV_HOOK_GATE_SCRIPT' => $stub . '/gate.php'];
+$gateRun = static function (array $planArgs, string $mode, array $extraEnv = []) use ($project, $stub, $gateEnv): array {
+    file_put_contents($stub . '/gate.mode', $mode);
+    @unlink($stub . '/gate.calls');
+    @unlink($stub . '/calls.log');
+    refresh($project, array_merge(['plan'], $planArgs), $gateEnv);
+
+    return refresh($project, ['run'], array_merge($gateEnv, $extraEnv));
+};
+check('gate lookup: validate.php of spryker-import-tools next to the skill', getenv('AIDEV_HOOK_TEST') === '1' || realpath(rf_gate_script($project)) === realpath(SCRIPT_DIR . '/../../spryker-import-tools/scripts/validate.php'));
+$importPlan = ['M:config/Zed/navigation.xml', 'A:data/import/common/common/category.csv'];
+[$noBaselineCode] = $gateRun($importPlan, 'gating');
+check('run: no .ai-dev/gate-baseline.json -> the gate does not run', $noBaselineCode === 0 && !is_file($stub . '/gate.calls'));
+write_file($project . '/.ai-dev/gate-baseline.json', '{}');
+[$gatedCode, $gatedOut] = $gateRun($importPlan, 'gating');
+$gatedCalls = (string)@file_get_contents($stub . '/calls.log');
+check('run: a gating finding -> exit 1 before the data import, the finding named', $gatedCode === 1 && trim((string)file_get_contents($stub . '/gate.calls')) === $project && str_contains($gatedOut, 'data gate (validate.php gate)  exit 2') && str_contains($gatedOut, '1 gating finding(s) (first: paths: data/import/x.csv missing). The step does not run.') && str_contains($gatedOut, 'Stopped at step 3. Steps 3 did not run (resume with --from 3).') && str_contains($gatedCalls, 'navigation:build-cache') && !str_contains($gatedCalls, 'data:import:category'));
+[$brokenGateCode, $brokenGateOut] = $gateRun($importPlan, 'broken');
+check('run: a gate that cannot run -> exit 1, the step does not run', $brokenGateCode === 1 && str_contains($brokenGateOut, 'The data gate did not run: the gate could not run: no manifest') && !str_contains((string)@file_get_contents($stub . '/calls.log'), 'data:import:category'));
+[$cleanGateCode, $cleanGateOut] = $gateRun($importPlan, 'clean');
+check('run: a gate with warnings only -> the data import runs', $cleanGateCode === 0 && str_contains($cleanGateOut, 'data gate (validate.php gate)  exit 1') && str_contains((string)file_get_contents($stub . '/calls.log'), 'console data:import:category'));
+[$noGateCode, $noGateOut] = $gateRun($importPlan, 'clean', ['AIDEV_HOOK_GATE_SCRIPT' => $stub . '/missing.php']);
+check('run: no validate.php found -> exit 1, the step does not run', $noGateCode === 1 && str_contains($noGateOut, 'The data gate did not run: no validate.php found') && !str_contains((string)@file_get_contents($stub . '/calls.log'), 'data:import:category'));
+file_put_contents($stub . '/node.exit', '2');
+[$upGateCode, $upGateOut] = $gateRun(['M:src/Pyz/Yves/CartPage/Theme/default/components/molecules/cart-item/cart-item.scss'], 'gating');
+check('run: a gating finding -> docker/sdk up --assets does not run', $upGateCode === 1 && str_contains($upGateOut, 'docker/sdk up --assets runs in place of frontend:yves:build') && !str_contains((string)@file_get_contents($stub . '/calls.log'), 'up --assets'));
+[$upCleanCode, $upCleanOut] = $gateRun(['M:src/Pyz/Yves/CartPage/Theme/default/components/molecules/cart-item/cart-item.scss'], 'clean');
+check('run: a clean gate -> docker/sdk up --assets runs', $upCleanCode === 0 && str_contains($upCleanOut, 'docker/sdk up --assets  exit 0'));
+unlink($stub . '/node.exit');
+unlink($project . '/.ai-dev/gate-baseline.json');
+
+// --- writes under .ai-dev: no symlink, nothing outside the project root ---
+$outside = $tmp . '/outside';
+write_file($outside . '/target.txt', 'keep');
+$stateDir = $project . '/.ai-dev/refresher';
+refresh($project, ['plan', 'M:config/Zed/navigation.xml'], $env);
+rename($stateDir . '/plan.json', $outside . '/plan.json');
+$outsidePlan = (string)file_get_contents($outside . '/plan.json');
+symlink($outside . '/plan.json', $stateDir . '/plan.json');
+@unlink($stub . '/calls.log');
+[$linkRunCode, $linkRunOut] = refresh($project, ['run'], $env);
+check('run: plan.json is a symlink -> exit 2, nothing runs, the target is not written', $linkRunCode === 2 && str_contains($linkRunOut, 'Refused to write .ai-dev/refresher/plan.json') && !is_file($stub . '/calls.log') && file_get_contents($outside . '/plan.json') === $outsidePlan);
+unlink($stateDir . '/plan.json');
+symlink($outside . '/target.txt', $stateDir . '/plan.json');
+[$linkPlanCode, $linkPlanOut] = refresh($project, ['plan', 'M:config/Zed/navigation.xml'], $env);
+check('plan: plan.json is a symlink -> exit 2, the target is not written', $linkPlanCode === 2 && str_contains($linkPlanOut, 'Refused to write .ai-dev/refresher/plan.json') && file_get_contents($outside . '/target.txt') === 'keep' && is_link($stateDir . '/plan.json'));
+unlink($stateDir . '/plan.json');
+refresh($project, ['plan', 'M:config/Zed/navigation.xml'], $env);
+@unlink($stateDir . '/logs/01-navigation-cache-remove.log');
+symlink($outside . '/target.txt', $stateDir . '/logs/01-navigation-cache-remove.log');
+@unlink($stub . '/calls.log');
+[$linkLogCode, $linkLogOut] = refresh($project, ['run'], $env);
+check('run: a step log is a symlink -> exit 2, the step does not run, the target is not written', $linkLogCode === 2 && str_contains($linkLogOut, 'logs/01-navigation-cache-remove.log') && !is_file($stub . '/calls.log') && file_get_contents($outside . '/target.txt') === 'keep');
+unlink($stateDir . '/logs/01-navigation-cache-remove.log');
+unlink($stateDir . '/.gitignore');
+symlink($outside . '/new-gitignore', $stateDir . '/.gitignore');
+[$linkIgnoreCode] = refresh($project, ['plan', 'M:config/Zed/navigation.xml'], $env);
+check('plan: .gitignore is a dangling symlink -> exit 2, nothing written through it', $linkIgnoreCode === 2 && !file_exists($outside . '/new-gitignore'));
+unlink($stateDir . '/.gitignore');
+rename($stateDir, $tmp . '/refresher-moved');
+mkdir($outside . '/state');
+symlink($outside . '/state', $stateDir);
+[$linkDirCode, $linkDirOut] = refresh($project, ['plan', 'M:config/Zed/navigation.xml'], $env);
+check('plan: .ai-dev/refresher links outside the project root -> exit 2, nothing written there', $linkDirCode === 2 && str_contains($linkDirOut, 'outside the project root') && scandir($outside . '/state') === ['.', '..']);
+unlink($stateDir);
+rename($tmp . '/refresher-moved', $stateDir);
+
+// --- composer.lock: only vendor/name package names are read under vendor/ ---
+write_file($tmp . '/outside-pkg/src/Schema/spy_evil.schema.xml', "<database/>\n");
+write_file($tmp . '/outside-pkg/package.json', '{}');
+file_put_contents($project . '/composer.lock', $lock(['spryker/kernel' => '3.71.0', 'spryker/cart' => '7.0.0', 'spryker-shop/cart-page' => '1.0.0', '../../outside-pkg' => '1.0.0', '../..' => '1.0.0']));
+[, $badLockOut] = refresh($project, ['plan', 'M:composer.lock', '--print-only'], $env);
+check('plan: a composer.lock package name that is not vendor/name -> a finding, never read and never in a command', plan_commands($badLockOut) === [] && str_contains($badLockOut, 'composer.lock: 2 package name(s) are not vendor/name ("../../outside-pkg", "../.."): the plan does not read vendor/ for them') && !str_contains($badLockOut, 'propel:install') && !str_contains($badLockOut, 'install-dependencies'));
+git($project, 'checkout', '-q', '--', 'composer.lock');
+
+// --- the docker/sdk up --assets fallback: announced in the plan and in the run before it runs ---
+$scss = 'src/Pyz/Yves/CartPage/Theme/default/components/molecules/cart-item/cart-item.scss';
+[, $fallbackPlanOut] = refresh($project, ['plan', 'M:' . $scss], $env);
+check('plan: the yves build names the docker/sdk up --assets fallback on its own line', str_contains($fallbackPlanOut, "\nStep 1 (frontend:yves:build): when /data/node_modules is absent in the cli container, docker/sdk up --assets runs in place of frontend:yves:build: it builds the assets and starts the containers again"));
+file_put_contents($stub . '/node.exit', '2');
+[, $fallbackRunOut] = refresh($project, ['run'], $env);
+$announced = strpos($fallbackRunOut, ' 1  /data/node_modules is absent in the cli container: docker/sdk up --assets runs in place of frontend:yves:build');
+check('run: the fallback line comes before docker/sdk up --assets runs', $announced !== false && $announced < (int)strpos($fallbackRunOut, 'docker/sdk up --assets  exit 0'));
+unlink($stub . '/node.exit');
+
+// --- a changed schema file that removes a table or a column: a decision, no propel:install ---
+file_put_contents($project . '/' . $schema, "<?xml version=\"1.0\"?>\n<database xmlns=\"spryker:schema-01\" name=\"zed\">\n  <table name=\"spy_cart\">\n    <column name=\"id_cart\" type=\"INTEGER\"/>\n    <column name=\"note\" type=\"VARCHAR\"/>\n    <index name=\"x\"><index-column name=\"note\"/></index>\n  </table>\n  <table name=\"spy_cart_old\">\n    <column name=\"id\" type=\"INTEGER\"/>\n  </table>\n</database>\n");
+git($project, 'add', '-A');
+git($project, 'commit', '-q', '-m', 'schema with tables');
+$schemaBase = (string)file_get_contents($project . '/' . $schema);
+file_put_contents($project . '/' . $schema, str_replace('<column name="note" type="VARCHAR"/>', "<column name=\"note\" type=\"VARCHAR\"/>\n    <column name=\"added\" type=\"VARCHAR\"/>", $schemaBase));
+check('plan: a schema diff that only adds a column -> propel:install', $commands(['M:' . $schema]) === ['console propel:install']);
+file_put_contents($project . '/' . $schema, str_replace('<column name="note" type="VARCHAR"/>', '', $schemaBase));
+[, $dropColumnOut] = refresh($project, ['plan', 'M:' . $schema, '--print-only'], $env);
+check('plan: a schema diff that removes a column -> a decision, no propel:install', plan_commands($dropColumnOut) === [] && str_contains($dropColumnOut, "Needs a decision:\n  - propel:install is not planned: $schema removes column spy_cart.note"));
+file_put_contents($project . '/' . $schema, preg_replace('#\s*<table name="spy_cart_old">.*?</table>#s', '', $schemaBase));
+[, $dropTableOut] = refresh($project, ['plan', $schema, '--print-only'], $env);
+check('plan: a schema diff that removes a table -> a decision, no propel:install', plan_commands($dropTableOut) === [] && str_contains($dropTableOut, "propel:install is not planned: $schema removes table spy_cart_old"));
+file_put_contents($project . '/' . $schema, '<database><table');
+[, $brokenSchemaOut] = refresh($project, ['plan', 'M:' . $schema, '--print-only'], $env);
+check('plan: a schema file that does not parse -> a decision, no propel:install', plan_commands($brokenSchemaOut) === [] && str_contains($brokenSchemaOut, "$schema: the diff against HEAD cannot be read"));
+git($project, 'checkout', '-q', '--', 'src');
 
 echo "\n{$count} checks, {$failures} failed\n";
 exit($failures === 0 ? 0 : 1);

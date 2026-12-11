@@ -15,7 +15,7 @@ If the person asked only for the Spryker coding rules — to install, refresh or
 <plugin-root>/scripts/sync-rules.sh --target "$(pwd)" --harness <copilot|claude>
 ```
 
-- `<plugin-root>` is the parent of the `skills/` folder in the path reported as `Base directory for this skill:`. Write the literal absolute path.
+- `<plugin-root>`: see **Locations** below.
 - `--harness copilot` if you are GitHub Copilot (CLI or VS Code), `--harness claude` if you are Claude Code.
 - Run it from the project root, show the person the one line it prints, and stop.
 
@@ -32,7 +32,7 @@ Everything downstream branches on **one** value: which coding agent is running t
 
 You do **not** generate prompts. The `ai-dev:generate-prompts` command exists in the package but is outdated — skip it.
 
-**Locations.** `<SETUP>` is `<skill-dir>/scripts/setup.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the project root. Its modes do the fixed checks and edits of Steps 0–5 (`detect`, `install`, `mcp`, `verify`, `instructions`); `php <SETUP> --help` gives the flags, output and exit codes (0 good, 1 findings or a decision for the person, 2 could not run). It writes only inside the project, and each mode's detail to `.ai-dev/ai-dev-setup/<mode>.md`. It never runs a user-level `mcp add`: it prints the command.
+**Locations.** `<SETUP>` is `<skill-dir>/scripts/setup.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. `<plugin-root>` is the plugin directory that holds this skill: the parent of the `skills/` folder in that path. Substitute them inline as literal absolute paths; never set a shell variable and never `cd`. Run it from the project root. Its modes do the fixed checks and edits of Steps 0–5 (`detect`, `install`, `mcp`, `verify`, `instructions`); `php <SETUP> --help` gives the flags, output and exit codes (0 good, 1 findings or a decision for the person, 2 could not run). It writes only inside the project, and each mode's detail to `.ai-dev/ai-dev-setup/<mode>.md`. It never runs a user-level `mcp add`: it prints the command.
 
 ---
 
@@ -174,7 +174,7 @@ Spryker projects frequently put a project-namespace `ConsoleDependencyProvider` 
 - **Several files, and every override above `src/Pyz/...` calls `parent::getConsoleCommands($container)`** → `src/Pyz/Zed/Console/ConsoleDependencyProvider.php`; the leaf's `parent::` chain surfaces the added consoles.
 - **An override does NOT call `parent::getConsoleCommands`** → no target: wiring into Pyz would be silently invisible. Ask the user: wire the leaf directly (`--file <leaf>`), or add the `parent::` call to the override first.
 
-It also reports, per console (`McpServerConsole`, `AiToolSetupConsole`), whether the `use` line and the registration are in place. `php <SETUP> install --wire` (with `--file <path>` after the user chose) adds only the missing pieces: the `use` lines in sorted order and `class_exists()`-guarded registrations before `return $commands;`, so the project boots without the dev dependency (e.g. on production). It never touches present lines and never adds **`GeneratePromptsConsole`** (outdated). A method it cannot parse is left as it is, and the line says so: ask the user where to wire.
+It also reports, per console (`McpServerConsole`, `AiToolSetupConsole`), whether the `use` line and the registration are in place. A registration in a comment does not count. An import with an alias counts, and a new registration uses the alias. When another import holds the short name, the registration uses the full class name and gets no import. `php <SETUP> install --wire` (with `--file <path>` after the user chose) adds only the missing pieces: the `use` lines in sorted order and `class_exists()`-guarded registrations before `return $commands;`, so the project boots without the dev dependency (e.g. on production). That return must be the last statement of `getConsoleCommands()`; an early return or a method that ends another way is refused, and the line names the file for a hand edit. It never touches present lines and never adds **`GeneratePromptsConsole`** (outdated). A method it cannot parse is left as it is, and the line says so: ask the user where to wire.
 
 - **Both consoles already wired** → skip Step 2. Report: `ConsoleDependencyProvider already wires all needed ai-dev consoles — no changes needed`.
 - **`GeneratePromptsConsole` is wired** → flag it to the user and ask whether to remove it. Do not silently delete.
@@ -201,7 +201,7 @@ First decide the **scope**, then pick the branch:
 `php <SETUP> mcp --harness <h>` reports whether the MCP server is already registered for this project and whether it works: the user-level entry named after the project root folder (Claude Code: the status from `claude mcp list`; Copilot CLI: its user MCP config, which has no health status), a stale entry that runs this project's `docker/sdk console ai-dev:mcp-server` under another name (e.g. `spryker-project` from an older onboarder run), the same in `.mcp.json` and `.vscode/mcp.json`, and an entry without `-q`. Three cases:
 
 - **`connected`** → the MCP server is already registered and working. Skip the `mcp add` below. Report: `MCP server <name> already registered and reachable — no changes needed`. Still emit the session-restart reminder at the end of this step, because sessions started *before* this one will not see the existing entry either if they predate its addition.
-- **`failing`** → **do not re-register yet.** Failing entries are almost always a downstream symptom of Step 1 (package not installed) or Step 2 (console not wired) not having run yet — both of which the onboarding flow has already addressed by the time you reach Step 3. Report `MCP server <name> exists but failing — will re-verify after Step 4`, skip the `mcp add` below, and let Step 4 decide.
+- **`failing`** → **do not re-register yet.** Failing entries are almost always a downstream symptom of Step 1 (package not installed) or Step 2 (console not wired) not having run yet — both of which the onboarding flow has already addressed by the time you reach Step 3. Report `MCP server <name> exists but failing — will re-verify after Step 4`, skip the `mcp add` below, and let Step 4 decide. The `mcp` mode exits 1 for a failing entry, also after `--write`.
 - **`no entry`** → proceed with the registration for your harness below.
 
 A stale duplicate may shadow the new entry: flag it to the user and ask whether to remove it (the line gives the `mcp remove` command).
@@ -234,14 +234,14 @@ php <SETUP> verify --harness <h>
 
 If it exits 1, surface the failure and stop — do not silently continue. This check is also the source of truth for whether earlier steps' "skip — already done" decisions were correct: if a step was skipped because the agent believed it was already done but the verification here fails, the agent must go back and fix it rather than reporting success.
 
-It runs `docker/sdk cli console` and expects exactly two `ai-dev:*` commands — `ai-dev:setup` and `ai-dev:mcp-server`. If one is missing, check Step 2 — the console is not wired (or wired behind a `class_exists()` guard that is failing because the class is actually unavailable, which points back to Step 1). If it reports `ai-dev:generate-prompts`, an outdated wiring is still in place — flag it and offer to remove. It then checks the MCP entry named after the project root folder (`--name` for another name): `connected` at user level (`configured` under Copilot CLI, which has no health status), or present in `.mcp.json` / `.vscode/mcp.json`, which must parse — the CLI list commands only show a project file once a session has loaded it.
+It runs `docker/sdk cli console` and expects exactly two `ai-dev:*` commands — `ai-dev:setup` and `ai-dev:mcp-server`. If one is missing, check Step 2 — the console is not wired (or wired behind a `class_exists()` guard that is failing because the class is actually unavailable, which points back to Step 1). If it reports `ai-dev:generate-prompts`, an outdated wiring is still in place — flag it and offer to remove. It then checks the MCP entry named after the project root folder (`--name` for another name): `connected` at user level (`configured (not health-checked)` under Copilot CLI, which has no health status; the status text of `claude mcp list` goes to the detail file), or present in `.mcp.json` / `.vscode/mcp.json`, which must parse — the CLI list commands only show a project file once a session has loaded it.
 
 When Step 3 deferred a failing entry, read `references/mcp-failing-entry.md` before you report this step.
 
 
 ## Step 5 — Install artifacts one by one (with user consent per artifact)
 
-The onboarder installs up to three project-level artifacts: the **project instructions file** at the project root, the **Spryker coding rules** in the harness's rules folder, and the **permission rules** from the SDK's `hooks/settings.example.json` plus, for a project that does not use the plugin, its **stop guard** (Artifact 3). The first two differ per harness.
+The onboarder installs up to three project-level artifacts: the **project instructions file** at the project root, the **Spryker coding rules** in the harness's rules folder, and the **permission rules** from the SDK's `hooks/settings.example.json` plus, for a project that does not use the plugin, its **stop guard and rebuild guard** (Artifact 3). The first two differ per harness.
 
 ### Per-harness artifact table
 
@@ -289,16 +289,16 @@ Read the paragraph for the case the mode printed (Case A `absent`, Case B `a bun
 
 When the folder is missing or empty, or the person asked to refresh the rules, read `references/artifact-rules.md` before you ask: the command, what it guarantees, and the question to ask.
 
-### Artifact 3 — Stop guard + permission rules (permissions only on a plugin install)
+### Artifact 3 — Stop guard, rebuild guard + permission rules (permissions only on a plugin install)
 
-**On a plugin install, skip copying the guard but still offer the `permissions` block.** When the `spryker-ai-dev-sdk` plugin is installed (the harness's plugin list names it — `claude plugin list` or `copilot plugin list`), the plugin's own hook files provide the guard without any project file; offer to merge only the `permissions` block of `hooks/settings.example.json` into the harness settings file. On a setup install, offer the whole artifact, and explain what each part does in one line:
+**On a plugin install, skip copying the guard but still offer the `permissions` block.** When the `spryker-ai-dev-sdk` plugin is installed (the harness's plugin list names it — `claude plugin list` or `copilot plugin list`), the plugin's own hook files provide both guards without any project file; offer to merge only the `permissions` block of `hooks/settings.example.json` into the harness settings file. On a setup install, offer the whole artifact, and explain what each part does in one line:
 
 The `permissions` block is Claude Code's format. Under Copilot there is no equivalent project file to merge it into, so on `copilot` or `vscode` state that the guard comes from the plugin and skip the permissions offer.
 
 Before you offer any part of this artifact, read `references/artifact-stop-guard.md`: the one-line explanation of each part, and the install steps.
 
 ### Rules for running this step as a whole
-- Ask in the order above (agents file → rules → Stop hook + permissions). Do not batch the questions into one combined prompt — each artifact is a separate decision.
+- Ask in the order above (agents file → rules → hooks + permissions). Do not batch the questions into one combined prompt — each artifact is a separate decision.
 
 - Ask in the order above (instructions file → rules). Do not batch the two questions into one combined prompt — each artifact is a separate decision.
 - Only act on the artifacts the user approved.

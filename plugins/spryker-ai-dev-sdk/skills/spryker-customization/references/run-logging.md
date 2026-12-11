@@ -1,5 +1,7 @@
 # Run logging — what, when, how, where
 
+SKILL.md gives each call at its step. Read this file when a `run-log.php` call exits 2 (refused, nothing written): it has every call, the line it writes and the rules for each value.
+
 A build spans many steps, several subagents, and a self-correct loop that can revisit the same AC more
 than once. The run keeps a written trail so the commit gate is judged on evidence rather than memory,
 and so a resumed or compacted run can re-orient. This **records** the workflow — it does not change any
@@ -29,22 +31,49 @@ it continuously from that point on — never reconstruct the log at the end.
 
 **The calls.** Write `run.log` and `decisions.md` only with `<RUN-LOG>` (SKILL.md, "Locations"), run
 from the project root, with `<run>` = `spryker-customization/<feature-slug>`. It adds the timestamp,
-keeps the line format and writes nothing outside `.ai-dev/`. Each call and the line it appends:
+keeps the line format and writes nothing outside `.ai-dev/`. Put free text in single quotes, so the
+shell expands no `$` and no backtick. Write a `'` inside as `'\''` (for example `'it'\''s'`).
+Each call and the line it appends:
 
 ```
-php <RUN-LOG> init <run> --title "<title>"         # end of Step 0: the folder, run.log, decisions.md
+php <RUN-LOG> init <run> --title '<title>'         # end of Step 0: the folder, run.log, decisions.md, .ai-dev/.gitignore
 php <RUN-LOG> step <run> 4 edit start              # [2026-08-10 14:02:11] STEP 4 — edit | START
-php <RUN-LOG> step <run> 4 edit end "<outcome>"    # [2026-08-10 14:31:47] STEP 4 — edit | END <outcome>
+php <RUN-LOG> step <run> 4 edit end '<outcome>'    # [2026-08-10 14:31:47] STEP 4 — edit | END <outcome>
 php <RUN-LOG> step <run> 4 T3 start                # one boundary per task of the Short implementation plan
-php <RUN-LOG> iter <run> <ac> "<outcome>"          # [time] STEP 7 — self-correct iter=<k> AC=<ac> | END <outcome>
-php <RUN-LOG> decision <run> "<text>"              # a bullet in decisions.md + a DECISION line
-php <RUN-LOG> decision <run> "<text>" --open       # a bullet under OPEN QUESTIONS / RISKS + an OPEN line
+php <RUN-LOG> iter <run> <ac> '<outcome>' --cause <id> --files <a,b> --edit <type> --verdict <v>
+                                                   # [time] STEP 7 — self-correct iter=<k> AC=<ac> | END <outcome>
+                                                   # exit 1 on a stuck signal (same cause+edit, same files+edit, insufficient-signal twice) or iteration 10
+php <RUN-LOG> phases <run> --on <list> --off <list>  # end of Step 0: PHASES line (design,tests,refresh,verify,selfcorrect,cypress,static,review,screenshots)
+php <RUN-LOG> check-phases <run>                   # before Step 8: exit 0 on phases ran, off phases did not; 1 findings
+php <RUN-LOG> decision <run> '<text>'              # a bullet in decisions.md + a DECISION line
+php <RUN-LOG> decision <run> '<text>' --open       # a bullet under OPEN QUESTIONS / RISKS + an OPEN line
 php <RUN-LOG> status <run> built                   # the status: header line + a STATUS line
-php <RUN-LOG> note <run> "<text>"                  # [time] NOTE <text>
-php <RUN-LOG> show <run>                           # re-orient: steps with no END, iterations, last lines
+php <RUN-LOG> note <run> '<text>'                  # [time] NOTE <text>
+php <RUN-LOG> show <run>                           # re-orient: title, status, branch, steps with no END, OPEN items, iterations, last lines
+php <RUN-LOG> report <run>                         # Step 8: the Implementation Report from the run files
+php <RUN-LOG> check-report <run> <file>            # Step 8: exit 0 the report matches run.log, 1 it does not
 ```
+
+The report modes and `status` read these lines; write them with `step`:
+
+```
+php <RUN-LOG> step <run> 1 'acceptance criteria' end 'ACs=<N>'      # end of Step 1: the AC count
+php <RUN-LOG> step <run> 5 refresh end 'exit 0'                    # `status built` needs this exit 0
+php <RUN-LOG> step <run> 6 'verify AC=<ac>' end 'PASS|FAIL|BLOCKED <evidence>'   # the last line of an AC counts
+php <RUN-LOG> step <run> <n> '<phase>' skip '<reason>'             # a skipped phase: it goes into Caveats
+php <RUN-LOG> step <run> 6f 'functional tests' end '<verdict> — <log>'  # the tests phase (check-phases: STEP 6f)
+php <RUN-LOG> step <run> 7a cypress end '<verdict> — <log>'           # the Cypress E2E phase
+php <RUN-LOG> step <run> 7b 'static validation' end '<verdict> — <log>'  # static; a 7b name with `review` is the review phase
+```
+
+`status checked` exits 2 until each of the `ACs=<N>` ACs has a PASS line. `check-report` exits 1 when
+an AC row, the `<X of N> ACs green` count, an OPEN bullet or a skipped phase differs from the run files.
 
 The step number takes a letter (`0c`, `7b`). Each further line of a text becomes one `  - <line>` line.
+A call that writes prints no copy of the line; add `--verbose` to see it. A redacted secret is always
+reported. `3`, `AC3` and `03` are the same AC: `iter` writes `AC=3`, and the counters and verdicts
+use that form. `decision` and `status` lock `decisions.md` while they change it, so parallel calls
+lose no line.
 `iter` counts the iteration of each AC itself and exits 1 at iteration 10 — the hard failsafe of the
 Step 7 loop. `status` refuses a value outside the list below. Exit 2: a value the format refuses, or no
 run folder; nothing is written.

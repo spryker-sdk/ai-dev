@@ -11,11 +11,12 @@
  *                  [--namespace <Ns>] [--file <path>] [--append] [--force]
  *
  * The script writes only inside the project: the schema file, and its detail to .ai-dev/propel-schema/schema.md.
- * It refuses to overwrite an existing schema file unless --force is given; --append adds the table to an
- * existing file. It runs no console command.
+ * It refuses to overwrite an existing schema file unless --force is given, and also with --force when the
+ * file holds another table; --append adds the table to an existing file. It runs no console command.
  *
- * Exit codes: 0 written; 1 refused (the file exists, the table is already in the file); 2 the script could
- * not run (usage, an invalid name or column spec, no composer.json in the working folder).
+ * Exit codes: 0 written; 1 refused (the file exists, the file holds another table, the table is already in
+ * the file); 2 the script could not run (usage, an invalid name or column spec, no composer.json in the
+ * working folder).
  */
 
 declare(strict_types=1);
@@ -53,7 +54,9 @@ The script adds, by the skill's conventions:
 File: --file, else src/<Ns>/Zed/<Module>/Persistence/Propel/Schema/<table>.schema.xml. <Ns>: --namespace,
 else the first entry of KernelConstants::PROJECT_NAMESPACES in config/Shared/config_default.php, else Pyz.
 An existing file is kept: --append adds the table before </database> (refused when the table is already
-there); --force replaces the file. The written XML is parsed before the script reports success.
+there); --force replaces the file with a file that holds only this table. --force is refused when the
+file holds another table: change an existing table of that file by hand. The written XML is parsed before
+the script reports success.
 
 Output: at most 12 lines; the detail goes to .ai-dev/propel-schema/schema.md.
 
@@ -368,6 +371,15 @@ function ps_main(array $argv): int
     $rel = $o['file'] ?? "src/{$ns}/Zed/{$o['module']}/Persistence/Propel/Schema/{$o['table']}.schema.xml";
     $path = $root . '/' . ltrim($rel, '/');
     $exists = is_file($path);
+    $others = [];
+    if ($exists) {
+        preg_match_all('/<table\s[^>]*\bname="([^"]+)"/', (string) file_get_contents($path), $tm);
+        $others = array_values(array_unique(array_diff($tm[1], [$o['table']])));
+    }
+    // --force writes a file with only this table: a file with other tables is never replaced.
+    if ($exists && !$o['append'] && $others !== []) {
+        return ps_finish($root, ["refused: {$rel} holds other tables (" . implode(', ', $others) . ') — nothing written; --append adds a new table to it, a change to an existing table is a hand edit', ...$table['summary']], 1);
+    }
     if ($exists && !$o['append'] && !$o['force']) {
         return ps_finish($root, ["refused: {$rel} exists — --append adds the table to it, --force replaces it", ...$table['summary']], 1);
     }

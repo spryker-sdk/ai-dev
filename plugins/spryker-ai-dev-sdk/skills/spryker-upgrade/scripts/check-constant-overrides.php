@@ -825,20 +825,31 @@ function co_main(array $argv): int
             $change['line']
         ));
     }
+    $sameOverlaps = 0;
     foreach ($changes['added'] as $added) {
+        if ($added['same']) {
+            $sameOverlaps++;
+            $findings[] = spryker_upgrade_finding('NEW_OVERLAP_SAME_VALUE', sprintf('%s::%s: core now declares the same value %s, no behaviour change', $added['class'], $added['constant'], $added['coreValue']));
+
+            continue;
+        }
         $findings[] = spryker_upgrade_finding('NEW_OVERLAP', sprintf('%s::%s: core declares %s, the project value %s replaces it', $added['class'], $added['constant'], $added['coreValue'], $added['projectValue']));
     }
     spryker_upgrade_print_summary(
         sprintf('check-constant-overrides (%d project constant(s) differ from the vendor value: review list in the report)', count($differing)),
         $changes['changed'] !== [],
-        ['core values changed under a project override' => count($changes['changed']), 'new overlaps' => count($changes['added'])],
+        [
+            'core values changed under a project override' => count($changes['changed']),
+            'new overlaps' => count($changes['added']) - $sameOverlaps,
+            'new overlaps with the same value' => $sameOverlaps,
+        ],
         $findings,
         $reportFile,
         $root,
         $options['limit'],
         [],
-        [],
-        ['CORE_VALUE_CHANGED', 'NEW_OVERLAP']
+        ['NEW_OVERLAP_SAME_VALUE' => 'informational: the project constant restates the core value; keep it or delete it, the behaviour is the same'],
+        ['CORE_VALUE_CHANGED', 'NEW_OVERLAP', 'NEW_OVERLAP_SAME_VALUE']
     );
 
     return $changes['changed'] === [] ? 0 : 1;

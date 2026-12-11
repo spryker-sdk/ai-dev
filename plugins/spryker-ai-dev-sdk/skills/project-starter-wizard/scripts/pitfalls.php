@@ -66,7 +66,7 @@ HELP;
  */
 function pf_load(string $file): array
 {
-    $lines = preg_split('/\R/', (string) file_get_contents($file)) ?: [];
+    $lines = preg_split('/\r\n|\r|\n/', (string) file_get_contents($file)) ?: [];
     $sections = [];
     $current = null;
     $entry = null;
@@ -282,6 +282,11 @@ function pf_main(array $argv): int
         } else {
             $text = $text === null ? $arg : $text . ' ' . $arg;
         }
+    }
+    if (preg_match('/^\d+$/', $options['limit']) !== 1) {
+        fwrite(STDERR, "--limit needs a whole number (0 = all), not '{$options['limit']}'. Run: php pitfalls.php --help\n");
+
+        return 2;
     }
     if (!is_file($options['file'])) {
         fwrite(STDERR, "Cannot read the catalog {$options['file']}.\n");

@@ -10,7 +10,7 @@ developer, and what they need is something that works on screen:
   capture. **Everything else off** — solution design, tests, QA-thorough, Cypress, static validation,
   code review.
 - **Step 0c and 0d are skipped:** the confirmed demo row and its beat are the requirement, and demo
-  scale needs no envelope. A row with a known recipe follows it as the plan — guest access and checkout on the B2B clone: [references/b2b-guest-checkout.md](references/b2b-guest-checkout.md). A `reset` it needs is reported, not run; the wizard runs it.
+  scale needs no envelope. A row with a known recipe follows it as the plan: when the row is guest access or guest checkout on the B2B clone, read [references/b2b-guest-checkout.md](references/b2b-guest-checkout.md) before the plan. A `reset` it needs is reported, not run; the wizard runs it.
 - **Pre-boot mode — only for the guest-checkout row of a `consumer` or `both` demo on an unmodified clone**
   (every other row runs after the boot as usual): apply the recipe's parts 1–3 as
   file edits only. Skip the Step 4 wiring smoke check, Step 5 refresh, Step 6 verification, Step 7

@@ -166,10 +166,11 @@ flowchart TD
    Spryker-aware tools (transfers, OMS, module map, CSV/ODS).
 4. Optionally the project instructions file at the root, and the coding rules in the harness's rules
    folder — see the artifact table above.
-5. On a **setup** install (skills copied in, no plugin): the stop guard (`guard-stop.php` +
-   `lib.php`) in the harness's project hooks folder, plus the stop-guard hook and the `permissions`
-   block merged into the harness's settings file. A plugin install gets the stop guard from the
-   plugin's own hooks file; the skill still offers to merge the `permissions` block.
+5. On a **setup** install (skills copied in, no plugin): the stop guard and the rebuild guard
+   (`guard-stop.php`, `guard-rebuild.php` + `lib.php`) in the harness's project hooks folder, plus
+   their `Stop` and `PreToolUse` entries and the `permissions` block merged into the harness's
+   settings file. A plugin install gets both guards from the plugin's own hooks files; the skill
+   still offers to merge the `permissions` block.
 
 `ai-dev:generate-prompts` exists in the package but is **outdated** — the skill never wires it, and
 flags an existing wiring for removal rather than deleting it silently.
@@ -233,7 +234,7 @@ and `instructions` (Step 5, Artifact 1). It writes only inside the project, prin
 writes the detail to `.ai-dev/ai-dev-setup/<mode>.md`. The choices stay with the person: the script
 prints the user-level `mcp add` command and the Composer commands, and writes a project file only on an
 explicit flag. `tests/plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/scripts/setup.test.php` covers it with fixtures, every host probe replaced
-(`SPRYKER_AI_DEV_SETUP_PROBES`).
+(`SPRYKER_AI_DEV_SETUP_PROBES`, read only when `AIDEV_HOOK_TEST=1` is set too).
 
 ## Run artifacts
 

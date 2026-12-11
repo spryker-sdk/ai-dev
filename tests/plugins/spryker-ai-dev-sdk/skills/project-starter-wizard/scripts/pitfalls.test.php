@@ -48,6 +48,9 @@ check('entry: a list item takes its bold text as the title', $sections[1]['entri
 check('entry: an indented continuation line belongs to the entry', str_contains($sections[1]['entries'][0]['text'], 'A continuation line'));
 check('entry: the line number in the catalog', $sections[1]['entries'][0]['line'] === 21);
 check('plain text: the marker is removed', !str_contains(pf_plain($sections[1]['entries'][0]['text']), 'sig:'));
+file_put_contents($tmp . '/utf8.md', "## Ström\n- **Check ✅ Århus.** Fix it. <!-- sig: Århus -->\n");
+$utf8 = pf_load($tmp . '/utf8.md');
+check('parser: "✅" and "Å" (byte 0x85) stay inside their line', count($utf8[0]['entries'] ?? []) === 1 && str_contains($utf8[0]['entries'][0]['text'], 'Check ✅ Århus.') && $utf8[0]['entries'][0]['markers'] === ['Århus']);
 
 // --- matching ---
 $lines = static fn (string $text): array => validate_clean_log($text);
@@ -88,6 +91,10 @@ $expect = [
     'Overall Import status: Failed' => 'Boot aborts — data import',
     'Unable to parse URI: https:///oauth/token' => 'Codebase & tests (configure-codebase)',
     'spawn Xvfb ENOENT' => 'E2E / Cypress (cypress-migration)',
+    'Could not find store by name "FR"' => 'Boot aborts — data import',
+    'Could not find currency by code "CAD"' => 'Project data (project-data)',
+    'Command install finished in 412.5s, exit code: 137' => 'Boot aborts — environment limits',
+    'the input device is not a TTY' => 'Post-boot — read-model / recovery / iteration ladder',
 ];
 foreach ($expect as $error => $sectionStart) {
     $hit = pf_match($real, validate_clean_log($error));
@@ -123,6 +130,10 @@ check('CLI --log on a missing file: exit 2', $code === 2);
 check('CLI --help: exit 0, the modes and exit codes', $code === 0 && str_contains($out, '--section') && str_contains($out, 'Exit codes'));
 [$code] = pitfalls($tmp, []);
 check('CLI without arguments: exit 2', $code === 2);
+[$code, $out] = pitfalls($tmp, ['--file', $catalog, 'port is already allocated', '--limit', 'abc']);
+check('CLI --limit abc: exit 2, a usage message, no entry', $code === 2 && str_contains($out, '--limit') && str_contains($out, 'abc') && !str_contains($out, 'the developer stops it'));
+[$code] = pitfalls($tmp, ['--file', $catalog, 'port is already allocated', '--limit', '-1']);
+check('CLI --limit -1: exit 2', $code === 2);
 
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {

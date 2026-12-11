@@ -9,6 +9,8 @@
 # An entry lets a file stay above the limit at the size it had when the entry was written.
 # The file may shrink, not grow: above the entry the lint fails. At or below the limit the lint
 # fails until the entry is removed, so this list only gets shorter. Do not add entries for new files.
+# A pull request that raises a size here also adds "path|limit|size|reason" to
+# bin/lint-plugins-limits.allow-growth; CI (bin/lint-plugins-limits-growth.php) checks this.
 #
 # Print the entries of the current tree: php bin/lint-plugins.php --print-allowances
 

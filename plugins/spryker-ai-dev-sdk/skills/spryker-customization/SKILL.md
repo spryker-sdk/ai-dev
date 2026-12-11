@@ -5,25 +5,31 @@ description: "Builds a change to shop behaviour (PHP plugins, config, modules, c
 
 # Spryker Customization Workflow
 
-Take a PRD or acceptance criteria and walk it to a committed branch. Delegate focused work to the agents named below with your harness's subagent tool (see the "Subagent delegation cheatsheet" at the end of this document), and invoke a skill with its slash command (`/spryker-refresher`, or `/spryker-ai-dev-sdk:spryker-refresher` on a plugin install). User-facing interactions are limited to the consolidated planning gate and the commit gate.
+Take a PRD or acceptance criteria and walk it to a committed branch. Delegate focused work to the agents named below with your harness's subagent tool, and invoke a skill with its slash command (`/spryker-refresher`, or `/spryker-ai-dev-sdk:spryker-refresher` on a plugin install). User-facing interactions are limited to the consolidated planning gate and the commit gate.
+
+**References.** Each pointer below names the case for its reference. Read a reference only when its case occurs, one at a time, with the built-in file read tool. Never read several references at the start. Never read a script's source or its `--help`: each call is given below with its arguments and exit codes.
 
 ## Intake rule — state the class of the work before accepting it (runs before Step 0)
 
-**Before anything else, say in one line what class the request is — setup, data, design or customization — and whether the platform already does it.** This skill owns **customization only**: changing how the shop behaves. `../demo-intake/references/work-classes.md` is the authority for the classes, their file scopes and their owners.
+**Before anything else, say in one line what class the request is — setup, data, design or customization — and whether the platform already does it.** This skill owns **customization only**: changing how the shop behaves. When the request is not customization, or spans classes, read [references/intake-rule.md](references/intake-rule.md) before the first edit. When that reference does not settle the class, `../demo-intake/references/work-classes.md` is the authority.
 
-**Read `../project-starter-wizard/references/autonomous-runs.md` before the first autonomous turn** — how a stop is judged, what a denied sub-agent call means for the task, what every sub-agent prompt must carry, and what "done" requires.
-
-When the request is not customization, or spans classes, read [references/intake-rule.md](references/intake-rule.md) before the first edit.
+**Autonomous run** — when a wizard (`project-starter-wizard` or `demo-prep-wizard`) runs this skill in autonomous mode, read § 1 to § 3 of `../project-starter-wizard/references/autonomous-runs.md` before the first autonomous turn: how a stop is judged, what a denied sub-agent call means, what every sub-agent prompt must carry, and what "done" requires.
 
 ## Run logging — the contract
 
-Every run keeps a written trail in `$BUILD_DIR` = `$(pwd)/.ai-dev/spryker-customization/<feature-slug>/`, so the commit gate is judged on evidence rather than memory and a resumed run can re-orient. Three files: `run.log` (append-only timeline, one line per step boundary), `decisions.md` (rationale per fork + an OPEN QUESTIONS / RISKS section that feeds the Step 8 Caveats), `<stage>-<n>.log` (bulk subagent/gate output — never into `run.log` or your context). Three fixed rules: **never log a step green that wasn't**, **log every self-correct iteration, not just the exit**, and **bulk output goes to a file**.
+Every run keeps a trail in `$BUILD_DIR` = `.ai-dev/spryker-customization/<feature-slug>/`: `run.log` (timeline, one line per step boundary), `decisions.md` (the reason per fork, and OPEN QUESTIONS / RISKS for the Step 8 Caveats) and `<stage>-<n>.log` (bulk subagent or gate output — never into `run.log` or your context). Three fixed rules: **never log a step green that wasn't**, **log every self-correct iteration, not just the exit**, and **bulk output goes to a file**.
 
-**Locations.** `<RUN-LOG>` is `<skill-dir>/scripts/run-log.php` and `<DEBUG-CLEANUP>` is `<skill-dir>/../ai-runtime-debugging/scripts/ai-debug-cleanup.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute both inline as literal paths; never set a shell variable and never `cd`. Run the scripts from the project root. Each script prints its flags, output and exit codes with `--help`.
+**Locations.** `<RUN-LOG>` is `<skill-dir>/scripts/run-log.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. `<run>` is `spryker-customization/<feature-slug>`. Substitute them inline as literal paths; never set a shell variable and never `cd`. Run every script from the project root.
 
-**Write `run.log` and `decisions.md` only with `php <RUN-LOG>`** (run `spryker-customization/<feature-slug>`): it creates the folder, adds the timestamp and keeps the line format. Read the files with the file read tool.
+**Write `run.log` and `decisions.md` only with `php <RUN-LOG>`**; read them with the file read tool. Put free text in single quotes; write a `'` as `'\''`. Each step below gives its call. In every step:
 
-**Hard gate — before creating `$BUILD_DIR` at the end of Step 0, read [references/run-logging.md](references/run-logging.md) now.** It carries the `run-log.php` call for each event, the full what-to-log list, and the `decisions.md` rules (including recording overruled warnings with their predicted failure). Do not log from memory of this summary.
+- A fork you resolved without asking: `php <RUN-LOG> decision <run> '<choice> — <alternatives rejected> — <reason>'`.
+- A risk you proceeded past (a PoC shortcut, a BC risk, an assumption, an overruled spike or architect warning with its predicted failure): `php <RUN-LOG> decision <run> '<text>' --open`.
+- Each subagent result: `php <RUN-LOG> note <run> '<agent>: <compact verdict> — <stage>-<n>.log'`.
+- A skipped phase: `php <RUN-LOG> step <run> <n> '<phase>' skip '<reason>'`.
+- Re-orient after a pause or a compaction: `php <RUN-LOG> show <run>`.
+
+Exit 2 from any call means the call was refused and nothing was written: read [references/run-logging.md](references/run-logging.md), then repeat the call.
 
 ## Step 0: Setup decisions (quality bar + phases)
 
@@ -33,246 +39,277 @@ Otherwise, before any planning, get two things from the user — together, in on
 
 ### 0a. Quality bar
 
-- **PoC** — fast, throwaway. Hardcoded values OK. No tests. **The entry-point class absorbs the canonical chain** — for whatever domain (cart calculator plugin, BO controller, GLUE resource, storefront widget, OMS condition, etc.), put the logic directly in the entry-point class. No supporting classes (Calculator, Saver, Remover, Mapper, Adapter, FormHandler, etc. — names vary by domain) when the entry-point can do the job. No interfaces for single-implementation classes. Target: 1–2 PHP classes per feature.
-- **MVP** — canonical Spryker patterns. Use the framework's plugin chains, factory expanders, project-layer transfer XML. **No hardcoded values** — config or DI. Locale completeness for all configured stores. ACL coverage for admin-touching features. The diff should survive a senior code review. (Tests are a separate skippable phase — see 0b below.)
+- **PoC** — fast, throwaway. Hardcoded values OK. No tests. **The entry-point class absorbs the canonical chain**: no supporting classes (Calculator, Saver, Mapper, FormHandler) when the entry point can do the job, no single-implementation interfaces. Target: 1–2 PHP classes.
+- **MVP** — canonical Spryker patterns: plugin chains, factory expanders, project-layer transfer XML. **No hardcoded values** — config or DI. Locales complete for all configured stores. ACL for admin-touching features. The diff survives a senior code review.
 
-**Visual quality applies to both bars — a feature is not done if it cannot be demoed.** "PoC" describes code complexity (minimum files, hardcoded values), not visual polish. **Every new UI element — badge, label, button, form field, banner, widget, table column, indicator — must visually fit the existing shop design.** A line of plain unstyled text on a styled Spryker page does not pass as a PoC, even when it compiles. Concretely:
+**Visual quality applies to both bars:** every new UI element fits the shop design; unstyled text on a styled page does not pass, even as a PoC. When the feature adds or changes a visible UI element, read [references/ui-fit.md](references/ui-fit.md) § Visual fit (Step 0a) before the plan.
 
-When the feature adds or changes a visible UI element, read [references/ui-fit.md](references/ui-fit.md) § Visual fit (Step 0a) before the plan.
-
-Infer from the user's wording when possible (*"PoC" / "demo" / "throwaway"* → PoC; *"production" / "real project" / "MVP"* → MVP). When ambiguous, ask.
+Infer the bar from the wording (*"PoC" / "demo" / "throwaway"* → PoC; *"production" / "MVP"* → MVP); when ambiguous, ask.
 
 ### 0b. Phases to run
 
-The workflow has these phases. **Show the user the list, mark each on/off with sensible defaults, and ask them to confirm or override before proceeding.** Always-on phases cannot be skipped; everything else can.
+Show the user this checklist with the defaults, and ask them to confirm or override. Always-on phases cannot be skipped. **Whatever phases are off, do not invoke their subagents.**
 
-Read [references/phases.md](references/phases.md) for the phase table with its defaults, and show that table.
+| Phase | Name for `phases` | Default |
+|---|---|---|
+| Intake + plan, branch + edit, commit gate | — | always on |
+| Solution design (Step 3a) | `design` | MVP on (always proposed), PoC off |
+| Tests — functional tests for non-trivial logic (Step 6) | `tests` | MVP on, PoC off |
+| Refresh (Step 5) | `refresh` | on |
+| Verification per AC (Step 6) | `verify` | on |
+| QA-thorough coverage (Step 6) | — | MVP on, PoC off |
+| Self-correction on red ACs (Step 7) | `selfcorrect` | on when verification is on |
+| Cypress E2E coverage (Step 7a) | `cypress` | MVP on, PoC off |
+| Static validation (Step 7b) | `static` | on |
+| Code review (Step 7b and Step 8) | `review` | off (opt-in) |
+| Demo artifact capture (Step 7c) | `screenshots` | off (only on explicit request) |
 
-Present this as a checklist to the user. Confirm their choices before moving to Step 1. **Whatever phases are off, do not invoke their subagents** — skip those steps entirely in the workflow below.
+A skipped solution design is a decision: log it with its reason, and list it in the Step 8 Caveats.
 
-Once the quality bar and phase list are confirmed, **create `$BUILD_DIR` with `php <RUN-LOG> init spryker-customization/<feature-slug> --title "<title>"`** — reading [references/run-logging.md](references/run-logging.md) first, per the hard gate in "Run logging" above. It writes `run.log`, and `decisions.md` with its `title:` / `status: in-progress` header. Record the quality bar plus the on/off phase list as the first entries. Everything from here on appends to them.
+Once the quality bar and phases are confirmed, create `$BUILD_DIR` and record them:
+
+```
+php <RUN-LOG> init <run> --title '<what a shopper or Back Office user sees change; no class, module or file names>'
+php <RUN-LOG> decision <run> 'Quality bar: <PoC|MVP> — <reason>'
+php <RUN-LOG> phases <run> --on <names> --off <names>
+```
 
 ## Step 0c: PRD source — confirm before intake
 
-Intake (Step 1) needs a PRD or acceptance criteria to read. Before assuming one, resolve where it comes from. Branch on whether a PRD is already in context:
+Ask a structured multiple-choice question (your harness's question tool, or in chat) before Step 1:
 
-When a PRD is present in context, read [references/prd-source.md](references/prd-source.md) § A PRD is present; when none is present, read § No PRD is present. Ask its question before Step 1.
+- **A PRD is in context** (attached, pasted, a named `*.prd.md`, or made this session): (a) *Use this PRD* (recommended), (b) *Refresh it*, (c) *Create a new PRD*.
+- **No PRD:** (a) *I'll provide a PRD*, (b) *Create a new PRD first* (recommended), (c) *Proceed from acceptance criteria only* (the report says so).
 
-When the user chooses to create or refresh a PRD, hand off to the `product-requirement-document` skill and come back to the tech spec source below once it returns. Only after the PRD source is settled do you proceed to the tech spec source, then Step 0d and Intake — the scale envelope is never skipped on the PRD-creation path.
+To create or refresh a PRD, hand off to the `product-requirement-document` skill and come back here.
 
-**Tech spec source (MVP only; skip for PoC and the demo preset):** read [references/tech-spec-source.md](references/tech-spec-source.md) before Step 0d.
+**Tech spec source (MVP only; skip for PoC and the demo preset).** Look for a named path or a `*-tech-spec.md` for this ticket (default `resources/plan/tech-spec/`). Present: ask (a) *Use it* (recommended), (b) *Update it*. Absent: ask (a) *Proceed without one* (recommended), (b) *Create one first*. To create or update, hand off to the `technical-specification` skill and resume at Step 0d after the user approves it. Step 3 and Step 3a do not silently contradict an approved tech spec.
+
+Log the result: `php <RUN-LOG> decision <run> 'PRD source: <...>; tech spec: <path|none>'`.
 
 ## Step 0d: Project reality intake — the scale envelope
 
-**MVP bar:** read [references/scale-envelope.md](references/scale-envelope.md) before Step 1 and emit the scale envelope block it defines.
+**PoC bar:** one line — `Scale envelope: PoC — demo scale accepted (caveat)` — and the Step 8 Caveats repeat it. Ask no volume questions.
 
-**PoC bar:** one line — `Scale envelope: PoC — demo scale accepted (caveat)` — and the Step 8 Caveats section repeats it. Do not ask volume questions for a PoC.
+**MVP bar:** establish the volumes and NFR numbers the design must hold:
+
+1. Read `architecture/10-quality-requirements.md` when it exists. Ask the user, in one round, only for what is missing: catalog size, customers / companies / business units, this feature's own entity today and at go-live, and the NFR numbers.
+2. When neither source gives numbers, read [references/baseline-volumes.md](references/baseline-volumes.md) and use its **upper bound** as the design floor. When `architecture/` or its §10 is missing, you may offer the `architecture-prep` skill (`spryker-architecture` plugin); on a decline, record it once and do not ask again on later runs.
+3. Emit this block and log it with `php <RUN-LOG> decision <run> '<the block>'`:
+
+```
+## Scale envelope
+| Entity | Today | Go-live | Source |
+|---|---|---|---|
+| Abstract products | <n> | <n> | architecture/§10 · user · baseline default |
+| <this feature's own entity> | <n> | <n> | ... |
+NFRs: search response ≤ <n> ms · index growth budget <n> · import <n> rows / <frequency> · concurrency <n>
+```
+
+Step 3 and Step 6 judge every proposed data structure against this block.
 
 ## Step 1: Intake
 
-Read the PRD / acceptance criteria. **Restate them as a numbered AC checklist**, flagging:
-
-- Ambiguities
-- Missing info
-- Anything that conflicts with the chosen quality bar (e.g. user picked PoC but ACs require full locale coverage)
-
-**Wait for user confirmation** of the AC checklist before any branching or editing.
+Read the PRD / acceptance criteria. **Restate them as a numbered AC checklist**, and flag ambiguities, missing information, and conflicts with the chosen quality bar. **Wait for user confirmation** of the checklist before any branching or editing. Then log the count: `php <RUN-LOG> step <run> 1 'acceptance criteria' end 'ACs=<N>'`.
 
 ### Demo-intake micro-step — short requests that name a UI symptom
 
-A short ask ("hide this label") still gets a one-line intake before any edit — **who** (store / locale / actor), **where** (page and viewport), **what must be true after** — and one judgement: **is the stated fix the goal, or a symptom of one?** Implement a mechanism the person names (or ask exactly one question), keep their proposed data shape unless it cannot work, and read a supplied reference's structure before its content. Full procedure and examples: **[references/ui-symptom-intake.md](references/ui-symptom-intake.md)** — read it before the first edit on a short request.
+A short ask ("hide this label") still gets a one-line intake before any edit — **who**, **where**, **what must be true after** — and one judgement: **is the stated fix the goal, or a symptom of one?** When the request is short (under about 15 words) and names a UI symptom, read [references/ui-symptom-intake.md](references/ui-symptom-intake.md) before the first edit.
 
 ## Step 2: Branch
 
 - Confirm `git status` is clean. If not, ask before proceeding.
-- Create `ai-customize/<slug>` from current `HEAD` (not master — the user may be mid-prep on another branch).
-- Slug short and intent-conveying.
+- Create `ai-customize/<slug>` from the current `HEAD` (not master — the user may be mid-prep on another branch). Keep the slug short and intent-conveying.
+- Log it: `php <RUN-LOG> step <run> 2 branch end 'ai-customize/<slug> from <sha>'`.
 
 ## Step 3: Plan
 
 **Reuse gate** — when the work adds a new capability rather than changing an existing one, read [references/reuse-gate.md](references/reuse-gate.md) before the solution design.
 
-**Before planning, always invoke `spryker-feature-expert`** for every Spryker domain the PRD touches. The division of labour is **discovery vs confirmation**:
+**Before planning, always invoke `spryker-feature-expert`.** Start **at most 2** expert sub-agents by default, one per application layer group — for example one for the storefront (Yves, Glue) and one for Zed and the Back Office — in parallel, in a single message. Put every domain question of a group into that group's one brief. Start a third only when the story names a separate area (for example Merchant Portal, or a data import). The division of labour is **discovery vs confirmation**:
 
-- **Discovery is the expert's, never yours.** *Which* mechanism, *which* extension point, *how does feature X work*, *which fields does this transfer have*, *which modules exist* — sweeping questions where the expert's synthesis beats raw grepping (`getTransferStructureByName`, `getInterfaceMethodsByNamespace`, `getSprykerModules`, docs). If the expert's first answer isn't enough, ask a more specific follow-up — don't fall back to exploratory grep of `vendor/spryker/`.
-- **Confirmation is yours, inline.** The exact spelling, signature, or stack position of a **symbol you can already name** (a method's parameter order, a plugin's position between two named neighbours, whether one named plugin is in one named stack) is one `Grep`/`Read` and a few seconds — dispatching an agent for it wastes minutes and tens of thousands of tokens. Allowed, with one standing requirement: **anything load-bearing gets stated with its `file:line`.** When a confirmation grep turns into exploration, it has become discovery: stop and ask the expert.
-
-If the PRD touches multiple domains, **issue the feature-expert calls in parallel** — one subagent call per domain, all in a single message.
+- **Discovery is the expert's, never yours.** *Which* mechanism, *which* extension point, *how does feature X work*, *which fields does this transfer have*. When the first answer is not enough, ask the same expert a more specific follow-up — never fall back to exploratory grep of `vendor/spryker/`.
+- **Confirmation is yours, inline.** The exact spelling, signature or stack position of a **symbol you can already name** is one search or read. **State anything load-bearing with its `file:line`.** When a confirmation search turns into exploration, it is discovery: ask the expert.
 
 When a follow-up expert answer contradicts an earlier one, read [references/settled-facts.md](references/settled-facts.md) § Contradicting expert answers before you accept either.
 
 **Settled reference facts** — when the work touches CMS block content or visibility per store, removes the marketplace from a demoshop, or a permission gate blocks a persona, read [references/settled-facts.md](references/settled-facts.md) before the plan.
 
-Build the plan from the expert findings. For each AC, the plan covers:
+For each AC, the plan covers:
 
-- **Files to edit** — project layer only — under the project's namespace directories in `src/`, never `vendor/`. **If the project has a custom namespace, every file you create or edit goes there** — overrides and new code alike. Find it via `composer.json` `autoload.psr-4`; it is the one registered ahead of `Pyz` in `KernelConstants::PROJECT_NAMESPACES` (`config/Shared/config_default.php`), so its class always wins. Two cases, both landing in `src/<Ns>/…`:
-  - **Custom namespace** (a namespace registered ahead of `Pyz`) → read [references/plan-files.md](references/plan-files.md) § Custom namespace before the file list.
-  - (Single-namespace / `Pyz`-only projects: `src/Pyz` **is** the project layer — edit it directly.)
-  - **Inserting a plugin at a fixed position in a parent's flat literal array** → read [references/plan-files.md](references/plan-files.md) § Plugin stack position.
-- **Growth characteristic** for every new table / index field / KV entry — its row-count formula stated against the Step 0d scale envelope (`rows ≈ products` vs `rows ≈ products × business units`). A formula that **multiplies two envelope dimensions** is rejected or explicitly justified at the gate — never silently accepted. This line catches a demo-scale design before any file exists.
-- **Post-change commands** required — delegated to `spryker-refresher`.
+- **Files to edit** — project layer only, under the target of the namespace block below, never `vendor/`.
+  - When the project has a custom namespace (registered ahead of `Pyz`), read [references/plan-files.md](references/plan-files.md) § Custom namespace before the file list.
+  - When a plugin goes to a fixed position in a parent's flat literal array, read [references/plan-files.md](references/plan-files.md) § Plugin stack position.
+- **Growth characteristic** for every new table / index field / KV entry — its row-count formula against the Step 0d envelope (`rows ≈ products` vs `rows ≈ products × business units`). A formula that **multiplies two envelope dimensions** is rejected or explicitly justified at the gate.
+- **Post-change commands** — Step 5.
 - **Verification approach** — UI / API / DB / console (what `spryker-verifier` will exercise).
 
-### Namespace resolution (mandatory in every run — emit it before the file list)
+### Namespace resolution (mandatory — emit it before the file list)
 
-**Before listing a single file**, emit this block. The block makes the rule produce output, so it cannot be skipped silently.
+Run `php <skill-dir>/scripts/project-facts.php namespace` and show the `## Namespace resolution` block it prints (exit 0: target found; exit 1: no namespace list, target `Pyz`). Every path in the file list sits under that target; a `src/Pyz/…` entry under a custom namespace is a contradiction you justify or fix.
+
+### Code-convention resolution (MVP — emit it before the file list)
+
+Resolve it in this order: (1) a convention stated in the project instructions file or a contribution doc; (2) else what existing feature classes consistently do (Business models, resolvers, mappers — not Config, DependencyProvider or Factory); (3) else **no interfaces for single-implementation classes**, except the framework seams (facade, repository, entity manager, plugin contracts). Emit:
 
 ```
-## Namespace resolution
-
-PROJECT_NAMESPACES = ['<Ns>', 'Pyz']   (config/Shared/config_default.php)
-Target for ALL new/edited project files: src/<Ns>/
-Evidence: grep 'extends' src/<Ns>/** -> <n>/<m> are <Ns>\X extends Pyz\X
+Convention: <interfaces per business model | no single-impl interfaces (default)> — evidence: <project rule at <path> | n/m existing feature classes | none>
 ```
 
-Run the `grep` — it takes seconds and settles the question. Then **every path in the file list below must sit under that target**; a `src/Pyz/…` entry is a contradiction you must justify explicitly or fix. If the project has one namespace, say so in the block and move on.
+**MVP floor and ceiling.** Floor: the chain the expert describes is complete — plugin registration, transfer XML in the project layer, config/DI for parameters, all locales, ACL. Ceiling: every class beyond the canonical chain names what breaks without it, or matches the convention above.
 
-### Code-convention resolution (mandatory for MVP — emit before the file list)
+**PoC:** read [references/poc-collapse.md](references/poc-collapse.md) and emit its collapse mapping before the file list.
 
-For MVP, read [references/mvp-plan.md](references/mvp-plan.md) § Code-convention resolution and emit its `Convention:` line before the file list.
+### Step 3a: Solution design — independent architect pass
 
-### If PoC: PoC collapse mapping (mandatory)
+**When the phase is on**, dispatch a **fresh general-purpose subagent** (never a fork). Tell it to read `<skill-dir>/references/solution-design.md` itself — the main session does not read it — and hand it: the PRD and its `.refs.md`, the approved tech spec if there is one, the Step 0d envelope, the Namespace-resolution block and the `Convention:` line, the expert findings, the project instructions file if there is one, and this project's actual wiring (`ApplicationServices.php` and the DependencyProviders the feature touches). It writes `architecture/04-solution-designs/sd-XXX-<feature>.md` when the project has `architecture/`, else `$BUILD_DIR/solution-design.md`. Its verdict, a rejection on scale or code volume included, goes to the user at the plan gate. Log it: `php <RUN-LOG> step <run> 3a design end '<verdict> — <document>'`.
 
-For PoC, read [references/poc-collapse.md](references/poc-collapse.md) and emit its collapse mapping before the file list.
+**When the phase is off**, log the skip and read [references/solution-design-phase.md](references/solution-design-phase.md) § When the phase is off; add its items to the consolidated questions.
 
-### If MVP: preserve the canonical pattern — floor and ceiling
+### PRD refinement (look at the PRD again, after the research)
 
-For MVP, read [references/mvp-plan.md](references/mvp-plan.md) § Floor and ceiling before the file list.
+Surface these as **PRD refinement items** in the consolidated questions; the user owns the PRD, so do not pick the answer:
 
-### Step 3a: Solution design — independent architect pass (if the phase is on)
+- An AC that conflicts with how Spryker works; a PRD term with several Spryker meanings (`Customer`, `CompanyUser`, `MerchantUser`).
+- Hidden complexity in the canonical pattern (a publisher event the PRD does not mention); several legitimate paths the PRD does not choose between.
+- An AC that asserts a state the framework cannot construct — prove it with a search or a probe now; an unreachable AC is never a build target.
 
-When the Solution-design phase is on (Step 0b), read [references/solution-design-phase.md](references/solution-design-phase.md) § When the phase is on before the plan gate.
+### Consolidate all questions into the plan (one round of clarification)
 
-When the phase is off, read [references/solution-design-phase.md](references/solution-design-phase.md) § When the phase is off and add its items to the consolidated questions below.
+Gather **every question that will come up later**: the PRD refinement items; **credentials** per AC (which role; which seeded user fits — none fits is a question now); **test data** per AC (`spryker-data-seeder` or the user); open AC ambiguity; locale / store scope; anything else that would interrupt verification, refresh or commit.
 
-### PRD refinement (look at the PRD again, post-research)
-
-The intake step (Step 1) caught **obvious** ambiguity in the PRD. Now that `spryker-feature-expert` has returned, look at the PRD again with that knowledge — research often surfaces issues that weren't visible on first read:
-
-Read [references/prd-refinement.md](references/prd-refinement.md) for the five kinds of item to look for.
-
-Surface these as **PRD refinement items** in the consolidated questions below. Don't pick the answer yourself; the user owns the PRD.
-
-### Consolidate all questions into the plan (one round of clarification, not many)
-
-Before showing the plan to the user, walk the rest of the workflow in your head and list **every question that will come up later** — gather them now so the user answers in one round, not piecemeal during execution. Anticipate:
-
-- **PRD refinement items** from above — research-informed clarifications.
-- **Credentials** for each AC's verification step — which role / permission does the AC require? Trace the role-permission chain (see the verifier's user-selection rules) and identify which seeded user fits. If no seeded user fits, list this as a question to the user up front rather than discovering it mid-verification.
-- **Test data** for each AC's verification step — which entities with which attributes? List what needs to exist before verification runs. If something isn't seeded, decide here whether you'll invoke `spryker-data-seeder` for it or ask the user to provide it.
-- **AC ambiguity** caught in Step 1 — these should already be in the AC restate; re-surface any that need a decision before edits start.
-- **Locale / store scope** — if the AC doesn't specify, ask up front rather than picking one and rediscovering.
-- **Anything else** that would otherwise interrupt verification, refresh, or commit.
-
-Present the plan + the consolidated question list together. The user answers once. From this point on, execution should run end-to-end without further interruption, **except the final commit gate at Step 8**.
-
-### Scope changes from the user — restate the cost before accepting
-
-When the user changes the scope mid-plan, read [references/scope-change.md](references/scope-change.md) before the plan is regenerated.
-
-**Show the plan + questions to the user. Wait for one consolidated round of answers before editing.**
+**Show the plan and the questions to the user. Wait for one consolidated round of answers before editing.** After it, execution runs without interruption **except the commit gate at Step 8**. When the user changes the scope mid-plan, read [references/scope-change.md](references/scope-change.md) before the plan is regenerated.
 
 ## Step 4: Edit
 
-Apply changes per the chosen quality bar.
+Log the boundaries: `php <RUN-LOG> step <run> 4 edit start`, then `step <run> 4 edit end '<outcome>'`. With a solution design, execute its Short implementation plan task by task, re-reading each task from the document; a deviation is a logged decision shown again at the gate. Log each task: `step <run> 4 T<n> start`, `step <run> 4 T<n> end '<verify result>'`.
 
 **Common rules (both bars):**
 
-- **Project layer only** — under the project's namespace directories in `src/`. Never `vendor/`. Some installs also enforce this with a `PreToolUse` hook that blocks vendor writes, but the rule holds regardless — don't attempt a vendor edit even where no hook is configured.
-- **Never add, remove, or edit any file inside generated directories** — `src/Generated/`, `src/Orm/`, and any `*/Generated/*` path. To change a transfer field or an entity, read [references/edit-rules.md](references/edit-rules.md) § Generated directories.
-- **Track which files you edited** during this step — you'll need the list for refresh in step 5 and for the commit gate in step 8.
-- **Do not do discovery research yourself.** If a question came up during editing that needs Spryker domain knowledge — which mechanism, which seam, how does X work — invoke `spryker-feature-expert` again rather than exploring `vendor/spryker/`. **Confirming a named symbol stays inline** (exact signature / spelling / stack position of something you can already name — one grep, cite the `file:line`), per Step 3's discovery-vs-confirmation split.
-- **Do not manipulate CSV files.** If the change involves data, delegate to `spryker-data-seeder`.
-- **Do not touch the database directly.** No raw SQL through any route; the DB is state Spryker manages.
+- **Project layer only** — never `vendor/`, even where no hook blocks it.
+- **Never add, remove or edit files in generated directories** (`src/Generated/`, `src/Orm/`, `*/Generated/*`). To change a transfer field or an entity, read [references/edit-rules.md](references/edit-rules.md) § Generated directories.
+- **Track the files you edit** for Step 5 and Step 8.
+- **No discovery research yourself.** A question that needs Spryker domain knowledge goes to `spryker-feature-expert`; confirming a named symbol stays inline with its `file:line`.
+- **No CSV edits** (delegate data to `spryker-data-seeder`) and **no direct database access**.
+- **Read project files** with the built-in file read and search tools, with paths relative to the project root. Use a read-only `grep -rn` / `find` only when the session has no search tool; never `sed -i`, `awk` rewrites or a `cd` chain.
 - **Stuck on *"why is this code doing X at runtime"*** → read [references/edit-rules.md](references/edit-rules.md) § Runtime debugging.
-- **New UI element or frontend file** — when the change adds a visible UI element, or edits a `.scss` / `.ts` / atomic-component file, `assets/Zed/**` or Zed `Presentation/**` Twig, read [references/ui-fit.md](references/ui-fit.md) § Frontend edits (Step 4) before the first edit.
-- **No defensive comments.** Don't add inline comments or PHPDoc to justify what the code does, why a review flag was addressed, or what an identifier means — well-named identifiers and the PR description carry that information. Specifically forbidden: class-level docblocks (already covered above), multi-line inline comments, references to recent reviews / fixes / iterations (*"addressed CR feedback"*, *"fixes #123"*, *"after refactor"*, *"per static-validation"*), explanations of *"why this approach over the obvious one"*, and `// TODO` markers that exist only because the model wasn't sure what to do. If the *why* is non-obvious enough to need text, that's a signal the code needs restructuring, not commenting. Self-correction signal: if you're about to type the words *"because"*, *"to handle"*, *"workaround for"*, *"to satisfy"*, *"per review"*, or *"fixes"* inside a comment — **stop**, the comment shouldn't be there.
-- **Identity, plugin construction, DI wiring** — when the change reads who the caller is, constructs a plugin, or edits a DependencyProvider, `ApplicationServices.php` or other DI/container wiring, read [references/edit-rules.md](references/edit-rules.md) § Identity, plugins and DI wiring before the edit.
-- **Scope tripwire.** The approved plan carries a file-count estimate and this step tracks actual files touched. **Actuals exceeding the estimate by >50% → stop, report, re-plan at the gate** (demo preset: re-plan yourself and log it) — don't keep building (an estimate that triples after planning is closed surfaces only if someone counts). One `run.log` line per re-forecast.
-- **Decide per file.** A decision reached for one awkward file does not carry over to files that **do not share that difficulty** — re-decide each of them. Only the awkward case gets the exception.
+- **New UI element or frontend file** (a visible UI element, a `.scss` / `.ts` / atomic-component file, `assets/Zed/**` or Zed `Presentation/**` Twig) → read [references/ui-fit.md](references/ui-fit.md) § Frontend edits (Step 4) before the first edit.
+- **No defensive comments** — no class docblocks, multi-line comments, notes about reviews or fixes, *"why this approach"* text or `// TODO` from uncertainty. Signal: *"because"*, *"workaround for"*, *"per review"* or *"fixes"* in a comment — **stop**.
+- **Identity, plugin construction, DI wiring** — when the change reads who the caller is, constructs a plugin, or edits a DependencyProvider, `ApplicationServices.php` or other container wiring, read [references/edit-rules.md](references/edit-rules.md) § Identity, plugins and DI wiring before the edit.
+- **Scope tripwire.** Actual files exceeding the plan's estimate by >50% → stop, report, re-plan at the gate (demo preset: re-plan yourself and log it). One `note` line per re-forecast.
+- **Decide per file.** An exception decided for one awkward file does not carry over to files without that difficulty.
 - **Told a rule was not followed, or about to emit a plan after a long research phase** → read [references/edit-rules.md](references/edit-rules.md) § Re-read the rule.
-- **Workaround** — when the chosen extension point does not fit and the code would need a workaround, read [references/edit-rules.md](references/edit-rules.md) § Workaround before you write it.
+- **Workaround** — when the chosen extension point does not fit, read [references/edit-rules.md](references/edit-rules.md) § Workaround before you write it.
 
-**PoC quality bar:** minimum files, hardcoded values OK, skip plugin/expander indirection when a direct edit works, no tests, no locale completeness beyond default, no ACL ceremony beyond what an AC demands.
-
-**MVP quality bar:** canonical extension mechanisms, config / DI (no hardcoded values), project-layer transfer XML (not vendor edits), full locale coverage, ACL where admin actions exist, tests for non-trivial business logic.
+**PoC:** minimum files, no indirection when a direct edit works, default locale only, ACL only when an AC demands it. **MVP:** the Step 0a bar.
 
 ## Step 5: Post-change commands
 
-**Invoke the `spryker-refresher` skill** by its slash command (`/spryker-refresher`, or `/spryker-ai-dev-sdk:spryker-refresher` on a plugin install — note: this is a skill, not an agent; never hand it to the subagent tool) and pass it the list of files you just edited. The skill is loaded into your context and you then execute its file-pattern → command mapping directly. **Do not improvise the command chain** — follow the skill's mapping table. The skill encodes the file-pattern → command mapping drawn from this project's install recipes (composer dumpautoload, codegen, schema, cache clears including the critical `cache:class-resolver:build` for project-layer overrides, frontend builds, cache warmups).
+**Invoke the `spryker-refresher` skill** by its slash command (a skill, not an agent) with the list of edited files, and follow its rules. Its two calls:
 
-**Self-correction signal.** If you catch yourself about to run a `docker/sdk console <command>` directly during Step 5 — because *"it's just one command"* or *"I know what's needed"* — **stop**. Invoke the refresher with the file list. The refresher catches mandatory commands (notably `cache:class-resolver:build`) that an inlined command chain tends to miss.
+```
+php <skill-dir>/../spryker-refresher/scripts/refresh.php plan <edited files>
+php <skill-dir>/../spryker-refresher/scripts/refresh.php run
+```
 
-If `spryker-refresher` returns a non-zero exit on any command, treat it like a red AC: invoke `spryker-issue-diagnoser` with the failure context before retrying.
+`run` exits 0 done, 1 a step failed, 3 decisions open; run it in the background or with a 10-minute timeout. **Never run a `docker/sdk console` command directly in Step 5** — the plan catches mandatory commands such as `cache:class-resolver:build`. Exit 1 → invoke `spryker-issue-diagnoser` with the failure before retrying.
 
-When the verification phase is on, read [references/verification.md](references/verification.md) § Cache pre-warm (before Step 6) before Step 6.
+Log it: `php <RUN-LOG> step <run> 5 refresh end 'exit <code>'`; on exit 0 also `php <RUN-LOG> status <run> built`.
 
 ## Step 6: Per-AC verification
 
-### Step 6a: Frontend smoke check (always, if any Yves changes were made)
+**Cache pre-warm.** Before the verifier runs, request each Yves and Back Office page the feature touches once with `curl -sk -o /dev/null <url>`. The main loop does not drive the browser.
 
-When any Yves file changed, read [references/verification.md](references/verification.md) § Step 6a: Frontend smoke check before any other verification or functional test.
+**Step 6a: Frontend smoke check** — when any Yves file changed, read [references/verification.md](references/verification.md) § Step 6a before any other verification or test.
 
-### Step 6b: Per-case verification (the main pass)
+**Step 6b: Per-case verification:**
 
-**Read [references/verification.md](references/verification.md) before the first case.**
+1. **QA-thorough on:** invoke the `spryker-qa-coverage` skill with the AC list **and the Step 0d envelope**; run UI Happy cases first, then API / DB / console, then Negative / Authorization / Corner, Scale/NFR last. **Off:** verify each literal AC, UI ACs first.
+2. Invoke `spryker-verifier` per case. **Browser cases run one at a time**; only browser-free cases (API, DB, console) may go together in one message. Group browser cases by user; tell each later verifier of a group *"the browser is already logged in as <user>"*.
+3. A case that needs missing test data → `spryker-data-seeder` first.
+4. **Write-path evidence** — read a write through another mechanism than the writer: an import AC asserts the row delta (`SELECT COUNT(*)` before and after, expected count stated first; the importer's report is not evidence); a search/KV feature gets one non-import write case (Back Office edit or facade call) that asserts the index or KV changed.
+5. After each verifier call run `php <skill-dir>/scripts/verdict.php --expect <N>` (exit 0: every AC is PASS; exit 1: a FAIL, a BLOCKED, a missing or unreadable verdict). Log each AC: `php <RUN-LOG> step <run> 6 'verify AC=<ac>' end 'PASS|FAIL|BLOCKED <evidence>'`. When a verdict is FAIL or BLOCKED, read [references/delegation.md](references/delegation.md) § Weigh a verifier FAIL / BLOCKED before you act on it.
+6. **Scale/NFR (MVP):** the query-count delta on the primary flow, the per-document index-size delta against the envelope, and the import timing statement. All ACs green with NFRs unmeasured is **incomplete**, not done.
+7. **UI sign-off.** When a UI-touching AC is green on its objective checks, show the screenshot and ask whether the visual is right; the AC is done only on the user's sign-off (demo preset: save the screenshot for the wizard's review). Never judge the look yourself.
+
+Then the tests phase runs (see "Late phases" below). Set the status: `php <RUN-LOG> status <run> checked` when every AC is PASS (exit 2: an AC has no PASS), else `php <RUN-LOG> status <run> 'partly: <what is missing>'`.
 
 ## Step 7: Self-correct red ACs (iterate until green or stuck)
 
-The default disposition is **persistence**: the loop runs until every red AC (and every red test, if the tests phase is on) goes green, OR a stuck signal fires. Do **not** stop after a fixed number of retries — a retry count is not the exit condition.
+The default is **persistence**: the loop runs until every red AC and red test is green, OR a stuck signal fires — never a fixed retry count. **When an AC or a test is red, read [references/self-correct-loop.md](references/self-correct-loop.md) before the first iteration.** Log each iteration:
 
-**Read [references/self-correct-loop.md](references/self-correct-loop.md) before the first iteration** — it holds the attempt log, the per-iteration procedure, tests in the loop, and the escalation script.
+```
+php <RUN-LOG> iter <run> <ac> '<outcome>' --cause <id> --files <a,b> --edit <type> --verdict <PASS|FAIL|BLOCKED>
+```
 
-## Step 7a: Cypress E2E coverage (if the phase is on — runs after Step 7's loop has converged)
+Exit 1 means a stuck signal or iteration 10: escalate as the reference says.
 
-When the Cypress E2E phase is on, read [references/cypress-phase.md](references/cypress-phase.md) § Gate and verdict (Step 7a) after Step 7's loop has converged.
+## Late phases — Tests, Cypress E2E (Step 7a), static validation (Step 7b)
+
+**The main session does not load `codecept-functional`, `cypress-tests` or `static-validation`.** For each of these phases that is on, start one fresh general-purpose sub-agent with this brief and nothing more:
+
+```
+TASK    Load the <skill> skill (/<skill>, or /spryker-ai-dev-sdk:<skill> on a plugin install;
+        with no skill tool, read <skill-dir>/../<skill>/SKILL.md) and do this job: <job>.
+        Run every step and check of that skill.
+FILES   <the changed files, one per line>
+ACS     <the numbered ACs, each with its verdict, its evidence and the decisions that bind it>
+RUN     <run>; write the bulk output to $BUILD_DIR/<stage>-<n>.log
+LIMITS  Change only: <allowed files>. Never weaken a test or spec to make it pass.
+        No commit, no staging, no push, no docker/sdk reset.
+RETURN  Only these lines:
+        VERDICT: pass | fail | skipped (<reason>)
+        FILES: <files written or changed, comma-separated, or none>
+        FINDINGS: <one line each, at most 5: what — file:line — fixed | open | feature defect AC=<n>>
+        LOG: <the bulk-output file>
+```
+
+| Phase | When | `<skill>` | Job | Allowed files | Log call (`php <RUN-LOG> …`) |
+|---|---|---|---|---|---|
+| Tests | after the Step 6 UI cases are green (verification off: after Step 5) | `codecept-functional` | write and run functional tests for the non-trivial logic of the changed files | test files | `step <run> 6f 'functional tests' end '<VERDICT> — <LOG>'` |
+| Cypress E2E | after the Step 7 loop, when the feature has a storefront, Back Office, Merchant Portal or Glue surface | `cypress-tests` | fix, improve or add the E2E spec for the green ACs; no suite or no spec needed is `skipped (<reason>)` | E2E specs, fixtures, page objects | `step <run> 7a cypress end '<VERDICT> — <LOG>'` |
+| Static validation | after the instrumentation cleanup and the P&S check of Step 7b | `static-validation` | validate the changed files with `--working-tree` (`--base <branch point>` when the branch has commits); fix blocking findings with the smallest change, at most 2 retries | the changed files | `step <run> 7b 'static validation' end '<VERDICT> — <LOG>'` |
+
+**Check the return in the main session**; do not run the phase's checks again.
+
+- The LOG file is missing or the return has another format → send the same brief once more; then log the phase `fail`.
+- `pass` or `skipped (<reason>)` → log it and go on.
+- `feature defect AC=<n>` → that AC is red: take it into the Step 7 loop, and log the contradiction with its earlier green as an `--open` decision.
+- `fail` for test-authoring, lint or environment reasons → log it; each open finding goes into the Step 8 Caveats.
+- Add each returned file to the changed-file list. A returned file that needs a refresh (transfer or schema XML, DI wiring, frontend) → run Step 5 again for it.
 
 ## Step 7b: Cleanup + static validation + code review (final pre-commit pass)
 
-Once the self-correction loop has finished (and Step 7a, when its phase is on) — the code is now
-stable — run the final pre-commit pass. Run these on the **final** set of edited files, not an interim version. **This is the only step in the workflow where `static-validation` runs.**
+Run this after the Step 7 loop (and Step 7a) on the **final** set of edited files. **This is the only step where `static-validation` runs.**
 
-**Instrumentation cleanup (always, if `ai-runtime-debugging` was used at any point in Step 4 or Step 7).** Strip every trace of debug instrumentation **before** static validation starts — otherwise phpstan or the reviewer will flag it. Run `php <DEBUG-CLEANUP>` (add `--base <the branch point>` when the branch has commits). It prints each `[AI-DEBUG]` line, `@group AITestCase` tag, `ai-debug.log` fallback write and debug-only `LoggerTrait` line in `src/` and `tests/` with `file:line`, then under TO CHECK each file with an added `LoggerTrait` that also logs without the tag, or `clean`; exit 0 clean, 1 hits or a file to check. It deletes nothing.
-
-Any hit → remove that line (or `git checkout --` the file if every change in it was instrumentation), then run the check again until it prints `clean`. For each file under TO CHECK, check whether the trait and its log lines are part of the feature: if they were added for debugging, remove them and run the check again; if they are part of the feature, run it again with `--keep <file>`. Re-run `spryker-refresher` if you removed code that affects autoload or DI.
-
-**P&S consistency check** — when the feature touches search or key-value storage, read [references/ps-consistency.md](references/ps-consistency.md) and run its check before static validation.
-
-**Static validation (if the phase is on):** invoke the **`static-validation`** skill (a skill, not a subagent) to run lint / phpcs / phpstan over the edited files. **Run it in `--working-tree` mode** — the branch's work is uncommitted at this step, which a base-diff run refuses. If an intermediate commit was made on the branch (nothing forbids the user doing so), pass `--base <the branch point>` instead, or working-tree mode covers only the uncommitted residue. Treat any blocking issues like red ACs: fix the smallest change, re-run any relevant refresh, re-run static-validation. Bounded retries: N=2. After 2 failed retries, surface the remaining issues in the final report.
-
-**Code review (if the phase is on):** invoke `spryker-code-reviewer` after static validation passes — that way the reviewer sees a clean diff, not one cluttered with automated fixes. The reviewer's findings go into the final report.
-
-If both phases are off (and no instrumentation was added), skip this step entirely. **If instrumentation was added, do the cleanup pass even when both quality phases are off** — instrumentation must not reach the commit.
-
-### Handling code review findings — fix root cause, never work around
-
-Apply a clean local fix; escalate with options when a clean fix needs more scope than the diff has touched; never add defensive commentary, masking conditionals or silent `try/catch`. The self-correction signals and the escalation wording: **[references/code-review-findings.md](references/code-review-findings.md)**.
+1. **Instrumentation cleanup** — when `ai-runtime-debugging` was used in Step 4 or Step 7, read [references/edit-rules.md](references/edit-rules.md) § Instrumentation cleanup (Step 7b) and run its check until it prints `clean`. This runs even when both quality phases are off.
+2. **P&S consistency check** — when the feature touches search or key-value storage, read [references/ps-consistency.md](references/ps-consistency.md) and run its check.
+3. **Static validation** (phase on) — the sub-agent of "Late phases".
+4. **Code review** (phase on) — invoke `spryker-code-reviewer` after static validation passes; log `php <RUN-LOG> step <run> 7b 'code review' end '<verdict> — <LOG>'`. When it returns findings, read [references/code-review-findings.md](references/code-review-findings.md) before the first fix: fix root causes, never work around.
 
 ## Step 7c: Demo artifact capture (if the screenshots phase is on)
 
-When the Demo artifact capture phase is on (Step 0b), read [references/demo-capture.md](references/demo-capture.md) before the commit gate.
+When the Demo artifact capture phase is on, read [references/demo-capture.md](references/demo-capture.md) before the commit gate.
 
 ## Step 8: Final report and commit gate
 
-Present the **Implementation Report** in the exact shape of **[references/final-report.md](references/final-report.md)** — quality bar, the Acceptance Criteria table, NFR verdicts (MVP), diff summary, caveats, the run-log path, and the closing *"Stage and commit these files?"* line.
-
-Build the **Acceptance Criteria** table and the **Caveats** block from `run.log` and the OPEN QUESTIONS
-section of `decisions.md` — not from recollection. The report is the log, summarized.
-
-**List the changed files, then show the commit gate** (full procedure: [references/final-report.md](references/final-report.md)): leave the files unstaged, review `git diff -- <your files>` plus the new files, and run the final code review on that diff when that phase is on. Ask *"Stage and commit these files?"* On yes: stage only the listed files, by path (`git add <your files>`) — never `git add .` or `git add -A`, which also stage unrelated changes on the branch — and make one structured commit listing the ACs, never a push. When this run created or changed a tech spec, commit the tech spec file first, in its own commit, per the `technical-specification` skill. On no, or with an AC still red: leave the files unstaged and say how to review, stage and commit them.
+1. Run `php <RUN-LOG> check-phases <run>` (exit 1: an on phase has no STEP line or an off phase ran — fix it first).
+2. Run `php <RUN-LOG> report <run>`. It prints the Implementation Report and writes `$BUILD_DIR/report.md`. Fill the quality bar, each AC summary, each file's purpose and the evidence. For MVP, add `### NFR verdicts` after the AC table (`| NFR | Target | Measured | Verdict |`, measured against the Step 0d envelope; an unmeasured NFR reads `not measured` and counts as incomplete). For PoC, add the demo-scale caveat.
+3. Run `php <RUN-LOG> check-report <run> $BUILD_DIR/report.md` (exit 1: fix the report to match `run.log`).
+4. **Commit gate.** Leave the files unstaged. Check `git status` against your file list, review `git diff -- <your files>`, and read each new file. When the code-review phase is on, run `spryker-code-reviewer` on that diff plus the new files, fix its findings as in Step 7b and review again, until it is clean or the user accepts the rest; show its report at the gate. Ask *"Stage and commit these files?"*
+5. **Yes:** stage only the listed files by path (`git add <your files>` — never `git add .` or `-A`) and make one commit whose body lists the ACs. When this run created or changed a tech spec, commit it first in its own commit. Do not push unless the developer asks. **No, or an AC still red:** leave the files unstaged and say: *"Files changed, not staged: <list>. Run `git diff` to review, `git add <files>` to stage, then `git commit`."*
+6. Log the answer: `php <RUN-LOG> note <run> 'commit gate: <answer>'`.
 
 ## Delegation — subagents and skills
 
-**Read [references/delegation.md](references/delegation.md) before the first dispatch** — which agent or skill each step invokes, and how to weigh a verifier FAIL/BLOCKED before acting on it. Two rules that bind every dispatch:
-
 - **Agent names carry the plugin prefix on a plugin install, and the separator differs by harness** — Claude Code registers `spryker-ai-dev-sdk:spryker-verifier`, GitHub Copilot `spryker-ai-dev-sdk/spryker-verifier`. Try the bare name only on a setup install; if it does not resolve, retry with your harness's prefixed form before reporting a step blocked.
 - **Skills are invoked by their slash command, never handed to the subagent tool.**
+- When you need an agent or skill that no step above names, read [references/delegation.md](references/delegation.md) § Subagent delegation cheatsheet.
 
 ## What you do NOT do
 
-- When you need to read project files directly, read [references/edit-rules.md](references/edit-rules.md) § Reading project files first.
-- Do not touch the database directly via any shell route. Reads go through `executeDatabaseQuery` (delegated to expert / verifier / debugger); writes go through the data-import path (delegated to data-seeder) or schema XML + propel migrations.
+- No direct database access through any shell route: reads go through `executeDatabaseQuery` (expert / verifier / diagnoser), writes through data import (data-seeder) or schema XML + propel migrations.
 - **Do not drive the browser from the main loop.** When a verification or screenshot result looks wrong, read [references/delegation.md](references/delegation.md) § Browser stays with the agents.
-- Do not push to remote.
-- Do not run `docker/sdk reset` or any environment-destructive command. When the change needs one, say so in the report; under the demo preset `demo-prep-wizard` runs it.
-- **Do not invoke the `static-validation` skill before Step 7b.** Same applies to `phpcbf` / `phpcs` / `phpstan` invoked any other way.
+- Do not push to remote unless the developer asks.
+- Do not run `docker/sdk reset` or another destructive command; report the need (demo preset: the wizard runs it).
+- **Do not invoke `static-validation` before Step 7b**, nor `phpcbf` / `phpcs` / `phpstan` any other way.

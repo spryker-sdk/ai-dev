@@ -117,6 +117,15 @@ check('description of 201 characters fails', $exit === 1 && str_contains($out, '
 [$exit, $out] = lint(fixture([$skillPath => skill('alpha', str_repeat('é', 200))]));
 check('description length counts characters, not bytes', $exit === 0, $out);
 
+[$exit, $out] = lint(fixture([$skillPath => skill('alpha', 'Use ✅ ' . str_repeat('d', 200))]));
+check('a frontmatter line with "✅" (byte 0x85) is read whole', $exit === 1 && str_contains($out, 'description is 206 characters; the limit is 200'), $out);
+
+[$exit, $out] = lint(fixture([$skillPath => skill('alpha', str_repeat('é', 800)), $limits => "$skillPath|description|800\n"]));
+check('the 1024 and 1536 description checks count characters, not bytes', $exit === 0 && str_contains($out, '(0 warnings)'), $out);
+
+[$exit, $out] = lint(fixture([$skillPath => skill('alpha', str_repeat('é', 1100)), $limits => "$skillPath|description|1100\n"]));
+check('a description of 1100 multi-byte characters warns with its character count', $exit === 0 && str_contains($out, 'description is 1100 characters; every listing'), $out);
+
 // --- 2. total of all descriptions -----------------------------------------------
 $skills = static function (int $number): array {
     $files = [];
@@ -158,6 +167,21 @@ check('agent body of 30000 characters passes', $exit === 0, $out);
 
 [$exit, $out] = lint(fixture([$agentPath => agent('helper', 30001)]));
 check('agent body of 30001 characters fails', $exit === 1 && str_contains($out, 'agent body is 30001 characters; the limit is 30000'), $out);
+
+// --- 4a. agent frontmatter: disallowedTools ----------------------------------------
+$agentWith = static fn (string $line): string => sprintf("---\nname: helper\ndescription: Helper agent.\n%s\n---\n", $line) . filler(100);
+
+[$exit, $out] = lint(fixture([$agentPath => $agentWith('disallowedTools: Write, Edit, NotebookEdit, Skill')]));
+check('disallowedTools with known tool names passes', $exit === 0 && str_contains($out, '(0 warnings)'), $out);
+
+[$exit, $out] = lint(fixture([$agentPath => $agentWith('disallowedTools: Write, Delete')]));
+check('disallowedTools with an unknown tool name fails', $exit === 1 && str_contains($out, 'names the unknown tool "Delete"'), $out);
+
+[$exit, $out] = lint(fixture([$agentPath => $agentWith("disallowedTools:\n  - Write")]));
+check('disallowedTools as a YAML block list fails', $exit === 1 && str_contains($out, '"disallowedTools" is empty'), $out);
+
+[$exit, $out] = lint(fixture([$agentPath => $agentWith('tools: Read, Grep')]));
+check('tools stays forbidden on an agent', $exit === 1 && str_contains($out, 'frontmatter key "tools" is not portable'), $out);
 
 // --- 5. headings of large reference files -----------------------------------------
 $reference = 'plugins/demo/skills/alpha/references/big.md';
@@ -223,6 +247,12 @@ check('allowance: entry for a missing file fails with "remove the entry"', $exit
 [$exit, $out] = lint(fixture([$limits => "$skillPath|size|31000\n"]));
 check('allowance: entry with an unknown limit fails', $exit === 1 && str_contains($out, 'line 1 is not "path|limit|size"'), $out);
 
+[$exit, $out] = lint(fixture([$limits => "# comment\n\n$skillPath|size|31000\n"]));
+check('allowance: a bad line after an empty line reports its own line number', $exit === 1 && str_contains($out, 'line 3 is not "path|limit|size"'), $out);
+
+[$exit, $out] = lint(fixture(['bin/lint-plugins-allow.txt' => "# comment\n\n$skillPath|run_in_background\n"]));
+check('allowlist: a bad line after an empty line reports its own line number', $exit === 1 && str_contains($out, 'line 3 is not "path|token|count"'), $out);
+
 [$exit, $out] = lint(fixture([$skillPath => skill('alpha', str_repeat('d', 250)), $limits => "$skillPath|description|250\n"]));
 check('allowance: description at its entry passes', $exit === 0, $out);
 
@@ -243,6 +273,12 @@ check(
         && str_contains($out, "$skillPath|run_in_background|1"),
     $out,
 );
+
+// --- --root= ------------------------------------------------------------------------------
+foreach (['' => 'an empty value', $base . '/missing' => 'a missing directory'] as $root => $what) {
+    [$exit, $out] = lint($root);
+    check(sprintf('--root= with %s exits 2 with a message', $what), $exit === 2 && str_contains($out, '--root= needs an existing directory'), $out);
+}
 
 // --- clean up ----------------------------------------------------------------------
 exec('rm -rf ' . escapeshellarg($base));

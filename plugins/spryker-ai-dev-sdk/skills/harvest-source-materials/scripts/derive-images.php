@@ -14,7 +14,9 @@
  * must be under frontend/static/), and its detail to .ai-dev/harvest-source-materials/derive-images.md. It
  * refuses to overwrite an existing derivative unless --force is given. It needs the PHP gd extension.
  *
- * Exit codes: 0 good; 1 findings (a source too small for a size, equal byte sizes, a size check that failed,
+ * A source of more than DV_MAX_PIXELS is skipped before GD decodes it (the pixel count comes from the header).
+ *
+ * Exit codes: 0 good; 1 findings (a source too small for a size, a source with too many pixels, equal byte sizes, a size check that failed,
  * the budget exceeded); 2 the script could not run (usage, no gd, --to outside frontend/static/, no source
  * image, no composer.json in the working folder).
  */
@@ -24,6 +26,7 @@ declare(strict_types=1);
 const DV_DETAIL = '.ai-dev/harvest-source-materials/derive-images.md';
 const DV_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
 const DV_MAX_LINES = 12;
+const DV_MAX_PIXELS = 40000000;
 
 const DV_HELP = <<<'HELP'
 Usage (from the project root):
@@ -37,6 +40,8 @@ For every jpg, jpeg, png, webp and gif under --from (recursively) and every --si
   crop   scaled to cover W x H, then cut to W x H: centred horizontally; vertically from the top, at
          --top-offset percent of the scaled height (default 3, range 0-33), computed in pixels — a
          portrait in a wider box keeps the head.
+A source of more than 40 million pixels (read from its header by getimagesize()) is not decoded:
+it is skipped with a finding.
 Never upscaled: fit writes a smaller source at its own size (noted in the detail file); crop does not
 write it and reports a finding. After each write the script reads the file back: its pixel size must be the one computed and
 its byte size above 0; two sizes of one source with equal byte sizes are a finding.
@@ -232,6 +237,11 @@ function dv_main(array $argv): int
         $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
         $outExt = $ext === 'gif' ? 'png' : ($ext === 'jpeg' ? 'jpg' : $ext);
         $info = @getimagesize($path);
+        // The pixel count from the header, before GD decodes the image into memory.
+        if (is_array($info) && (int) $info[0] * (int) $info[1] > DV_MAX_PIXELS) {
+            $findings[] = "{$rel}: {$info[0]}x{$info[1]} is more than " . (DV_MAX_PIXELS / 1000000) . ' million pixels — skipped, not decoded';
+            continue;
+        }
         $image = is_array($info) ? dv_load($path, $ext) : null;
         if ($image === null) {
             $findings[] = "{$rel}: not a readable image — skipped";

@@ -69,30 +69,63 @@ function csv_read(string $path): array
 }
 
 /**
- * Write an RFC-4180 CSV file. Deterministic output: a field is quoted iff it
- * contains a comma, double-quote, CR or LF; embedded quotes are doubled.
- * Line terminator is "\n". Rows are read by header name; unknown keys ignored,
- * missing keys written as ''.
+ * Write an RFC-4180 CSV file (the whole file). Deterministic output. $style (from
+ * csv_detect_style) sets the line terminator and the quoting of the header and the
+ * rows; the default is "\n" and 'minimal' quoting: a field is quoted iff it contains
+ * a comma, double-quote, CR or LF. Embedded quotes are doubled. Rows are read by
+ * header name; unknown keys ignored, missing keys written as ''.
  *
  * @param list<string> $header
  * @param list<array<string,string>> $rows
+ * @param array{eol?: string, header?: string, rows?: string} $style
  */
-function csv_write(string $path, array $header, array $rows): void
+function csv_write(string $path, array $header, array $rows, array $style = []): void
 {
-    $out = csv_encode_row($header);
+    $eol = $style['eol'] ?? "\n";
+    $out = csv_encode_row($header, $eol, $style['header'] ?? 'minimal');
     foreach ($rows as $row) {
-        $ordered = [];
-        foreach ($header as $name) {
-            $ordered[] = array_key_exists($name, $row) ? (string) $row[$name] : '';
-        }
-        $out .= csv_encode_row($ordered);
+        $out .= csv_encode_row(csv_ordered($header, $row), $eol, $style['rows'] ?? 'minimal');
     }
+    csv_write_bytes($path, $out);
+}
 
-    // Atomic write: a crash mid-write must never leave a truncated, header-corrupt
-    // CSV behind (freshly-authored --out files have no git undo). Write to a temp
-    // file in the same directory, then rename over the target.
+/**
+ * Write $target as the bytes of $source with $rows added at the end. The bytes of
+ * $source stay identical (header, quoting, line endings, BOM); a missing final newline
+ * is completed with the line ending of the file. The new rows use the line ending and
+ * the row quoting style of $source. Atomic like csv_write.
+ *
+ * @param list<string> $header
+ * @param list<array<string,string>> $rows
+ * @return array{eol: string, header: string, rows: string} the detected style
+ */
+function csv_append_file(string $source, string $target, array $header, array $rows): array
+{
+    $bytes = @file_get_contents($source);
+    if ($bytes === false) {
+        throw new RuntimeException("csv_append_file: cannot read '{$source}'");
+    }
+    $style = csv_detect_style($bytes);
+    if ($rows !== [] && $bytes !== '' && !str_ends_with($bytes, "\n")) {
+        $bytes .= str_ends_with($bytes, "\r") ? "\n" : $style['eol'];
+    }
+    foreach ($rows as $row) {
+        $bytes .= csv_encode_row(csv_ordered($header, $row), $style['eol'], $style['rows']);
+    }
+    csv_write_bytes($target, $bytes);
+
+    return $style;
+}
+
+/**
+ * Atomic write: a crash mid-write must never leave a truncated, header-corrupt CSV
+ * behind (freshly-authored --out files have no git undo). Write to a temp file in the
+ * same directory, then rename over the target.
+ */
+function csv_write_bytes(string $path, string $bytes): void
+{
     $tmp = $path . '.tmp.' . getmypid();
-    if (@file_put_contents($tmp, $out) === false) {
+    if (@file_put_contents($tmp, $bytes) === false) {
         throw new RuntimeException("csv_write: cannot write '{$tmp}'");
     }
     if (!@rename($tmp, $path)) {
@@ -102,22 +135,157 @@ function csv_write(string $path, array $header, array $rows): void
 }
 
 /**
- * Encode one record to an RFC-4180 line (with trailing "\n").
+ * The cells of $row in $header order ('' for a missing key).
+ *
+ * @param list<string> $header
+ * @param array<string,string> $row
+ * @return list<string>
+ */
+function csv_ordered(array $header, array $row): array
+{
+    $ordered = [];
+    foreach ($header as $name) {
+        $ordered[] = array_key_exists($name, $row) ? (string) $row[$name] : '';
+    }
+
+    return $ordered;
+}
+
+/**
+ * Detect the write style of CSV bytes: the line ending of the first record ("\r\n" or
+ * "\n"; "\n" when there is none) and the quoting of the header and of the data rows.
+ * Quoting per part: 'all' when every field is quoted; 'nonempty' when every non-empty
+ * field is quoted and the empty fields are not; else 'minimal'. Data rows without
+ * records take the header style. Quoted fields may span lines.
+ *
+ * @return array{eol: string, header: string, rows: string}
+ */
+function csv_detect_style(string $bytes): array
+{
+    $bytes = (string) preg_replace('/^\xEF\xBB\xBF/', '', $bytes);
+    $len = strlen($bytes);
+    $eol = null;
+    // Per part (0 = header, 1 = data rows): q/u = quoted/unquoted non-empty fields, qe/ue = empty ones.
+    $stats = [['q' => 0, 'u' => 0, 'qe' => 0, 'ue' => 0], ['q' => 0, 'u' => 0, 'qe' => 0, 'ue' => 0]];
+    $record = 0;
+    $i = 0;
+    while ($i < $len) {
+        if ($bytes[$i] === "\n" || ($bytes[$i] === "\r" && ($bytes[$i + 1] ?? '') === "\n")) {
+            $i += $bytes[$i] === "\r" ? 2 : 1; // a blank line is no record
+
+            continue;
+        }
+        $part = $record === 0 ? 0 : 1;
+        while (true) {
+            if (($bytes[$i] ?? '') === '"') {
+                $j = $i + 1;
+                while (($q = strpos($bytes, '"', $j)) !== false && ($bytes[$q + 1] ?? '') === '"') {
+                    $j = $q + 2;
+                }
+                $end = $q === false ? $len : $q + 1;
+                $stats[$part][$end - $i === 2 ? 'qe' : 'q']++;
+                $i = $end + strcspn($bytes, ",\n", $end);
+            } else {
+                $k = $i + strcspn($bytes, ",\n", $i);
+                $fieldLen = $k - $i - ($k > $i && ($bytes[$k] ?? '') === "\n" && $bytes[$k - 1] === "\r" ? 1 : 0);
+                $stats[$part][$fieldLen === 0 ? 'ue' : 'u']++;
+                $i = $k;
+            }
+            if ($i >= $len) {
+                break 2;
+            }
+            if ($bytes[$i] === ',') {
+                $i++;
+
+                continue;
+            }
+            $eol ??= $i > 0 && $bytes[$i - 1] === "\r" ? "\r\n" : "\n";
+            $i++;
+
+            break;
+        }
+        $record++;
+    }
+
+    $mode = static function (array $s): string {
+        if ($s['u'] > 0 || $s['q'] + $s['qe'] === 0) {
+            return 'minimal';
+        }
+
+        return $s['ue'] > 0 ? 'nonempty' : 'all';
+    };
+    $header = $mode($stats[0]);
+
+    return ['eol' => $eol ?? "\n", 'header' => $header, 'rows' => array_sum($stats[1]) === 0 ? $header : $mode($stats[1])];
+}
+
+/**
+ * The write style of a file (csv_detect_style); the default style when it cannot be read.
+ *
+ * @return array{eol: string, header: string, rows: string}
+ */
+function csv_file_style(string $path): array
+{
+    $bytes = @file_get_contents($path);
+
+    return csv_detect_style($bytes === false ? '' : $bytes);
+}
+
+/**
+ * The report fields of a write: `writeMode` (`append` = bytes added at the end only;
+ * `rewrite` = the whole file written again from the parsed rows), the line ending, the
+ * row quoting style and a one-line note.
+ *
+ * @param array{eol: string, header: string, rows: string} $style
+ * @return array{writeMode: string, lineEnding: string, quoting: string, writeNote: string}
+ */
+function csv_write_info(string $mode, array $style): array
+{
+    $eol = $style['eol'] === "\r\n" ? 'CRLF' : 'LF';
+    $note = $mode === 'append'
+        ? 'added the rows at the end of the file; the existing bytes are unchanged'
+        : "rewrote the whole file with line ending {$eol} and quoting '{$style['rows']}'" . ($style['rows'] === 'minimal' ? '; a field that the file quoted without need loses its quotes' : '');
+
+    return ['writeMode' => $mode, 'lineEnding' => $eol, 'quoting' => $style['rows'], 'writeNote' => $note];
+}
+
+/**
+ * Copy $file to `<dir>/<file path>.bak` before a write (`--backup-dir`). The copy keeps
+ * the file's path below $dir, so files of the same name in different folders do not
+ * collide. A later write to the same file replaces the backup. Throws when the copy fails.
+ */
+function csv_backup(string $file, string $dir): string
+{
+    $backup = rtrim($dir, '/') . '/' . ltrim(str_replace('..', '__', $file), '/') . '.bak';
+    if (!is_dir(dirname($backup)) && !@mkdir(dirname($backup), 0777, true) && !is_dir(dirname($backup))) {
+        throw new RuntimeException("csv_backup: cannot create '" . dirname($backup) . "'");
+    }
+    if (!@copy($file, $backup)) {
+        throw new RuntimeException("csv_backup: cannot copy '{$file}' to '{$backup}'");
+    }
+
+    return $backup;
+}
+
+/**
+ * Encode one record to an RFC-4180 line (with the trailing $eol). $quoting: 'minimal'
+ * quotes a field only when it contains a comma, double-quote, CR or LF; 'nonempty'
+ * quotes every non-empty field; 'all' quotes every field.
  *
  * @param list<string> $fields
  */
-function csv_encode_row(array $fields): string
+function csv_encode_row(array $fields, string $eol = "\n", string $quoting = 'minimal'): string
 {
     $encoded = [];
     foreach ($fields as $field) {
         $field = (string) $field;
-        if (preg_match('/[",\r\n]/', $field) === 1) {
+        if ($quoting === 'all' || ($quoting === 'nonempty' && $field !== '') || preg_match('/[",\r\n]/', $field) === 1) {
             $field = '"' . str_replace('"', '""', $field) . '"';
         }
         $encoded[] = $field;
     }
 
-    return implode(',', $encoded) . "\n";
+    return implode(',', $encoded) . $eol;
 }
 
 /**
@@ -453,11 +621,12 @@ function csv_derive(array $data, string $target, string $source, float $factor, 
 }
 
 /**
- * Append rows to an existing file.
+ * Append rows to an existing file. `rows` holds the old and the new rows; `added`
+ * holds only the new rows (csv_append_file writes them at the end of the file).
  *
  * @param array{header: list<string>, rows: list<array<string,string>>} $data
  * @param array{header: list<string>, rows: list<array<string,string>>} $incoming
- * @return array{header: list<string>, rows: list<array<string,string>>, appended: int, skipped: int}
+ * @return array{header: list<string>, rows: list<array<string,string>>, added: list<array<string,string>>, appended: int, skipped: int}
  */
 function csv_append(array $data, array $incoming, ?string $dedupeOn): array
 {
@@ -476,8 +645,7 @@ function csv_append(array $data, array $incoming, ?string $dedupeOn): array
             $seen[(string) ($row[$dedupeOn] ?? '')] = true;
         }
     }
-    $rows = $data['rows'];
-    $appended = 0;
+    $added = [];
     $skipped = 0;
     foreach ($incoming['rows'] as $in) {
         if ($dedupeOn !== null) {
@@ -492,11 +660,10 @@ function csv_append(array $data, array $incoming, ?string $dedupeOn): array
         foreach ($data['header'] as $col) {
             $row[$col] = (string) ($in[$col] ?? '');
         }
-        $rows[] = $row;
-        $appended++;
+        $added[] = $row;
     }
 
-    return ['header' => $data['header'], 'rows' => $rows, 'appended' => $appended, 'skipped' => $skipped];
+    return ['header' => $data['header'], 'rows' => array_merge($data['rows'], $added), 'added' => $added, 'appended' => count($added), 'skipped' => $skipped];
 }
 
 /**
@@ -913,14 +1080,21 @@ function csv_cli(array $argv): int
         return csv_report(2, [], ['multiple files require --in-place (--out targets a single file)']);
     }
 
+    $backupDir = $opts['backup-dir'] ?? null;
+    if ($backupDir !== null && (is_array($backupDir) || $backupDir === '')) {
+        return csv_report(2, [], ['--backup-dir takes one directory']);
+    }
+
     $results = [];
     $exit = 0;
     foreach ($files as $f) {
         try {
             $data = csv_read($f);
             $target = $inPlace ? $f : ($opts['out'] ?? null);
-            $r = csv_apply($command, $data, $opts, $where, $target);
-            $results[] = array_merge(['file' => $f], $r['summary']);
+            // The backup comes before the write; a failed backup stops the write.
+            $backup = $backupDir !== null && $target !== null && is_file($target) ? ['backup' => csv_backup($target, $backupDir)] : [];
+            $r = csv_apply($command, $data, $opts, $where, $target, $f);
+            $results[] = array_merge(['file' => $f], $r['summary'], $backup);
             $exit = max($exit, $r['exit']);
         } catch (Throwable $e) {
             $results[] = ['file' => $f, 'error' => $e->getMessage()];
@@ -982,7 +1156,7 @@ function csv_usage_lines(): array
         '  columns <file> [<file2>...] [--plain]',
         '  count <file> [<file2>...] [--plain]   (data-row count per file, many files in one call — no for-loop/grep)',
         '  distinct <file> [<file2>...] --column C [--plain]',
-        'Mutation (write with --out <file> for ONE file, or --in-place for one-or-many):',
+        'Mutation (write with --out <file> for ONE file, or --in-place for one-or-many; --backup-dir <dir> copies each file before the write):',
         '  filter <file>... (--where col=val ... [--match exact|prefix|contains] | --in col=v1,v2 | --in-file col=path) [--out f | --in-place]',
         '  delete <file>... (--where col=val ... [--match ...] | --in col=v1,v2 | --in-file col=path) [--out f | --in-place]',
         '  duplicate-columns <file>... --from en_US --to fr_CA[,de_DE,...] [--skip-base url,...] (--out f | --in-place)',
@@ -997,6 +1171,8 @@ function csv_usage_lines(): array
         '  replace <file>... --column url.fr_CA --search /en/ --with /fr/ [--regex] [--where col=val] (--out f | --in-place)',
         '  scale <file>... --column value_gross (--by 1.08 | --rates PLN=4.3,UAH=45 [--currency-column currency]) [--no-round] [--json-keys a,b] [--where col=val] (--out f | --in-place)',
         '  derive <file>... --target value_gross --source value_net --factor 1.19 [--no-round] [--only-empty] [--where col=val] (--out f | --in-place)   (target = source × factor; creates target column; skips empty/non-numeric source)',
+        'Writes: append/add-row add bytes at the end of the file only (writeMode append); every other mutation rewrites the whole file and keeps its line ending and quoting style (writeMode rewrite)',
+        'Exit codes: 0 ok | 1 written with warnings | 2 error (a failed file is not written)',
         'Help: --help (this list and the general rules) | --help <command> (full explanation and examples)',
     ];
 }
@@ -1019,6 +1195,7 @@ function csv_cli_distinct(array $files, array $opts): int
     $multi = count($files) > 1;
     $lines = [];
     $results = [];
+    $failed = false;
     foreach ($files as $f) {
         try {
             $distinct = csv_distinct(csv_read($f), $col);
@@ -1028,6 +1205,7 @@ function csv_cli_distinct(array $files, array $opts): int
                     $lines[] = '== ' . $f . ' ==';
                 }
                 $lines[] = 'ERROR: ' . $e->getMessage();
+                $failed = true;
                 continue;
             }
             $results[] = ['file' => $f, 'error' => $e->getMessage()];
@@ -1046,7 +1224,7 @@ function csv_cli_distinct(array $files, array $opts): int
     }
 
     if ($plain) {
-        return csv_plain($lines);
+        return csv_plain($lines, $failed ? 2 : 0);
     }
     if (!$multi && count($results) === 1) {
         if (isset($results[0]['error'])) {
@@ -1080,7 +1258,10 @@ function csv_cli_read(string $file, array $opts): int
 
 /**
  * Apply one mutation command to one file's data, writing to $target (in-place =
- * the file itself, or --out). Returns {exit, summary}; the caller renders one
+ * the file itself, or --out). $source is the file $data was read from. `append` and
+ * `add-row` add bytes at the end of $source only; every other command rewrites the
+ * whole file with the line ending and quoting style of $source. The summary of a
+ * write carries the csv_write_info fields. Returns {exit, summary}; the caller renders one
  * report (single file) or aggregates (batch). Any csv_* throw propagates to the
  * caller and becomes a clean JSON error, never an uncaught stack trace.
  *
@@ -1089,8 +1270,15 @@ function csv_cli_read(string $file, array $opts): int
  * @param array<string,string> $where
  * @return array{exit: int, summary: array<string,mixed>}
  */
-function csv_apply(string $command, array $data, array $opts, array $where, ?string $target): array
+function csv_apply(string $command, array $data, array $opts, array $where, ?string $target, string $source): array
 {
+    $style = csv_file_style($source);
+    $rewrite = static function (array $header, array $rows) use ($target, $style): array {
+        csv_write((string) $target, $header, $rows, $style);
+
+        return csv_write_info('rewrite', $style);
+    };
+
     switch ($command) {
         case 'filter':
         case 'delete':
@@ -1118,8 +1306,9 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 ? $matched
                 : array_values(array_filter($data['rows'], static fn (array $r): bool => !$pred($r)));
             $written = [];
+            $info = [];
             if ($target !== null) {
-                csv_write($target, $data['header'], $kept);
+                $info = $rewrite($data['header'], $kept);
                 $written[] = $target;
             }
 
@@ -1137,7 +1326,7 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 'resultRows' => count($kept),
                 'rowsShown' => $previewRows === null ? null : count($previewRows),
                 'rows' => $previewRows,
-            ]];
+            ] + $info];
 
         case 'duplicate-columns':
             $from = $opts['from'] ?? '';
@@ -1154,10 +1343,10 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 $added = array_merge($added, $r['added']);
                 $skipped = array_values(array_unique(array_merge($skipped, $r['skipped']))); // accumulate across locales, not last-wins
             }
-            csv_write($target, $data['header'], $data['rows']);
+            $info = $rewrite($data['header'], $data['rows']);
             $warnings = $skipped === [] ? [] : ['skipped bases (not copied): ' . implode(', ', $skipped)];
 
-            return ['exit' => $warnings === [] ? 0 : 1, 'summary' => ['written' => [$target], 'warnings' => $warnings, 'addedColumns' => $added]];
+            return ['exit' => $warnings === [] ? 0 : 1, 'summary' => ['written' => [$target], 'warnings' => $warnings, 'addedColumns' => $added] + $info];
 
         case 'duplicate-rows':
             $col = $opts['column'] ?? '';
@@ -1172,9 +1361,9 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 $data = ['header' => $r['header'], 'rows' => $r['rows']];
                 $addedRows += $r['added'];
             }
-            csv_write($target, $data['header'], $data['rows']);
+            $info = $rewrite($data['header'], $data['rows']);
 
-            return ['exit' => 0, 'summary' => ['written' => [$target], 'addedRows' => $addedRows]];
+            return ['exit' => 0, 'summary' => ['written' => [$target], 'addedRows' => $addedRows] + $info];
 
         case 'set':
             $col = $opts['column'] ?? '';
@@ -1182,18 +1371,18 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 return ['exit' => 2, 'summary' => ['error' => 'set: a single --column, --value and (--out|--in-place) are required (--column is not repeatable here)']];
             }
             $r = csv_set($data, $col, (string) $opts['value'], $where);
-            csv_write($target, $r['header'], $r['rows']);
+            $info = $rewrite($r['header'], $r['rows']);
 
-            return ['exit' => 0, 'summary' => ['written' => [$target], 'changedRows' => $r['changed']]];
+            return ['exit' => 0, 'summary' => ['written' => [$target], 'changedRows' => $r['changed']] + $info];
 
         case 'select':
             if (!isset($opts['columns']) || $target === null) {
                 return ['exit' => 2, 'summary' => ['error' => 'select: --columns and --out are required']];
             }
             $r = csv_select($data, csv_split_list($opts['columns']));
-            csv_write($target, $r['header'], $r['rows']);
+            $info = $rewrite($r['header'], $r['rows']);
 
-            return ['exit' => 0, 'summary' => ['written' => [$target], 'columns' => $r['header']]];
+            return ['exit' => 0, 'summary' => ['written' => [$target], 'columns' => $r['header']] + $info];
 
         case 'drop-columns':
             $columns = csv_opt_list($opts, 'column');
@@ -1202,11 +1391,11 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 return ['exit' => 2, 'summary' => ['error' => 'drop-columns: at least one --column <name> or --suffix <str>, and (--out|--in-place) are required']];
             }
             $r = csv_drop_columns($data, $columns, $suffixes);
-            csv_write($target, $r['header'], $r['rows']);
+            $info = $rewrite($r['header'], $r['rows']);
 
             // A named column absent from THIS file is reported, not fatal (a batch
             // survives files that lack it) — dropping is idempotent, so status stays ok.
-            return ['exit' => 0, 'summary' => ['written' => [$target], 'droppedColumns' => $r['dropped'], 'skippedColumns' => $r['skippedColumns']]];
+            return ['exit' => 0, 'summary' => ['written' => [$target], 'droppedColumns' => $r['dropped'], 'skippedColumns' => $r['skippedColumns']] + $info];
 
         case 'rename-columns':
             $specs = csv_opt_list($opts, 'rename');
@@ -1222,9 +1411,9 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 $pairs[] = [substr($spec, 0, $pos), substr($spec, $pos + 1)];
             }
             $r = csv_rename_columns($data, $pairs);
-            csv_write($target, $r['header'], $r['rows']);
+            $info = $rewrite($r['header'], $r['rows']);
 
-            return ['exit' => 0, 'summary' => ['written' => [$target], 'renamedColumns' => $r['renamed'], 'skippedColumns' => $r['skippedColumns']]];
+            return ['exit' => 0, 'summary' => ['written' => [$target], 'renamedColumns' => $r['renamed'], 'skippedColumns' => $r['skippedColumns']] + $info];
 
         case 'replace':
             $col = $opts['column'] ?? '';
@@ -1232,9 +1421,9 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 return ['exit' => 2, 'summary' => ['error' => 'replace: a single --column, --search, --with and (--out|--in-place) are required ([--regex] [--where col=val --match mode]; --column is not repeatable here)']];
             }
             $r = csv_replace($data, $col, (string) $opts['search'], (string) $opts['with'], isset($opts['regex']), $where, $opts['match'] ?? 'exact');
-            csv_write($target, $r['header'], $r['rows']);
+            $info = $rewrite($r['header'], $r['rows']);
 
-            return ['exit' => 0, 'summary' => ['written' => [$target], 'changedRows' => $r['changed']]];
+            return ['exit' => 0, 'summary' => ['written' => [$target], 'changedRows' => $r['changed']] + $info];
 
         case 'scale':
             $columns = csv_opt_list($opts, 'column'); // repeatable — net + gross scale together in one call
@@ -1281,9 +1470,9 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 $changed += $r['changed'];
                 $skippedN += $r['skipped'];
             }
-            csv_write($target, $data['header'], $data['rows']);
+            $info = $rewrite($data['header'], $data['rows']);
 
-            return ['exit' => 0, 'summary' => ['written' => [$target], 'changedRows' => $changed, 'skippedNonNumeric' => $skippedN]];
+            return ['exit' => 0, 'summary' => ['written' => [$target], 'changedRows' => $changed, 'skippedNonNumeric' => $skippedN] + $info];
 
         case 'derive':
             $targetCol = $opts['target'] ?? '';
@@ -1296,9 +1485,9 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 return ['exit' => 2, 'summary' => ['error' => "derive: --factor must be a non-zero number (got '{$factorRaw}')"]];
             }
             $r = csv_derive($data, $targetCol, $sourceCol, (float) $factorRaw, !isset($opts['no-round']), $where, $opts['match'] ?? 'exact', isset($opts['only-empty']));
-            csv_write($target, $r['header'], $r['rows']);
+            $info = $rewrite($r['header'], $r['rows']);
 
-            return ['exit' => 0, 'summary' => ['written' => [$target], 'changed' => $r['changed'], 'skipped' => $r['skipped']]];
+            return ['exit' => 0, 'summary' => ['written' => [$target], 'changed' => $r['changed'], 'skipped' => $r['skipped']] + $info];
 
         case 'append':
             $from = $opts['from'] ?? '';
@@ -1306,9 +1495,9 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 return ['exit' => 2, 'summary' => ['error' => 'append: --from <rows.csv> and (--out|--in-place) are required ([--dedupe-on <col>] skips rows whose key already exists)']];
             }
             $r = csv_append($data, csv_read($from), isset($opts['dedupe-on']) && !is_array($opts['dedupe-on']) ? (string) $opts['dedupe-on'] : null);
-            csv_write($target, $r['header'], $r['rows']);
+            $info = csv_write_info('append', csv_append_file($source, $target, $r['header'], $r['added']));
 
-            return ['exit' => 0, 'summary' => ['written' => [$target], 'appendedRows' => $r['appended'], 'skippedRows' => $r['skipped'], 'rowCount' => count($r['rows'])]];
+            return ['exit' => 0, 'summary' => ['written' => [$target], 'appendedRows' => $r['appended'], 'skippedRows' => $r['skipped'], 'rowCount' => count($r['rows'])] + $info];
 
         case 'add-row':
             $sets = $opts['set'] ?? [];
@@ -1325,9 +1514,9 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 $row[substr((string) $pair, 0, $eq)] = substr((string) $pair, $eq + 1);
             }
             $r = csv_append($data, ['header' => array_keys($row), 'rows' => [$row]], null);
-            csv_write($target, $r['header'], $r['rows']);
+            $info = csv_write_info('append', csv_append_file($source, $target, $r['header'], $r['added']));
 
-            return ['exit' => 0, 'summary' => ['written' => [$target], 'appendedRows' => 1, 'rowCount' => count($r['rows'])]];
+            return ['exit' => 0, 'summary' => ['written' => [$target], 'appendedRows' => 1, 'rowCount' => count($r['rows'])] + $info];
 
         case 'apply-translations':
             $targetCol = $opts['target-column'] ?? '';
@@ -1337,9 +1526,9 @@ function csv_apply(string $command, array $data, array $opts, array $where, ?str
                 return ['exit' => 2, 'summary' => ['error' => 'apply-translations: --target-column, --map <file> and (--out|--in-place) are required ([--source-column] defaults to target)']];
             }
             $r = csv_translate($data, $sourceCol, $targetCol, csv_translation_map($mapFile));
-            csv_write($target, $r['header'], $r['rows']);
+            $info = $rewrite($r['header'], $r['rows']);
 
-            return ['exit' => 0, 'summary' => ['written' => [$target], 'translatedCells' => $r['changed']]];
+            return ['exit' => 0, 'summary' => ['written' => [$target], 'translatedCells' => $r['changed']] + $info];
 
         default:
             return ['exit' => 2, 'summary' => ['error' => "unknown command '{$command}'"]];
@@ -1448,14 +1637,14 @@ function csv_cli_columns(array $files, bool $plain): int
             }
         }
 
-        return csv_plain($lines);
+        return csv_plain($lines, csv_failed_exit($results));
     }
 
     if (count($results) === 1 && !isset($results[0]['error'])) {
         return csv_report(0, [], [], ['header' => $results[0]['header'], 'rowCount' => $results[0]['rowCount']]);
     }
 
-    return csv_report(0, [], [], ['files' => $results]);
+    return csv_report(csv_failed_exit($results), [], [], ['files' => $results]);
 }
 
 /**
@@ -1484,14 +1673,14 @@ function csv_cli_count(array $files, bool $plain): int
             $lines[] = (isset($r['error']) ? 'ERROR' : (string) $r['rowCount']) . "\t" . $r['file'];
         }
 
-        return csv_plain($lines);
+        return csv_plain($lines, csv_failed_exit($results));
     }
 
     if (count($results) === 1 && !isset($results[0]['error'])) {
         return csv_report(0, [], [], ['rowCount' => $results[0]['rowCount']]);
     }
 
-    return csv_report(0, [], [], ['files' => $results]);
+    return csv_report(csv_failed_exit($results), [], [], ['files' => $results]);
 }
 
 /**
@@ -1501,9 +1690,26 @@ function csv_cli_count(array $files, bool $plain): int
  *
  * @param list<string> $lines
  */
-function csv_plain(array $lines): int
+function csv_plain(array $lines, int $exit = 0): int
 {
     echo implode("\n", $lines) . (count($lines) > 0 ? "\n" : '');
+
+    return $exit;
+}
+
+/**
+ * Exit 2 when a file of a many-file inspection could not be read, else 0. The other
+ * files are still reported.
+ *
+ * @param list<array<string,mixed>> $results
+ */
+function csv_failed_exit(array $results): int
+{
+    foreach ($results as $r) {
+        if (isset($r['error'])) {
+            return 2;
+        }
+    }
 
     return 0;
 }
@@ -1550,7 +1756,8 @@ Example / flag note: membership uses `--in` / `--in-file` — `csv filter produc
 abstract_sku=A1,A2` or `--in-file abstract_sku=keep.txt` (one value per line).
 TXT,
         'delete' => <<<'TXT'
-`delete <file>... (same conditions) [--out f | --in-place]` — drop matching rows.
+`delete <file>... (same conditions) [--out f | --in-place]` — drop matching rows. A write rewrites the whole
+file (`writeMode: rewrite`; it keeps the line ending and the quoting style); the preview writes nothing.
 
 Example / flag note: prefix/substring match uses `--match` — `csv filter cms_block.csv --where
 block_key=cms-block-email-- --match prefix` (there is no `--where-contains`; note the column is `block_key`,
@@ -1622,7 +1829,11 @@ TXT,
 `append <file> --from <rows.csv> [--dedupe-on <col>] (--out f | --in-place)` — the row-adding op for
 authoring passes. Appends every row of `rows.csv`, whose header must be a subset of the target's (columns the
 rows file lacks are written empty; a column the target lacks is a hard error); `--dedupe-on <col>` skips rows
-whose key already exists in the target. Writes LF, atomic. This is how new glossary keys, labels or store rows
+whose key already exists in the target. It adds bytes at the end of the file only (`writeMode: append`): the
+existing bytes (header, quoting, line endings) stay identical, so the diff shows only the new rows. A missing
+final newline is completed. The new rows use the line ending of the file (CRLF or LF) and its quoting style
+(every field quoted when the file quotes every field, else quoted only where needed). With `--out`, the output
+is the source bytes plus the new rows. Atomic. This is how new glossary keys, labels or store rows
 go into the one file per entity — never a second `<entity>_project.csv` source (the gate's
 `duplicateEntitySources` forbids it) and never a hand-rolled writer (Python's `csv` defaults to CRLF;
 `preflight` `lineEndings` flags it).
@@ -1634,7 +1845,8 @@ hard error).
 TXT,
         'add-row' => <<<'TXT'
 `add-row <file> --set col=value [--set col2=value …] (--out f | --in-place)` — append one row: repeatable
-`--set`, an unknown column is a hard error, unset columns are empty. Same LF/atomic guarantees as `append`.
+`--set`, an unknown column is a hard error, unset columns are empty. Writes like `append`: bytes at the end of
+the file only, the existing bytes stay identical.
 For more than a handful of rows, build a `rows.csv` and `append` it.
 
 Example / flag note: `append` adds rows from a file, `add-row` adds one — `csv append glossary.en_GB.csv
@@ -1654,10 +1866,26 @@ several files before the flags and add `--in-place` to apply the same op to all 
 report in `files[]`) — this is how you avoid a shell `for` loop. Multiple files without `--in-place` is an
 error.
 
+Backup: `--backup-dir <dir>` on a mutation copies each file that the command overwrites to
+`<dir>/<file path>.bak` before the write and reports the copy as `backup`. A later write to the same file
+replaces the copy. When the copy fails, the file is not written. Put the directory outside `data/import`
+(for example `.ai-dev/csv-backup`): the gate reports every file there that no manifest names.
+
+Exit codes (every command): `0` ok; `1` written with warnings (read `warnings`); `2` error (read `errors`,
+or the per-file `error` in `files[]`; a failed file is not written, the other files of a batch are). With
+`--plain`, an `ERROR:` line also gives exit `2`.
+
 Notes: all access is by header name, never index. A missing column returns a clean JSON error with exit `2`.
 Idempotent where sensible. Writes are atomic (temp file + rename — a crash mid-batch never leaves a
-truncated CSV) and LF-terminated (the repo is LF; `git add`'s `CRLF will be replaced by LF` warning means a
-file was written by something other than these tools). macOS/OrbStack bind-mounts lag — re-check a written
+truncated CSV).
+
+Write modes (the JSON of a write names them in `writeMode`, `lineEnding`, `quoting` and `writeNote`):
+`append` and `add-row` add bytes at the end of the file only; the existing bytes stay identical. Every other
+mutation rewrites the whole file from the parsed rows (`writeMode: rewrite`): it keeps the line ending of the
+file (CRLF or LF) and its quoting style (every field quoted, or quoted only where needed), but a field that the
+file quoted without need loses its quotes. Add rows with `append`/`add-row` to keep the diff to the new rows.
+The repo is LF; `git add`'s `CRLF will be replaced by LF` warning means the file had CRLF before the write or
+something other than these tools wrote it. macOS/OrbStack bind-mounts lag — re-check a written
 file a beat later. Counting: never `| grep -c` — use `rowCount` (`columns`/`read`) or `matchedRows`
 (`filter` preview). Batch, don't loop.
 

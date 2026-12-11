@@ -18,6 +18,6 @@ suites:
         modules:
             enabled:
                 - Asserts
-                - \PyzTest\Shared\Testify\Helper\Environment
+                - \{{SHIPPED}}Test\Shared\Testify\Helper\Environment
                 - \SprykerTest\Shared\Testify\Helper\LocatorHelper:
-                    projectNamespaces: ['{{NS}}', 'Pyz']
+                    projectNamespaces: ['{{NS}}', '{{SHIPPED}}']
