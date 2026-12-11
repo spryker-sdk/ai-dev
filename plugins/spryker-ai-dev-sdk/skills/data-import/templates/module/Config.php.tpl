@@ -14,7 +14,7 @@ use Spryker\Zed\DataImport\DataImportConfig;
 
 class {{MODULE}}Config extends DataImportConfig
 {
-    public const string IMPORT_TYPE_{{ENTITY_UPPER}} = '{{TYPE}}';
+    {{CONST_STRING_DOC}}public const {{CONST_STRING}}IMPORT_TYPE_{{ENTITY_UPPER}} = '{{TYPE}}';
 
     /**
      * @api

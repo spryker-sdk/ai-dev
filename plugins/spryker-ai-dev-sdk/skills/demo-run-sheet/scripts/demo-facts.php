@@ -72,12 +72,26 @@ or a result path that leaves the project.
 
 HELP;
 
+// The database modes run in the project container, which can have PHP 7.4: the PHP 8 functions this file uses.
+if (!function_exists('str_starts_with')) {
+    function str_starts_with(string $haystack, string $needle): bool
+    {
+        return strncmp($haystack, $needle, strlen($needle)) === 0;
+    }
+}
+if (!function_exists('str_contains')) {
+    function str_contains(string $haystack, string $needle): bool
+    {
+        return $needle === '' || strpos($haystack, $needle) !== false;
+    }
+}
+
 /**
  * @param list<string> $args
  *
- * @return array{0: array<string, string>, 1: list<string>} options, positional arguments
+ * @return array{0: array<string, string>, 1: list<string>}|string options, positional arguments; or the usage error
  */
-function df2_parse(array $args): array|string
+function df2_parse(array $args)
 {
     $options = [];
     $positional = [];
@@ -283,13 +297,17 @@ function df2_hosts(array $deploy, ?string $region): array
         if ($region !== null && strcasecmp((string)$app['region'], $region) !== 0 && strcasecmp((string)$app['store'], $region) !== 0) {
             continue;
         }
-        $label = match (true) {
-            $app['application'] === 'yves' => 'storefront ' . ($app['store'] ?? $app['region'] ?? ''),
-            $app['application'] === 'backoffice' => 'Back Office ' . ($app['region'] ?? ''),
-            $app['application'] === 'merchant-portal' => 'Merchant Portal ' . ($app['region'] ?? ''),
-            str_starts_with($app['application'], 'glue') || $app['entryPoint'] !== null => 'Glue ' . ($app['entryPoint'] ?? $app['application']) . ' ' . ($app['store'] ?? $app['region'] ?? ''),
-            default => null,
-        };
+        if ($app['application'] === 'yves') {
+            $label = 'storefront ' . ($app['store'] ?? $app['region'] ?? '');
+        } elseif ($app['application'] === 'backoffice') {
+            $label = 'Back Office ' . ($app['region'] ?? '');
+        } elseif ($app['application'] === 'merchant-portal') {
+            $label = 'Merchant Portal ' . ($app['region'] ?? '');
+        } elseif (str_starts_with($app['application'], 'glue') || $app['entryPoint'] !== null) {
+            $label = 'Glue ' . ($app['entryPoint'] ?? $app['application']) . ' ' . ($app['store'] ?? $app['region'] ?? '');
+        } else {
+            $label = null;
+        }
         if ($label !== null) {
             $rows[] = ['label' => trim($label), 'url' => $app['url']];
         }
@@ -425,28 +443,35 @@ function df2_main(array $argv): int
     }
     try {
         $pdo = df2_connect($options, getenv());
-        $result = match ($mode) {
-            'products' => df2_products($pdo, df2_list($options['sku']), $options['store'], $options['currency'], $options['locale'] ?? 'en_US'),
-            'categories' => df2_categories($pdo, df2_list($options['key']), $options['locale'], $options['store'] ?? null),
-            'accounts' => df2_accounts($pdo, df2_list($options['email'])),
-        };
+        if ($mode === 'products') {
+            $result = df2_products($pdo, df2_list($options['sku']), $options['store'], $options['currency'], $options['locale'] ?? 'en_US');
+        } elseif ($mode === 'categories') {
+            $result = df2_categories($pdo, df2_list($options['key']), $options['locale'], $options['store'] ?? null);
+        } else {
+            $result = df2_accounts($pdo, df2_list($options['email']));
+        }
     } catch (Throwable $exception) {
         fwrite(STDERR, 'Database error: ' . $exception->getMessage() . "\nRun inside the cli container (docker/sdk cli php .ai-dev/demo-facts.php …) or pass --dsn.\n");
 
         return 2;
     }
-    $lines = array_map(static fn (array $r): string => match ($mode) {
-        'products' => sprintf(
-            '%s  %s  %s %s  stock %s%s',
-            $r['sku'],
-            $r['url'] ?? 'NO URL',
-            $r['priceGross'] === null ? 'NO PRICE' : number_format((float)$r['priceGross'], 2, '.', ''),
-            $r['currency'],
-            $r['stock'] === [] ? 'none' : implode(', ', array_map(static fn ($w, $q) => "{$w}: {$q}", array_keys($r['stock']), $r['stock'])),
-            $r['inStock'] ? '' : '  OUT OF STOCK'
-        ),
-        'categories' => sprintf('%s  %s', $r['key'], $r['url']),
-        'accounts' => sprintf('%s  %s / %s  roles %s  %s  %d permission(s)', $r['email'], $r['company'], $r['unit'] ?? '-', implode('+', $r['roles']) ?: 'none', $r['placeOrder'] ? 'place-order ok' : 'place-order MISSING', count($r['permissions'])),
+    $lines = array_map(static function (array $r) use ($mode): string {
+        if ($mode === 'products') {
+            return sprintf(
+                '%s  %s  %s %s  stock %s%s',
+                $r['sku'],
+                $r['url'] ?? 'NO URL',
+                $r['priceGross'] === null ? 'NO PRICE' : number_format((float)$r['priceGross'], 2, '.', ''),
+                $r['currency'],
+                $r['stock'] === [] ? 'none' : implode(', ', array_map(static fn ($w, $q) => "{$w}: {$q}", array_keys($r['stock']), $r['stock'])),
+                $r['inStock'] ? '' : '  OUT OF STOCK'
+            );
+        }
+        if ($mode === 'categories') {
+            return sprintf('%s  %s', $r['key'], $r['url']);
+        }
+
+        return sprintf('%s  %s / %s  roles %s  %s  %d permission(s)', $r['email'], $r['company'], $r['unit'] ?? '-', implode('+', $r['roles']) ?: 'none', $r['placeOrder'] ? 'place-order ok' : 'place-order MISSING', count($r['permissions']));
     }, $result['rows']);
 
     return df2_finish($mode, $lines, $result['rows'], $result['missing'], $root);

@@ -72,7 +72,62 @@ const DS_SKIP_JSON_KEY = '/^(id|uuid|fk.*|id[A-Z_].*|.*Id|.*_id|.*At|.*_at|_time
 // Values that differ on every install: salted password hashes and generated secrets.
 const DS_IGNORE_COLUMNS = ['spy_customer.password', 'spy_oauth_client.secret', 'spy_user.password'];
 
-function ds_strip_json(mixed $value): mixed
+// The script runs in the project container, which can have PHP 7.4: the PHP 8 functions it uses.
+if (!function_exists('str_starts_with')) {
+    function str_starts_with(string $haystack, string $needle): bool
+    {
+        return strncmp($haystack, $needle, strlen($needle)) === 0;
+    }
+}
+if (!function_exists('str_ends_with')) {
+    function str_ends_with(string $haystack, string $needle): bool
+    {
+        return $needle === '' || (strlen($needle) <= strlen($haystack) && substr_compare($haystack, $needle, -strlen($needle)) === 0);
+    }
+}
+if (!function_exists('str_contains')) {
+    function str_contains(string $haystack, string $needle): bool
+    {
+        return $needle === '' || strpos($haystack, $needle) !== false;
+    }
+}
+if (!function_exists('array_is_list')) {
+    function array_is_list(array $array): bool
+    {
+        $index = 0;
+        foreach ($array as $key => $value) {
+            if ($key !== $index++) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+
+/**
+ * The order of two array keys as ksort() of PHP 8.2 and later sorts them: an integer key and a
+ * non-numeric string key compare as two strings. ksort() of PHP 7.4 to 8.1 compares them as two
+ * numbers, so the key order, and with it the hash, can depend on the input order.
+ *
+ * @param int|string $a
+ * @param int|string $b
+ */
+function ds_compare_keys($a, $b): int
+{
+    if (is_int($a) !== is_int($b) && !is_numeric(is_int($a) ? $b : $a)) {
+        return strcmp((string)$a, (string)$b) <=> 0;
+    }
+
+    return $a <=> $b;
+}
+
+/**
+ * @param mixed $value
+ *
+ * @return mixed
+ */
+function ds_strip_json($value)
 {
     if (!is_array($value)) {
         return $value;
@@ -90,7 +145,7 @@ function ds_strip_json(mixed $value): mixed
 
         return $encoded;
     }
-    ksort($clean);
+    uksort($clean, 'ds_compare_keys');
 
     return $clean;
 }
@@ -125,7 +180,7 @@ function ds_normalise_row(array $row, string $table = '', ?callable $resolve = n
         }
         $clean[$column] = $value;
     }
-    ksort($clean);
+    uksort($clean, 'ds_compare_keys');
 
     return (string)json_encode($clean, JSON_INVALID_UTF8_SUBSTITUTE);
 }
@@ -225,7 +280,7 @@ function ds_declared_foreign_keys(PDO $pdo, string $engine, array $tables, calla
         foreach ($pdo->query($sql)->fetchAll(PDO::FETCH_NUM) as [$table, $column, $targetTable, $targetColumn]) {
             $keys[(string)$table][(string)$column] = [(string)$targetTable, (string)$targetColumn];
         }
-    } catch (Throwable) {
+    } catch (Throwable $exception) {
         // Without the declared keys the relation columns are resolved by their names.
     }
 
@@ -240,11 +295,13 @@ function ds_declared_foreign_keys(PDO $pdo, string $engine, array $tables, calla
  */
 function ds_dump_tables(PDO $pdo, string $engine, array &$skipped = [], array $ignored = []): array
 {
-    $tables = match ($engine) {
-        'sqlite' => $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")->fetchAll(PDO::FETCH_COLUMN),
-        'pgsql' => $pdo->query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")->fetchAll(PDO::FETCH_COLUMN),
-        default => $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN),
-    };
+    if ($engine === 'sqlite') {
+        $tables = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")->fetchAll(PDO::FETCH_COLUMN);
+    } elseif ($engine === 'pgsql') {
+        $tables = $pdo->query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")->fetchAll(PDO::FETCH_COLUMN);
+    } else {
+        $tables = $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+    }
     $tables = array_map('strval', $tables);
     sort($tables);
     $tables = array_values(array_filter($tables, static fn (string $table): bool => !preg_match(DS_SKIP_TABLES, $table)));
@@ -296,7 +353,8 @@ function ds_dump_tables(PDO $pdo, string $engine, array &$skipped = [], array $i
     $resolve = null;
     // $path: the rows on the way; a row met again is a cycle, keyed by its own content (without
     // relations), and no result below a cycle is cached, so the key does not depend on the row order.
-    $resolve = static function (string $table, string $column, $value, array $path = [], bool &$cyclic = false) use (&$resolve, &$memo, $relations, $rowsByKey, $ignored): string|false|null {
+    // The result is the natural key (string), false for a column that is no relation, or null for a null value.
+    $resolve = static function (string $table, string $column, $value, array $path = [], bool &$cyclic = false) use (&$resolve, &$memo, $relations, $rowsByKey, $ignored) {
         if (!isset($relations[$table][$column])) {
             return false;
         }
@@ -397,7 +455,7 @@ function ds_dump_search(array $env, ?callable $get = null): ?array
             $counts[(string)$index['index']] = $reply['count'];
         }
     }
-    ksort($counts);
+    uksort($counts, 'ds_compare_keys');
 
     return $counts;
 }
@@ -429,12 +487,17 @@ function ds_dump_search_schema(array $env, array $indexNames, ?callable $get = n
         }
         $result[$index] = $parts === null ? null : md5((string)json_encode($parts));
     }
-    ksort($result);
+    uksort($result, 'ds_compare_keys');
 
     return $result;
 }
 
-function ds_strip_keys(mixed $value, array $drop): mixed
+/**
+ * @param mixed $value
+ *
+ * @return mixed
+ */
+function ds_strip_keys($value, array $drop)
 {
     if (!is_array($value)) {
         return $value;
@@ -445,7 +508,7 @@ function ds_strip_keys(mixed $value, array $drop): mixed
             $clean[$key] = ds_strip_keys($item, $drop);
         }
     }
-    ksort($clean);
+    uksort($clean, 'ds_compare_keys');
 
     return $clean;
 }
@@ -477,7 +540,7 @@ function ds_dump_redis(array $env, ?callable $keys = null): ?array
         $prefix = implode(':', array_slice(explode(':', $name), 0, 2));
         $counts[$prefix] = ($counts[$prefix] ?? 0) + 1;
     }
-    ksort($counts);
+    uksort($counts, 'ds_compare_keys');
 
     return $counts;
 }
@@ -494,16 +557,16 @@ function ds_redis_scan(string $host, int $port, string $password, int $database 
         return null;
     }
     stream_set_timeout($socket, 10);
-    $send = static function (array $arguments) use ($socket): mixed {
+    $send = static function (array $arguments) use ($socket) {
         $command = '*' . count($arguments) . "\r\n";
         foreach ($arguments as $argument) {
             $command .= '$' . strlen((string)$argument) . "\r\n" . $argument . "\r\n";
         }
         fwrite($socket, $command);
-        $read = static function () use (&$read, $socket): mixed {
+        $read = static function () use (&$read, $socket) {
             $line = rtrim((string)fgets($socket), "\r\n");
             $type = $line[0] ?? '';
-            $payload = substr($line, 1);
+            $payload = (string)substr($line, 1);
             if ($type === '$') {
                 if ((int)$payload < 0) {
                     return null;
@@ -709,7 +772,7 @@ function ds_main(array $argv): int
     $options = ['dsn' => null, 'user' => null, 'password-env' => null];
     $ignored = DS_IGNORE_COLUMNS;
     for ($i = 3; $i < count($argv); $i++) {
-        $key = substr((string)$argv[$i], 2);
+        $key = (string)substr((string)$argv[$i], 2);
         if ($key === 'ignore-column') {
             $column = (string)($argv[++$i] ?? '');
             if (!preg_match('/^\w+\.\w+$/', $column)) {

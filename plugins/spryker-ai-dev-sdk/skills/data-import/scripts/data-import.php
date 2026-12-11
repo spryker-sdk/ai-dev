@@ -15,10 +15,12 @@
  * The script writes only inside the project, and its detail to .ai-dev/data-import/data-import.md. It
  * refuses to overwrite an existing module file unless --force is given. It never replaces an existing
  * transfer file or CSV, also with --force. The registration and the yml entry are added only when absent.
- * It runs no console command.
+ * It runs no console command. The generated code runs on the project's PHP version (7.4 and newer): typed
+ * class constants only from PHP 8.3.
  *
  * Exit codes: 0 everything written; 1 refused (a file exists) or an edit left for a hand edit; 2 the script
- * could not run (usage, no schema for the table, no composer.json in the working folder).
+ * could not run (usage, no schema for the table, no composer.json in the working folder, a PHP version
+ * older than 7.4).
  */
 
 declare(strict_types=1);
@@ -28,6 +30,8 @@ const DI_TEMPLATES = __DIR__ . '/../templates/module';
 const DI_CSV_DIR = 'data/import/common/common';
 const DI_INT_TYPES = ['INTEGER', 'BIGINT', 'SMALLINT', 'TINYINT'];
 const DI_MAX_LINES = 12;
+const DI_MIN_PHP = '7.4';
+const DI_TYPED_CONSTANTS_PHP = '8.3';
 
 const DI_HELP = <<<'HELP'
 Usage (from the project root):
@@ -66,6 +70,11 @@ The script never replaces an existing transfer file or CSV, also with --force: i
 transfer properties or the CSV header row to add by hand. Each written PHP file is checked with the PHP
 tokenizer. A new CSV gets the header row only: the rows are yours.
 
+The PHP version of the project: composer.json config.platform.php, else the lowest version that
+require.php allows, else the lowest spryker/php image of the deploy*.yml files. From PHP 8.3 the class
+constants are typed; before 8.3 they are untyped with a @var doc block. The rest of the code runs on
+PHP 7.4 and newer. An older version stops the run (exit 2); no version found gives the PHP 7.4 form.
+
 Output: at most 12 lines; the detail goes to .ai-dev/data-import/data-import.md.
 
 Exit codes: 0 everything written; 1 refused or an edit left for a hand edit; 2 the script could not run.
@@ -89,6 +98,56 @@ function di_project_namespace(string $root): string
     }
 
     return 'Pyz';
+}
+
+/** The lowest major.minor version that a composer version constraint allows, or null. */
+function di_constraint_lowest(string $constraint): ?string
+{
+    $lowest = null;
+    foreach (preg_split('/\s*\|\|?\s*/', $constraint) ?: [] as $alternative) {
+        $lowerBounds = (string) preg_replace('/(?:<=?|!=)\s*[0-9.*x]+/', '', $alternative);
+        if (preg_match('/(\d+)(?:\.(\d+))?/', $lowerBounds, $m) !== 1) {
+            continue;
+        }
+        $version = $m[1] . '.' . ($m[2] ?? '0');
+        if ($lowest === null || version_compare($version, $lowest, '<')) {
+            $lowest = $version;
+        }
+    }
+
+    return $lowest;
+}
+
+/**
+ * The PHP version the generated code runs on: composer.json config.platform.php, else the lowest version
+ * that require.php allows, else the lowest spryker/php image of the deploy*.yml files.
+ *
+ * @return array{version: ?string, source: string}
+ */
+function di_php_version(string $root): array
+{
+    $composer = json_decode((string) @file_get_contents($root . '/composer.json'), true);
+    $platform = is_array($composer) ? ($composer['config']['platform']['php'] ?? null) : null;
+    if (is_string($platform) && preg_match('/^(\d+)\.(\d+)/', $platform, $m) === 1) {
+        return ['version' => "{$m[1]}.{$m[2]}", 'source' => "composer.json config.platform.php {$platform}"];
+    }
+    $require = is_array($composer) ? ($composer['require']['php'] ?? null) : null;
+    $lowest = is_string($require) ? di_constraint_lowest($require) : null;
+    if ($lowest !== null) {
+        return ['version' => $lowest, 'source' => "composer.json require.php {$require}"];
+    }
+    $found = ['version' => null, 'source' => 'no version found in composer.json or deploy*.yml'];
+    foreach (glob($root . '/deploy*.yml') ?: [] as $file) {
+        preg_match_all('#spryker/php:(\d+)\.(\d+)#', (string) file_get_contents($file), $images, PREG_SET_ORDER);
+        foreach ($images as $image) {
+            $version = "{$image[1]}.{$image[2]}";
+            if ($found['version'] === null || version_compare($version, $found['version'], '<')) {
+                $found = ['version' => $version, 'source' => basename($file) . " image spryker/php:{$version}"];
+            }
+        }
+    }
+
+    return $found;
 }
 
 function di_camel(string $snake): string
@@ -485,11 +544,14 @@ function di_build(string $root, array $o): array|string
     $common = [
         '{{NS}}' => $ns, '{{MODULE}}' => $module, '{{ENTITY}}' => $entity, '{{ENTITY_UPPER}}' => $upper,
         '{{TYPE}}' => $type, '{{CSV}}' => "common/common/{$csvName}", '{{PLURAL}}' => di_plural($entity), '{{TABLE}}' => $o['table'],
+        // Typed class constants from PHP 8.3; before, the type goes into a @var doc block.
+        '{{CONST_STRING}}' => $o['typedConstants'] ? 'string ' : '', '{{CONST_ARRAY}}' => $o['typedConstants'] ? 'array ' : '',
+        '{{CONST_STRING_DOC}}' => $o['typedConstants'] ? '' : "/**\n     * @var string\n     */\n    ",
     ];
     $files = [];
     $files["{$base}/{$module}Config.php"] = di_render('Config.php.tpl', $common);
     $files["{$base}/Business/DataSet/{$set}.php"] = di_render('DataSetInterface.php.tpl', $common + [
-        '{{CONSTANTS}}' => implode("\n", array_map(static fn (string $c, string $v): string => "    public const string {$c} = '{$v}';", array_keys($constants), $constants)),
+        '{{CONSTANTS}}' => implode($o['typedConstants'] ? "\n" : "\n\n", array_map(static fn (string $c, string $v): string => "    {$common['{{CONST_STRING_DOC}}']}public const {$common['{{CONST_STRING}}']}{$c} = '{$v}';", array_keys($constants), $constants)),
     ]);
     $files["{$stepDir}/{$entity}RequiredFieldValidatorStep.php"] = di_render('RequiredFieldValidatorStep.php.tpl', $common + [
         '{{REQUIRED}}' => implode("\n", array_map(static fn (string $c): string => "        {$set}::{$c},", $required)),
@@ -588,6 +650,11 @@ function di_main(array $argv): int
         return di_fail("--yml {$o['yml']}: no such file.");
     }
     $o['namespace'] ??= di_project_namespace($root);
+    $php = di_php_version($root);
+    if ($php['version'] !== null && version_compare($php['version'], DI_MIN_PHP, '<')) {
+        return di_fail("PHP {$php['version']} ({$php['source']}): the generated module needs PHP 7.4 or newer (typed properties). Nothing is written. Write the module by hand for PHP {$php['version']}, or raise the project's PHP version first.");
+    }
+    $o['typedConstants'] = $php['version'] !== null && version_compare($php['version'], DI_TYPED_CONSTANTS_PHP, '>=');
     $build = di_build($root, $o);
     if (is_string($build)) {
         return di_fail($build);
@@ -617,6 +684,7 @@ function di_main(array $argv): int
     $exit = 0;
     $lines = [
         'module: ' . count($build['files']) . " file(s) written for {$o['module']}DataImport (" . ($existing === [] ? 'new' : count($existing) . ' replaced with --force') . "), import type {$build['type']}",
+        ($php['version'] === null ? "php: {$php['source']}" : "php: {$php['version']} from {$php['source']}") . ' — ' . ($o['typedConstants'] ? 'typed class constants' : 'class constants with a @var doc block, the PHP 7.4 form'),
         ...$build['notes'],
     ];
     $detail = [];

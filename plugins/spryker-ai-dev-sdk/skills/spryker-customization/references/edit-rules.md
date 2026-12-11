@@ -1,5 +1,9 @@
 # Conditional edit rules (Step 4)
 
+## PHP version
+
+- **Match the PHP syntax to the project's PHP version.** Read it from `composer.json` `config.platform.php`, else `require.php`, else the PHP image in the deploy file. Examples in this skill can use PHP 8.x syntax, for example typed class constants (8.3) or `readonly` properties (8.1). On an older version, write the older form.
+
 ## Identity, plugins and DI wiring
 
 - **Identity and authorization values never travel through client-input channels.** No `$requestParameters` / query string / form payload as the carrier for who-the-caller-is. Derive identity server-side (session, customer client via DI) **in the layer that consumes it**. "One controller unsets/overwrites the parameter" is the named anti-pattern — core re-entrant paths and API Platform bypass any single controller, so the sanitization holds on one path out of several while a docblock claims it as an invariant. The resulting hole: any caller appending `?…-business-unit-id=<n>` reads another business unit's private data.

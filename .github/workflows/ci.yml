@@ -46,6 +46,20 @@ jobs:
             - name: Coverage gaps analyser
               run: vendor/bin/phpunit --no-configuration tests/scripts/coverage-gaps/CoverageGapsTest.php
 
+            - name: PHP 7.4 checker and the code the generators write into a project
+              run: |
+                  for test in tests/bin/php74-*.test.php; do
+                      php "$test" || exit 1
+                  done
+
+            - name: PHP 7.4 code of the scripts that run in the project container
+              run: |
+                  S=plugins/spryker-ai-dev-sdk/skills
+                  php bin/php74-check.php $S/spryker-upgrade/scripts/coverage-gaps/coverage-gaps.php $S/spryker-upgrade/scripts/bootstrap.php \
+                      $S/spryker-upgrade/scripts/storage-search-counts.php $S/spryker-feature-install/scripts/dump-state.php \
+                      $S/demo-run-sheet/scripts/demo-facts.php $S/spryker-profiler/scripts/profiler-read.php
+                  php bin/php74-check.php --polyfills $S/spryker-upgrade/scripts/bootstrap.php $S/spryker-upgrade/scripts/detector-output.php
+
     plugins:
         name: Plugins
         runs-on: ubuntu-latest
@@ -115,6 +129,8 @@ jobs:
               run: php tests/plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/scripts/handover-check.test.php
             - name: Demo facts
               run: php tests/plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/scripts/demo-facts.test.php
+            - name: Profiler reader
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-profiler/scripts/profiler-read.test.php
             - name: Upgrade scripts
               run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/upgrade-scripts.test.php
 
@@ -195,13 +211,16 @@ jobs:
                   php-version: '7.4'
                   coverage: none
 
-            - name: Upgrade scripts that run in the project container
+            - name: Scripts that run in the project container
               run: |
                   for file in \
                       plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/coverage-gaps/coverage-gaps.php \
                       plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/bootstrap.php \
                       plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/detector-output.php \
-                      plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/storage-search-counts.php; do
+                      plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/storage-search-counts.php \
+                      plugins/spryker-ai-dev-sdk/skills/spryker-feature-install/scripts/dump-state.php \
+                      plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/scripts/demo-facts.php \
+                      plugins/spryker-ai-dev-sdk/skills/spryker-profiler/scripts/profiler-read.php; do
                       php -l "$file" || exit 1
                   done
 

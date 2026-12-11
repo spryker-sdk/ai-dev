@@ -21,6 +21,7 @@ Codeception tests MUST follow Spryker conventions: expressive naming, AAA struct
 **Data**: Use DataBuilders for transfers, tester helpers for entities
 **Tester**: Access facade via `$this->tester->getFacade()`, factory via `$this->tester->getFactory()`
 **Mocking**: Mock external dependencies only (3rd party APIs), not internal components
+**PHP version**: Match the syntax to the project's PHP version (`config.platform.php` in `composer.json`, else `require.php`). The examples use PHP 8.x syntax: typed constants need PHP 8.3, named arguments PHP 8.0.
 **Focus:** Test **entry points** (Controllers, Facades, Console Commands).
 **Coverage Goal:** Add as **less tests as possible** to cover core functionality.
 **Test Depth:** **Do not test method flows.** Focus on outcomes.

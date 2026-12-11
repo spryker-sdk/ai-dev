@@ -3,6 +3,9 @@
 Read the section for a lane when you enter it. SKILL.md holds the lane order, the gate and the rules
 that close a lane; this file holds how to do the work inside it.
 
+Match the PHP syntax of the code you write to the PHP version of the project after the upgrade:
+`composer.json` `config.platform.php`, else `require.php`, else the PHP image in the deploy file.
+
 - [Lane 0 — Migration guides (mandatory for every major bump)](#lane-0--migration-guides-mandatory-for-every-major-bump)
 - [Lane 1 — Dead overrides and broken classes](#lane-1--dead-overrides-and-broken-classes)
 - [Lane 2 — Shadowed frontend/presentation files](#lane-2--shadowed-frontendpresentation-files)

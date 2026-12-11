@@ -201,7 +201,7 @@ every later phase — Phase 0's red tests, the Back Office crawl baseline, the v
 state; `composer.json` records the intent. The two diverge routinely: loose constraints, modules bumped since the feature was pinned.
 
 ```bash
-php -r '$l=json_decode(file_get_contents("composer.lock"),true); foreach(array_merge($l["packages"],$l["packages-dev"]??[]) as $p) { if (str_starts_with($p["name"],"spryker-feature/")) { echo $p["name"]," ",$p["version"],PHP_EOL; } }'
+php -r '$l=json_decode(file_get_contents("composer.lock"),true); foreach(array_merge($l["packages"],$l["packages-dev"]??[]) as $p) { if (strpos($p["name"],"spryker-feature/")===0) { echo $p["name"]," ",$p["version"],PHP_EOL; } }'
 grep '"spryker-feature/' composer.json    # the intent, for comparison only
 ```
 

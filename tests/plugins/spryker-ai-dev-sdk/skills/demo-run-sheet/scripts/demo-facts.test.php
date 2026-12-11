@@ -186,5 +186,18 @@ $pdo->exec("INSERT INTO spy_product_abstract VALUES (6, '600'); INSERT INTO spy_
 [$code, $out] = facts($dir, array_merge(['products', '--sku', '600_1', '--store', 'DE', '--currency', 'EUR'], $dsn));
 check('products: a default row with no gross price -> exit 1, named, never 0.00', $code === 1 && str_contains($out, 'NO PRICE') && str_contains($out, 'no gross price') && !str_contains($out, '0.00'));
 
+// The database modes run in the project container, which can have PHP 7.4. The checker needs the vendor/
+// of this repository; the CI job without it runs the checker in the Validation job instead.
+if (!is_file(__DIR__ . '/../../../../../../vendor/autoload.php')) {
+    echo "  skip demo-facts.php runs on PHP 7.4: no vendor/autoload.php for bin/php74-check.php\n";
+} else {
+    $process = proc_open([PHP_BINARY, __DIR__ . '/../../../../../../bin/php74-check.php', SCRIPT], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    check('demo-facts.php runs on PHP 7.4 (bin/php74-check.php)', proc_close($process) === 0);
+    str_contains((string)$out, 'php74-check: OK') || print($out);
+}
+
 exec('rm -rf ' . escapeshellarg($dir));
 exit($failures === 0 ? 0 : 1);

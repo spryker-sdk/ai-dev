@@ -21,6 +21,6 @@ interface {{MODULE}}FacadeInterface
      * @api
      */
     public function import{{PLURAL}}(
-        ?DataImporterConfigurationTransfer $dataImporterConfigurationTransfer = null,
+        ?DataImporterConfigurationTransfer $dataImporterConfigurationTransfer = null
     ): DataImporterReportTransfer;
 }

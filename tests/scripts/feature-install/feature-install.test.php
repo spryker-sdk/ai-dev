@@ -388,6 +388,25 @@ check('a partial_glossary file counts as glossary', !in_array('x.title', $glossa
 check('a key the package ships only in other locales is missing for the project locale', $exit === 1 && ($glossaryResult['missing']['fr_FR'] ?? []) === ['x.shipped']);
 
 echo "dump-state\n";
+// The script runs in the project container, which can have PHP 7.4. The checker needs the vendor/ of
+// this repository; the CI job without it runs the checker in the Validation job instead.
+if (!is_file(__DIR__ . '/../../../vendor/autoload.php')) {
+    echo "  skip dump-state.php runs on PHP 7.4: no vendor/autoload.php for bin/php74-check.php\n";
+} else {
+    $php74 = proc_open([PHP_BINARY, __DIR__ . '/../../../bin/php74-check.php', FI_SCRIPTS . '/dump-state.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $php74Pipes);
+    $php74Output = stream_get_contents($php74Pipes[1]) . stream_get_contents($php74Pipes[2]);
+    fclose($php74Pipes[1]);
+    fclose($php74Pipes[2]);
+    check('dump-state.php runs on PHP 7.4 (bin/php74-check.php)', proc_close($php74) === 0);
+    if (!str_contains((string)$php74Output, 'php74-check: OK')) {
+        echo $php74Output;
+    }
+}
+// Integer and string keys of a JSON object: one order (the order of ksort() on PHP 8.2+), whatever the input order.
+$mixedKeys = ds_strip_json(['b' => 1, 10 => 2, 'a' => 3, 2 => 4, 0 => 5]);
+check('JSON keys: integer and string keys sort as on PHP 8.2+, independent of the input order', array_keys($mixedKeys) === [0, 2, 10, 'a', 'b']
+    && $mixedKeys === ds_strip_json([0 => 5, 'a' => 3, 2 => 4, 'b' => 1, 10 => 2])
+    && array_keys(ds_strip_json(['name' => 1, 0 => 2])) === [0, 'name']);
 $dumpDir = temp_dir('dump');
 copy(FI_SCRIPTS . '/dump-state.php', $dumpDir . '/dump-state.php');
 $makeDb = static function (string $file, array $glossary, string $storage): void {
