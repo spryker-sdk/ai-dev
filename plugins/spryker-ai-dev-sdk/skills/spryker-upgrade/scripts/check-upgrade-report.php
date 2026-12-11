@@ -22,8 +22,11 @@
  *       (codecept-final.txt) that aborted or has no summary line.
  *     `- not-proven: <subject> — <reason>`: required for each suite of the test baseline
  *       (codecept-baseline.txt, codecept-post-tooling.txt) with more than 10 % red tests, the subject
- *       is the suite name; also for each replaced or added plugin stack that no data exercised. A
- *       subject on such a line must not be called verified on a line outside section 12.
+ *       is the suite name; for each fix of performance-fixes.json in status applied-unverified, the
+ *       subject is the fix ID; for each applied item of deprecations.json with a blocked check, the
+ *       subject is the short class name. Allowed for any other replaced or added plugin stack that no
+ *       data exercised. A subject on such a line must not be called verified on a line outside
+ *       section 12.
  *     `- open: <subject> — <reason>`: required as `- open: phpstan` when the last PHPStan run after
  *       the upgrade (phpstan-final.txt or phpstan-verify.txt, the newer one) has more errors than the
  *       Phase 0 baseline (phpstan-baseline-run.txt), or no complete result.
@@ -33,6 +36,13 @@
  * of: `verified`, `not needed` (a note may follow), `to verify: <reason>`, `not proven: <reason>`. A
  * `to verify` or `not proven` step is an open item: it needs the reason, and the report names its
  * action.
+ * Handover release notes: when composer.lock has a later spryker-feature/* release than
+ * <state>/composer.lock.before, the report needs the line `Release notes <installed> -> <target>`
+ * (`→` also counts), with the range rule of check-security-fixes.php. After that line, each release of
+ * <state>/feature-releases.txt (the output of `composer show --all spryker-feature/<package>`, text or
+ * JSON) after <installed> up to <target> needs an entry: the release, then its URL
+ * (`https://…` or `[text](https://…)`), or `not found: <what was tried>`. The list must hold the
+ * release of composer.lock.
  *
  * Exit codes: 0 no problem and no open item; 1 problems (detail in report-check.txt or unproven.txt);
  * 2 usage error; 3 no problem, but open items: the not-run, not-proven and open lines of section 12,
@@ -43,6 +53,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/tool-output.php';
+require_once __DIR__ . '/check-security-fixes.php';
 
 /** section => heading pattern; a heading counts when it starts with the name (after an optional number) */
 const CUR_SECTIONS = [
@@ -136,6 +147,34 @@ function cur_no_signal_suites(string $stateDir): array
 }
 
 /**
+ * The applied changes whose page or flow check was blocked, each with the reason for its
+ * `- not-proven:` line: the performance fixes in status applied-unverified (subject: the fix ID)
+ * and the applied deprecation swaps with a blocked check (subject: the short class name).
+ *
+ * @return array<string, string> subject => reason
+ */
+function cur_applied_unverified(string $stateDir): array
+{
+    $read = static fn (string $file): array => is_file($stateDir . '/' . $file) ? (array)json_decode((string)file_get_contents($stateDir . '/' . $file), true) : [];
+    $subjects = [];
+    foreach ((array)($read('performance-fixes.json')['pages'] ?? []) as $page) {
+        foreach ((array)($page['fixes'] ?? []) as $fix) {
+            if (($fix['status'] ?? '') === 'applied-unverified' && (string)($fix['id'] ?? '') !== '') {
+                $subjects[(string)$fix['id']] = sprintf('performance fix applied, %s not checked: %s', $fix['checked'] ?? '', $fix['reason'] ?? '');
+            }
+        }
+    }
+    foreach ((array)($read('deprecations.json')['items'] ?? []) as $name => $item) {
+        $check = $item['check'] ?? null;
+        if (($item['decision'] ?? null) === 'apply' && is_array($check) && ($check['result'] ?? null) === 'blocked') {
+            $subjects[basename(str_replace('\\', '/', (string)$name))] = sprintf('plugin stack swapped, %s not checked: %s', $check['flow'] ?? '', $check['reason'] ?? '');
+        }
+    }
+
+    return $subjects;
+}
+
+/**
  * Why PHPStan is an open finding after the upgrade, or null: the newer of phpstan-final.txt and
  * phpstan-verify.txt has more errors than the Phase 0 baseline, or no complete result. Tooling
  * damage (for example `phpDoc.parseError` after a PHPStan major) counts: the Phase 0 baseline is the
@@ -165,7 +204,7 @@ function cur_phpstan_open(string $stateDir): ?string
 
 /**
  * The lines section 12 must hold: the not-run lines, the not-proven lines of the suites without
- * signal, and the open line of PHPStan.
+ * signal and of the applied changes whose check was blocked, and the open line of PHPStan.
  *
  * @return list<string>
  */
@@ -175,8 +214,8 @@ function cur_required_lines(string $stateDir, string $matrixFile): array
     foreach (cur_unproven($stateDir, $matrixFile) as $c) {
         $lines[] = "- not-run: {$c['id']} — {$c['label']}: {$c['why']}; matrix rows: " . ($c['rows'] === [] ? 'none' : implode(', ', $c['rows']));
     }
-    foreach (cur_no_signal_suites($stateDir) as $suite => $reason) {
-        $lines[] = "- not-proven: {$suite} — {$reason}";
+    foreach (cur_no_signal_suites($stateDir) + cur_applied_unverified($stateDir) as $subject => $reason) {
+        $lines[] = "- not-proven: {$subject} — {$reason}";
     }
     $phpstan = cur_phpstan_open($stateDir);
     if ($phpstan !== null) {
@@ -317,9 +356,9 @@ function cur_developer(string $text, string $stateDir, string $matrixFile): arra
             }
         }
     }
-    foreach (cur_no_signal_suites($stateDir) as $suite => $reason) {
-        if (!isset($subjects['not-proven'][$suite])) {
-            $problems[] = "not-proven line missing in \"What is proven\": - not-proven: {$suite} — {$reason}";
+    foreach (cur_no_signal_suites($stateDir) + cur_applied_unverified($stateDir) as $subject => $reason) {
+        if (!isset($subjects['not-proven'][$subject])) {
+            $problems[] = "not-proven line missing in \"What is proven\": - not-proven: {$subject} — {$reason}";
         }
     }
     $phpstan = cur_phpstan_open($stateDir);
@@ -345,6 +384,15 @@ function cur_has_token(string $text, string $needle): bool
     $before = $needle[0] === '/' ? '(?<![\/])' : '(?<![\w\/.:-])';
 
     return (bool)preg_match('/' . $before . preg_quote($needle, '/') . '(?![\w\/])/u', $text);
+}
+
+/**
+ * HTML tags and comments become a space. Only a `<` that starts a tag name or `</` counts: a version
+ * constraint such as `< 3.1.0` in a Markdown report and a later `->` must not remove the text between.
+ */
+function cur_strip_tags(string $text): string
+{
+    return (string)preg_replace('/<!--.*?-->|<\/?[A-Za-z][^<>]*>/s', ' ', $text);
 }
 
 /** Typographic quotes and a no-break space compare as their plain forms. */
@@ -416,12 +464,102 @@ function cur_release_state(string $cell): ?array
 }
 
 /**
+ * The releases of the saved release list: the `versions` of `composer show --all` output, as text
+ * (`versions : * 202606.0, 202604.0`) or as JSON (`"versions": [...]`). Several outputs in one file
+ * add up. A version that is no release number (`dev-master`, `202507.0-beta`) does not count.
+ *
+ * @return list<string>|null null when the file names no release
+ */
+function cur_feature_releases(string $file): ?array
+{
+    $text = is_file($file) ? (string)preg_replace('/\e\[[\d;]*m/', '', (string)file_get_contents($file)) : '';
+    $json = json_decode($text, true);
+    $versions = is_array($json) ? array_map('strval', (array)($json['versions'] ?? [])) : [];
+    if (preg_match_all('/^\s*versions\s*:(.*)$/mi', $text, $m)) {
+        foreach ($m[1] as $line) {
+            $versions = array_merge($versions, explode(',', $line));
+        }
+    }
+    $releases = [];
+    foreach ($versions as $version) {
+        $version = ltrim(trim($version), '* v');
+        if (preg_match('/^' . SEC_RELEASE . '$/', $version)) {
+            $releases[] = $version;
+        }
+    }
+
+    return $releases === [] ? null : array_values(array_unique($releases));
+}
+
+/**
+ * The release-notes problems of the handover report. When composer.lock has a later spryker-feature/*
+ * release than <state>/composer.lock.before, the report needs the line
+ * `Release notes <installed> -> <target>` (range rule: sec_range_problems), and after it one entry per
+ * release of <state>/feature-releases.txt in the range: the release, then the URL that was read, or
+ * `not found: <what was tried>`.
+ *
+ * @return list<string>
+ */
+function cur_release_notes_problems(string $text, string $stateDir, string $root): array
+{
+    $target = sec_feature_release($root . '/composer.lock');
+    if ($target === null) {
+        return [];
+    }
+    $installed = sec_feature_release($stateDir . '/composer.lock.before');
+    if ($installed === null) {
+        return ['composer.lock.before not found or without a spryker-feature/* release: the release-notes range is not checked'];
+    }
+    if (version_compare($target, $installed, '<=')) {
+        return [];
+    }
+    // A tag becomes a space, as in cur_handover(); `-&gt;` becomes `->`.
+    $text = cur_plain_quotes(html_entity_decode(cur_strip_tags($text), ENT_QUOTES | ENT_HTML5));
+    if (!preg_match('/\bRelease notes\s+(' . SEC_RELEASE . ')\s*(?:->|→)\s*(' . SEC_RELEASE . ')(?![\d.])/iu', $text, $line, PREG_OFFSET_CAPTURE)) {
+        return ["no line \"Release notes $installed -> $target\" in the report: after it, name each release after $installed up to $target with the URL that was read, or \"not found: <what was tried>\""];
+    }
+    [$from, $to] = [$line[1][0], $line[2][0]];
+    $problems = sec_range_problems('Release notes', $from, $to, $stateDir . '/composer.lock.before', $root . '/composer.lock');
+    $listFile = $stateDir . '/feature-releases.txt';
+    $package = 'spryker-feature/<package>';
+    foreach (sec_lock($root . '/composer.lock') as $name => $version) {
+        if (str_starts_with($name, 'spryker-feature/') && $version === $target) {
+            $package = $name;
+
+            break;
+        }
+    }
+    $save = "save it: composer show --all $package > " . spryker_upgrade_rel($listFile, $root);
+    $releases = cur_feature_releases($listFile);
+    if ($releases === null) {
+        $problems[] = 'no release list at ' . spryker_upgrade_rel($listFile, $root) . "; $save";
+
+        return $problems;
+    }
+    if (!in_array($target, $releases, true)) {
+        $problems[] = spryker_upgrade_rel($listFile, $root) . " has no release $target (the release of composer.lock); $save";
+    }
+    // The wider of the recorded range and the lock range: a too narrow line does not hide a release.
+    $low = version_compare($from, $installed, '<') ? $from : $installed;
+    $high = version_compare($to, $target, '>') ? $to : $target;
+    $after = (string)preg_replace('/[\s|]+/u', ' ', substr($text, $line[0][1] + strlen($line[0][0])));
+    foreach ($releases as $release) {
+        $entry = '/(?<![\w.])' . preg_quote($release, '/') . '(?![\w.])[\s:—–-]*(?:\[[^\]]*\]\()?(?:https?:\/\/[^\s)]+|not found:\s*(?!' . SEC_RELEASE . ')[^\s:—–-])/iu';
+        if (sec_in_range($release, $low, $high) && !preg_match($entry, $after)) {
+            $problems[] = "release $release has no entry after the \"Release notes\" line: write \"$release <URL that was read>\" or \"$release not found: <what was tried>\"";
+        }
+    }
+
+    return $problems;
+}
+
+/**
  * @return array{problems: list<string>, open: list<string>}
  */
 function cur_handover(string $text, string $stateDir): array
 {
     // A tag becomes a space, so that adjacent cells (`<td>a</td><td>b</td>`) do not join.
-    $text = cur_plain_quotes(html_entity_decode((string)preg_replace('/<[^>]*>/', ' ', $text), ENT_QUOTES | ENT_HTML5));
+    $text = cur_plain_quotes(html_entity_decode(cur_strip_tags($text), ENT_QUOTES | ENT_HTML5));
     $problems = [];
     $open = [];
     foreach (spryker_upgrade_md_rows($stateDir . '/security-fixes.md') as $row) {
@@ -494,6 +632,9 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
     }
     $text = (string)file_get_contents($argv[2]);
     $result = $mode === 'developer' ? cur_developer($text, $stateDir, $matrix) : cur_handover($text, $stateDir);
+    if ($mode === 'handover') {
+        $result['problems'] = array_merge($result['problems'], cur_release_notes_problems($text, $stateDir, $root));
+    }
     $detailFile = $stateDir . '/report-check.txt';
     $code = spryker_upgrade_verdict('Report check (' . $mode . ')', $result['problems'], $detailFile, $root);
     if ($code !== 0 || $result['open'] === []) {

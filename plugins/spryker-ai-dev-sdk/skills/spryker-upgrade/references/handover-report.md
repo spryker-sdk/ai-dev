@@ -80,8 +80,9 @@ For the handover report, also:
 
 `php $UP/check-upgrade-report.php handover <file>` checks that every security issue, every finding
 (its `<where>`) and every deferred performance fix is in the report, as whole ids, and that each
-finding has a status of the list below. Each release step in the log has one of these states; a
-note may follow the state word:
+finding has a status of the list below. It also checks the release notes of Part 6: every release
+in the range has an entry ([§ 6](#6-new-spryker-features)). Each release step in the log has one of
+these states; a note may follow the state word:
 
 - `verified` — needs the state comparison result ([release-steps.md](release-steps.md) § 3).
 - `not needed`.
@@ -226,9 +227,36 @@ nothing. Then:
 ### 6. New Spryker features
 
 The features that Spryker released after the starting release, up to the target, that the project
-can adopt. From the Phase 6 list. Start with the releases they come from, and explain Spryker's
-"early access" label. Three groups, each a table: feature, what it does, requires, third-party
-costs.
+can adopt. From the Phase 6 list. Start with the release notes that were read, then explain
+Spryker's "early access" label. Three groups follow, each a table: feature, what it does, requires,
+third-party costs.
+
+**The release notes.** Read the notes of every release in the range, not only of the target:
+
+1. Save the list of releases:
+   `composer show --all spryker-feature/<package> > .spryker-upgrade/state/feature-releases.txt`.
+   Use the `spryker-feature/*` package that has the target release in `composer.lock`. Text and
+   `--format=json` output are both read.
+2. Read the release notes of each release in that list after `<installed>`, up to and including
+   `<target>`. `<installed>` is the highest `spryker-feature/*` release in
+   `.spryker-upgrade/state/composer.lock.before`; `<target>` is the one in `composer.lock`.
+3. Write this line and table at the start of Part 6. Write each URL as visible text; in HTML, the
+   link text is the URL.
+
+```
+Release notes <installed> -> <target>:
+
+| Release | Release notes |
+|---|---|
+| <release> | <URL that was read> |
+| <release> | not found: <what was tried> |
+```
+
+`not found:` needs what was tried, for example the URLs and the docs search terms. The check fails
+(exit 1) when the line is missing, when the range starts after `<installed>` or ends before
+`<target>`, when a release of the range has no entry after the line, or when
+`feature-releases.txt` is missing or has no `<target>`. Part 6 stays in the report when the target
+is later than the installed release, also with no feature to adopt.
 
 - **Install and integrate** — needs little or no change to project code. Say when the upgrade
   installed its modules already.

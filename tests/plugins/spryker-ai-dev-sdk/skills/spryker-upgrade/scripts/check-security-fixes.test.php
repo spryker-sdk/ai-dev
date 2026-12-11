@@ -301,4 +301,17 @@ put($state . '/security-overrides.md', "| SA-1 (202603.0) | src/Pyz/Zed/A/AConfi
 [$code] = run_script('check-security-fixes.php', ['--overrides'], $dir);
 check('overrides: a review without "reviewed: <why>" does not count', $code === 1);
 
+// the range rule, shared with the release-notes check of check-upgrade-report.php
+require_once SCRIPT_DIR . '/check-security-fixes.php';
+$dir = project();
+$state = $dir . '/.spryker-upgrade/state';
+put($dir . '/composer.lock', json_encode(['packages' => [['name' => 'spryker-feature/spryker-core', 'version' => '202610.0']]]));
+put($state . '/composer.lock.before', json_encode(['packages' => [['name' => 'spryker-feature/spryker-core', 'version' => '202512.0']]]));
+check('range: a range that covers both lock files has no problem', sec_range_problems('Release notes', '202512.0', '202610.0', $state . '/composer.lock.before', $dir . '/composer.lock') === []);
+check('range: a later start and an earlier end are both named, with the label', sec_range_problems('Release notes', '202602.0', '202606.0', $state . '/composer.lock.before', $dir . '/composer.lock') === [
+    'Release notes start after 202602.0, but composer.lock.before has spryker-feature/* 202512.0',
+    'Release notes end at 202606.0, but composer.lock has spryker-feature/* 202610.0',
+]);
+check('range: a release is in the range when it is after the start, up to and including the end', sec_in_range('202610.0', '202512.0', '202610.0') && sec_in_range('202602.0', '202512.0', '202610.0') && !sec_in_range('202512.0', '202512.0', '202610.0') && !sec_in_range('202611.0', '202512.0', '202610.0'));
+
 exit($failures === 0 ? 0 : 1);

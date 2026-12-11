@@ -85,7 +85,7 @@ The production table sizes were not measured.
 
 ### 2.6 Security fixes
 
-The security release notes 202603.0 and 202606.0 were read.
+Security releases 202512.0 -> 202606.0: 202603.0, 202606.0. Both security release notes were read.
 
 | Issue | Affected modules | Extra steps | Status |
 |---|---|---|---|
@@ -193,6 +193,14 @@ These fixes change the project code or need work outside the upgrade.
 | Show the stock as "in stock" or "low stock", not as the exact quantity | Fewer stock reads on product lists | Buyers do not see the exact quantity | Key-value storage |
 
 ## 6. New Spryker features
+
+Release notes 202512.0 -> 202606.0:
+
+| Release | Release notes |
+|---|---|
+| 202602.0 | https://docs.spryker.com/…/release-notes-202602.0.html |
+| 202604.0 | not found: the release notes index and the docs search for "202604.0" |
+| 202606.0 | https://docs.spryker.com/…/release-notes-202606.0.html |
 
 These features come from the releases after 202512, up to 202606. Spryker labels a feature that is
 not final as "early access".

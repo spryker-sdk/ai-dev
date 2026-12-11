@@ -217,6 +217,9 @@ put($state . '/release-steps.md', "| vendor/bin/console publish:trigger-events -
 put($dir . '/example-handover.md', $example);
 [$code, $out] = run_script('check-upgrade-report.php', ['handover', $dir . '/example-handover.md'], $dir);
 check('handover: EXAMPLE-HANDOVER-REPORT.md passes (Markdown)', $code === 0);
+put($dir . '/lt-gt.md', "Fixed in `x` < 3.1.0.\n\n| Release | -> |\n\n" . $example);
+[$code, $out] = run_script('check-upgrade-report.php', ['handover', $dir . '/lt-gt.md'], $dir);
+check('handover: a "<" in Markdown text and a later "->" do not hide the text between them', $code === 0 && !str_contains($out, 'not in the report'));
 $html = '<html><body>' . preg_replace_callback('/^\|(.*)\|$/m', static fn (array $m): string => '<tr><td>' . implode('</td><td>', array_map('htmlspecialchars', explode('|', $m[1]))) . '</td></tr>', htmlspecialchars_decode($example)) . '</body></html>';
 put($dir . '/example-handover.html', $html);
 [$code, $out] = run_script('check-upgrade-report.php', ['handover', $dir . '/example-handover.html'], $dir);
@@ -335,5 +338,92 @@ check('developer: the open phpstan line -> exit 3, listed', $code === 3 && str_c
 put($ds . '/phpstan-final.txt', " [ERROR] Found 1 error\n⚠️  Result is incomplete because of severe errors. ⚠️\nexit 1\n");
 [$code, $out] = run_script('check-upgrade-report.php', ['unproven'], $dp);
 check('unproven: an incomplete final PHPStan run -> open line', str_contains($out, '- open: phpstan — phpstan-final.txt holds no complete result: the PHPStan result is incomplete'));
+
+// --- developer: an applied change whose page or flow check was blocked is not proven ---
+$up = project();
+$us = $up . '/.spryker-upgrade/state';
+put($us . '/lock-diff-report.json', json_encode(['major' => [['package' => 'spryker/a']]]));
+put($us . '/failing-tests-baseline.txt', "FooTest::testBar\n");
+foreach (['backoffice-smoke-report.json', 'storage-search-counts-report.json', 'verifier-report.md', 'tool-runs-final.json', 'security-fixes.md'] as $f) {
+    put($us . '/' . $f, '[]');
+}
+put($us . '/codecept-final.txt', "OK (1 test, 1 assertion)\nexit 0\n");
+proof($us);
+put($us . '/performance-fixes.json', json_encode(['pages' => ['order-page' => ['fixes' => [
+    ['id' => 'order-page-2', 'status' => 'applied-unverified', 'checked' => 'storefront-account: order detail', 'reason' => 'no order in the database', 'accepted' => 'developer: checks it on staging'],
+    ['id' => 'order-page-3', 'status' => 'applied', 'checked' => 'storefront-catalog: guest'],
+]]]]));
+put($us . '/deprecations.json', json_encode(['items' => [
+    'Spryker\\Zed\\Sales\\Communication\\Plugin\\OldOrderExpanderPlugin' => ['usedIn' => ['x.php'], 'decision' => 'apply', 'check' => ['result' => 'blocked', 'flow' => 'storefront order detail', 'reason' => 'no order in the database', 'evidence' => 'e']],
+    'Spryker\\Zed\\Cart\\Communication\\Plugin\\PassedPlugin' => ['usedIn' => ['x.php'], 'decision' => 'apply', 'check' => ['result' => 'passed', 'flow' => 'cart', 'reason' => '', 'evidence' => 'e']],
+]]));
+$devUp = fn (string $name, string $text): array => (put($up . '/' . $name, $text) ?? true) ? run_script('check-upgrade-report.php', ['developer', $up . '/' . $name], $up) : [];
+$detail = static fn (): string => (string)file_get_contents($us . '/report-check.txt');
+[$code, $out] = run_script('check-upgrade-report.php', ['unproven'], $up);
+check('unproven: an applied-unverified performance fix and a swap with a blocked check -> not-proven lines', $code === 1
+    && str_contains($out, '- not-proven: order-page-2 — performance fix applied, storefront-account: order detail not checked: no order in the database')
+    && str_contains($out, '- not-proven: OldOrderExpanderPlugin — plugin stack swapped, storefront order detail not checked: no order in the database')
+    && !str_contains($out, 'order-page-3') && !str_contains($out, 'PassedPlugin'));
+[$code] = $devUp('unverified-missing.md', $report);
+check('developer: no not-proven line for them -> exit 1', $code === 1 && str_contains($detail(), 'not-proven line missing in "What is proven": - not-proven: order-page-2') && str_contains($detail(), '- not-proven: OldOrderExpanderPlugin'));
+$unverifiedLines = "- not-proven: `order-page-2` — no order in the database\n- not-proven: OldOrderExpanderPlugin — no order in the database\n";
+[$code, $out] = $devUp('unverified-ok.md', $report . $unverifiedLines);
+check('developer: both not-proven lines -> exit 3, each listed', $code === 3 && str_contains($out, 'not proven: order-page-2') && str_contains($out, 'not proven: OldOrderExpanderPlugin'));
+[$code] = $devUp('unverified-verified.md', str_replace('## Performance fixes', "## Performance fixes\n- order-page-2: applied, verified on the order page\n", $report) . $unverifiedLines);
+check('developer: an applied-unverified fix called verified -> exit 1', $code === 1 && str_contains($detail(), 'called verified: order-page-2'));
+[$code] = $devUp('swap-verified.md', str_replace('## Deprecations', "## Deprecations\n- `Spryker\\Zed\\Sales\\Communication\\Plugin\\OldOrderExpanderPlugin` swapped and verified\n", $report) . $unverifiedLines);
+check('developer: the swap called verified by its full class name -> exit 1', $code === 1 && str_contains($detail(), 'called verified: OldOrderExpanderPlugin'));
+
+// --- handover: the release notes of every release after the installed one, up to the target ---
+$rn = project();
+$rns = $rn . '/.spryker-upgrade/state';
+put($rn . '/composer.lock', json_encode(['packages' => [['name' => 'spryker/a', 'version' => '1.0.0'], ['name' => 'spryker-feature/spryker-core', 'version' => '202606.0']]]));
+put($rns . '/composer.lock.before', json_encode(['packages' => [['name' => 'spryker-feature/spryker-core', 'version' => '202512.0']]]));
+put($rns . '/feature-releases.txt', "name     : spryker-feature/spryker-core\nversions : * 202606.0, 202604.0, 202602.0, 202512.0, 202507.0, 202507.0-beta, dev-master\n");
+$url = static fn (string $r): string => "https://docs.spryker.com/docs/about/all/releases/product-and-code-releases/release-notes-$r.html";
+$notes = "## 6. New Spryker features\n\nRelease notes 202512.0 -> 202606.0:\n\n| Release | Release notes |\n|---|---|\n"
+    . '| 202602.0 | ' . $url('202602.0') . " |\n"
+    . "| 202604.0 | not found: the release notes index and the docs search name no page for this release |\n"
+    . '| 202606.0 | [Release notes 202606.0](' . $url('202606.0') . ") |\n";
+$handover = fn (string $name, string $text): array => (put($rn . '/' . $name, $text) ?? true) ? run_script('check-upgrade-report.php', ['handover', $rn . '/' . $name], $rn) : [];
+[$code, $out] = $handover('rn.md', $notes);
+check('release notes: every release in the range with a URL or "not found: <what was tried>" passes', $code === 0);
+if ($code !== 0) { echo $out; }
+$htmlNotes = '<h2>6. New Spryker features</h2><p>Release notes 202512.0 -&gt; 202606.0:</p><table><tr><th>Release</th><th>Release notes</th></tr>'
+    . '<tr><td>202602.0</td><td><a href="' . $url('202602.0') . '">' . $url('202602.0') . '</a></td></tr>'
+    . '<tr><td>202604.0</td><td>not found: the docs search names no page</td></tr>'
+    . '<tr><td>202606.0</td><td>' . $url('202606.0') . '</td></tr></table>';
+[$code] = $handover('rn.html', $htmlNotes);
+check('release notes: the HTML form with the URL as link text passes', $code === 0);
+[$code, $out] = $handover('rn-missing.md', preg_replace('/^\| 202604\.0 .*\n/m', '', $notes));
+check('release notes: a release of the range missing -> exit 1, named', $code === 1 && str_contains($out, 'release 202604.0'));
+[$code, $out] = $handover('rn-nourl.md', str_replace('not found: the release notes index and the docs search name no page for this release', 'read', $notes));
+check('release notes: a release with neither a URL nor "not found: ..." -> exit 1', $code === 1 && str_contains($out, 'release 202604.0'));
+[$code, $out] = $handover('rn-empty.md', str_replace('not found: the release notes index and the docs search name no page for this release', 'not found:', $notes));
+check('release notes: "not found:" without what was tried -> exit 1', $code === 1 && str_contains($out, 'release 202604.0'));
+[$code, $out] = $handover('rn-before.md', '| 202602.0 | ' . $url('202602.0') . " |\n\n" . preg_replace('/^\| 202602\.0 .*\n/m', '', $notes));
+check('release notes: an entry before the "Release notes" line does not count', $code === 1 && str_contains($out, 'release 202602.0'));
+[$code, $out] = $handover('rn-noline.md', str_replace('Release notes 202512.0 -> 202606.0:', 'Releases:', $notes));
+check('release notes: no "Release notes <installed> -> <target>" line -> exit 1', $code === 1 && str_contains($out, 'no line "Release notes'));
+[$code, $out] = $handover('rn-late.md', str_replace('202512.0 -> 202606.0', '202602.0 -> 202606.0', $notes));
+check('release notes: a range that starts after the installed release -> exit 1', $code === 1 && str_contains($out, 'composer.lock.before has spryker-feature/* 202512.0'));
+[$code] = $handover('rn-arrow.md', str_replace('202512.0 -> 202606.0', '202512.0 → 202606.0', $notes));
+check('release notes: the arrow "→" also separates the range', $code === 0);
+put($rns . '/feature-releases.txt', json_encode(['name' => 'spryker-feature/spryker-core', 'versions' => ['202606.0', '202604.0', '202602.0', '202512.0']]));
+[$code] = $handover('rn.md', $notes);
+check('release notes: the JSON form of composer show is read', $code === 0);
+put($rns . '/feature-releases.txt', "versions : 202604.0, 202602.0, 202512.0\n");
+[$code, $out] = $handover('rn.md', $notes);
+check('release notes: a release list without the target release -> exit 1', $code === 1 && str_contains($out, 'has no release 202606.0'));
+unlink($rns . '/feature-releases.txt');
+[$code, $out] = $handover('rn.md', $notes);
+check('release notes: no release list -> exit 1, names the composer show command', $code === 1 && str_contains($out, 'composer show --all spryker-feature/spryker-core'));
+put($rns . '/feature-releases.txt', "versions : 202606.0, 202604.0, 202602.0, 202512.0\n");
+unlink($rns . '/composer.lock.before');
+[$code, $out] = $handover('rn.md', $notes);
+check('release notes: no composer.lock.before -> exit 1', $code === 1 && str_contains($out, 'composer.lock.before'));
+put($rns . '/composer.lock.before', json_encode(['packages' => [['name' => 'spryker-feature/spryker-core', 'version' => '202606.0']]]));
+[$code] = $handover('rn-none.md', "nothing\n");
+check('release notes: no release after the installed one -> no line needed', $code === 0);
 
 exit($failures === 0 ? 0 : 1);

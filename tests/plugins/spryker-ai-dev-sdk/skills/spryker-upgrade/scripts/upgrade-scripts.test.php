@@ -1042,6 +1042,8 @@ check('performance --set: size, touches and gain are recorded', ($status['pages'
 check('performance --set: an applicable fix needs a size, touches and gain; not-applicable needs none', $setNoSize === 2 && str_contains($setNoSizeOut, 'no size') && $setBadSize === 2 && $setNoGain === 2 && $setNaNoSize === 0);
 [$setNoFiles] = run_script('check-performance.php', ['--set', 'alpha-1', '--status', 'applied', '--evidence', 'pages identical'], $perf, $perfState);
 check('performance --set: applied without files is rejected -> exit 2, nothing written', $setNoFiles === 2 && (read_json($perfStatusFile)['pages']['alpha']['fixes'][0]['status'] ?? '') === 'pending');
+[$setNoChecked, $setNoCheckedOut] = run_script('check-performance.php', ['--set', 'alpha-1', '--status', 'applied', '--files', 'src/Pyz/Zed/Demo/Business/DemoWriter.php', '--evidence', 'pages identical'], $perf, $perfState);
+check('performance --set: applied without the page or flow check that passed is rejected -> exit 2', $setNoChecked === 2 && str_contains($setNoCheckedOut, 'applied without the page or flow check that ran and passed') && (read_json($perfStatusFile)['pages']['alpha']['fixes'][0]['status'] ?? '') === 'pending');
 [$setNoReason] = run_script('check-performance.php', ['--set', 'alpha-1', '--status', 'not-applied', '--evidence', 'x'], $perf, $perfState);
 check('performance --set: not-applied without a reason -> exit 2', $setNoReason === 2);
 [$noFixEmpty] = run_script('check-performance.php', ['--no-fix', 'beta', '--reason', 'operator-only page'], $perf, $perfState);
@@ -1071,7 +1073,7 @@ check('performance --backlog: one table row per deferred fix with size, files an
 
 run_script('check-performance.php', ['--set', 'unlinked-2', '--status', 'pending', '--title', 'Batch the writer', '--detected', 'DemoWriter.php:7 query per item', '--size', 'L', '--touches', 'src/Pyz/Zed/Demo/Business/DemoWriter.php', '--gain', 'one query per batch'], $perf, $perfState);
 [$decideApply] = run_script('check-performance.php', ['--decide', 'unlinked-2', '--decision', 'apply'], $perf, $perfState);
-[$appliedL] = run_script('check-performance.php', ['--set', 'unlinked-2', '--status', 'applied', '--files', 'src/Pyz/Zed/Demo/Business/DemoWriter.php', '--evidence', 'suites green; pages identical for guest'], $perf, $perfState);
+[$appliedL] = run_script('check-performance.php', ['--set', 'unlinked-2', '--status', 'applied', '--files', 'src/Pyz/Zed/Demo/Business/DemoWriter.php', '--checked', 'cli: demo:write', '--evidence', 'suites green; demo:write exit 0'], $perf, $perfState);
 [$decideApplied] = run_script('check-performance.php', ['--decide', 'unlinked-2', '--decision', 'skip', '--reason', 'r'], $perf, $perfState);
 check('performance --decide: apply keeps the L fix pending; it is then applied; no decision after applying', $decideApply === 0 && $appliedL === 0 && $decideApplied === 2 && (read_json($perfStatusFile)['pages']['unlinked']['fixes'][0]['decision'] ?? '') === 'apply');
 
@@ -1084,7 +1086,7 @@ $status = read_json($perfStatusFile);
 check('performance --init: a page that appeared is added pending, recorded data kept', isset($status['pages']['new-page']) && $status['pages']['new-page']['status'] === 'pending' && count($status['pages']['alpha']['fixes']) === 2 && count($status['pages']) === 6);
 
 $complete = [
-    'alpha-1' => ['status' => 'applied', 'files' => ['src/Pyz/Zed/Demo/Business/DemoWriter.php'], 'evidence' => 'suites green; pages identical for guest, customer'],
+    'alpha-1' => ['status' => 'applied', 'files' => ['src/Pyz/Zed/Demo/Business/DemoWriter.php'], 'checked' => 'storefront-catalog: guest, customer', 'evidence' => 'suites green; pages identical for guest, customer'],
     'beta-1' => ['status' => 'not-applied', 'title' => 'Smaller page size', 'detected' => 'catalog page size above the default', 'size' => 'S', 'touches' => ['config/Shared/config_default.php'], 'gain' => 'smaller search responses', 'reason' => 'proposal: a smaller page size changes what users see', 'evidence' => 'config_default.php:1'],
     'order-page' => ['status' => 'no-fix', 'reason' => 'the page describes a profiling procedure', 'evidence' => 'no project change named on the page'],
     'ram-batch-1' => ['status' => 'not-applicable', 'title' => 'RAM-aware batches', 'detected' => 'no custom publisher', 'reason' => 'operator: memory limit of the workers', 'evidence' => 'no setting in the repository'],
@@ -1098,6 +1100,32 @@ write_file($perfState . '/import.json', json_encode($complete));
 [$importOk] = run_script('check-performance.php', ['--import', $perfState . '/import.json'], $perf, $perfState);
 [$verifyAll, $verifyAllOut] = run_script('check-performance.php', ['--verify'], $perf, $perfState);
 check('performance --verify: every page and fix accounted for -> exit 0; S applied with files is complete', $importOk === 0 && $verifyAll === 0 && str_contains($verifyAllOut, 'OK: every page') && str_contains($verifyAllOut, '1 deferred') && str_contains($verifyAllOut, '1 skipped'));
+
+// applied-unverified: the fix is applied, the check of its page or flow was blocked
+$beforeUnverified = (string)file_get_contents($perfStatusFile);
+$unverifiedArgs = ['--set', 'alpha-1', '--status', 'applied-unverified', '--files', 'src/Pyz/Zed/Demo/Business/DemoWriter.php', '--evidence', 'verifier: BLOCKED, order list empty'];
+[$unverifiedNoReason] = run_script('check-performance.php', array_merge($unverifiedArgs, ['--checked', 'storefront-account: order detail']), $perf, $perfState);
+[$unverifiedNoChecked, $unverifiedNoCheckedOut] = run_script('check-performance.php', array_merge($unverifiedArgs, ['--reason', 'blocked: no order in the database']), $perf, $perfState);
+[$unverifiedSet] = run_script('check-performance.php', array_merge($unverifiedArgs, ['--checked', 'storefront-account: order detail', '--reason', 'blocked: no order in the database']), $perf, $perfState);
+check('performance --set: applied-unverified needs the page or flow and the reason of the blocked check', $unverifiedNoReason === 2 && $unverifiedNoChecked === 2 && str_contains($unverifiedNoCheckedOut, 'page or flow whose check was blocked') && $unverifiedSet === 0);
+[$vUnverified, $vUnverifiedOut] = run_script('check-performance.php', ['--verify'], $perf, $perfState);
+check('performance --verify: applied-unverified without the developer decision -> exit 1, listed with its not-proven line', $vUnverified === 1
+    && str_contains($vUnverifiedOut, 'UNVERIFIED alpha-1: storefront-account: order detail — blocked: no order in the database')
+    && str_contains($vUnverifiedOut, '- not-proven: alpha-1 — performance fix applied, storefront-account: order detail not checked: blocked: no order in the database')
+    && str_contains($vUnverifiedOut, "alpha-1: applied-unverified (storefront-account: order detail: blocked: no order in the database) without the developer's decision"));
+[$decisionsUnverified, $decisionsUnverifiedOut] = run_script('check-performance.php', ['--decisions'], $perf, $perfState);
+check('performance --decisions: lists the applied-unverified fix with its page or flow and reason', $decisionsUnverified === 0 && str_contains($decisionsUnverifiedOut, 'alpha-1 [S] Cache the lookup') && str_contains($decisionsUnverifiedOut, 'not checked: storefront-account: order detail — blocked: no order in the database'));
+[$acceptNoReason] = run_script('check-performance.php', ['--decide', 'alpha-1', '--decision', 'accept'], $perf, $perfState);
+[$acceptDeferred] = run_script('check-performance.php', ['--decide', 'beta-2', '--decision', 'accept', '--reason', 'r'], $perf, $perfState);
+write_file($perfState . '/import-accepted.json', json_encode(['alpha-1' => ['status' => 'applied-unverified', 'files' => ['a.php'], 'checked' => 'p', 'reason' => 'r', 'evidence' => 'e', 'accepted' => 'yes']]));
+[$importAccepted] = run_script('check-performance.php', ['--import', $perfState . '/import-accepted.json'], $perf, $perfState);
+check('performance --decide accept: needs a reason and an applied-unverified fix; --import takes no accept', $acceptNoReason === 2 && $acceptDeferred === 2 && $importAccepted === 2);
+[$accept] = run_script('check-performance.php', ['--decide', 'alpha-1', '--decision', 'accept', '--reason', 'developer: checks it with production data'], $perf, $perfState);
+[$vAccepted, $vAcceptedOut] = run_script('check-performance.php', ['--verify'], $perf, $perfState);
+check('performance --verify: an accepted applied-unverified fix -> exit 0, still listed as not proven', $accept === 0 && $vAccepted === 0 && str_contains($vAcceptedOut, 'UNVERIFIED alpha-1') && str_contains($vAcceptedOut, '(accepted: developer: checks it with production data)'));
+[$checkedNow] = run_script('check-performance.php', ['--set', 'alpha-1', '--status', 'applied', '--files', 'src/Pyz/Zed/Demo/Business/DemoWriter.php', '--checked', 'storefront-account: order detail', '--evidence', 'order seeded; page identical'], $perf, $perfState);
+check('performance --set: a later passed check makes the fix applied and drops the accept', $checkedNow === 0 && !isset(read_json($perfStatusFile)['pages']['alpha']['fixes'][0]['accepted']));
+write_file($perfStatusFile, $beforeUnverified);
 
 $fixIndex = static function (array $data, string $slug, string $id): int {
     foreach ($data['pages'][$slug]['fixes'] as $i => $fix) {

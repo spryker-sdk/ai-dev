@@ -39,6 +39,9 @@ pages themselves.
 4. **One fix at a time.** Apply one fix, run the checks it names, compare the rendered pages it
    touches before and after for every customer type the project has. A failed check or a difference
    is a failure: revert that fix and record it `reverted` with the reason. Then the next fix.
+   A fix is `applied` only when the check of the page or flow it touches ran and passed. A blocked
+   check (no data, no user, the page not reachable) proves nothing: the fix is `applied-unverified`
+   with the reason, and the developer decides (§ The status file).
 5. **Each applied fix is its own commit** (`perf: <fix ID> <title>`), and its status entry lists the
    files it touched.
 6. **Operator fixes are recorded, not attempted.** A fix only the hosting, the CDN, the scheduler or an
@@ -59,7 +62,8 @@ or flag, `M` package update or a few files, `L` refactor, schema change or many 
 expected gain, or the page's `--no-fix` reason. `S` fixes apply without asking; the `M`/`L` fixes
 (`--decisions`) take one structured question — apply now / defer / skip each, recorded with `--decide`. Keep
 visible behaviour (else `not-applied`); one fix at a time, own commit, checks and a before/after comparison
-per customer type, reverted on failure. `php $UP/check-performance.php --verify` exits 0 before Phase 6.5.
+per customer type, reverted on failure; a fix whose page check is blocked is `applied-unverified` until the
+developer accepts it. `php $UP/check-performance.php --verify` exits 0 before Phase 6.5.
 
 ## Phase 6.2 step by step
 
@@ -97,10 +101,18 @@ per customer type, reverted on failure. `php $UP/check-performance.php --verify`
       PHPStan and the sniffer on touched PHP files, the Back Office crawl when a Zed or Merchant Portal
       page is involved, the publish check when publishing is involved;
    4. capture the same pages again and compare;
-   5. pass: commit, then `--set <ID> --status applied --files <a,b> --evidence "<checks and comparison>"`;
+   5. pass: commit, then `--set <ID> --status applied --files <a,b> --checked "<page or flow>"
+      --evidence "<checks and comparison>"`;
       fail: restore the touched files (`git checkout -- <files>`, delete the files the fix created),
-      then `--set <ID> --status reverted --reason "<what failed>" --evidence "<output>"`.
-8. **Gate:** `php $UP/check-performance.php --verify` exits 0. Phase 6.5 then verifies the result, and
+      then `--set <ID> --status reverted --reason "<what failed>" --evidence "<output>"`;
+      the check of the page or flow is blocked (no data, no user, the page not reachable) and the
+      other checks pass: commit, then `--set <ID> --status applied-unverified --files <a,b>
+      --checked "<page or flow>" --reason "<what blocked the check>" --evidence "<output>"`.
+8. **Unverified fixes:** `--decisions` lists the `applied-unverified` fixes. Ask the developer once
+   per fix: accept it unverified, revert it, or give the data and check again. Record accept with
+   `--decide <ID> --decision accept --reason "<the developer's reason>"`; a revert is
+   `--set <ID> --status reverted`, a later passed check `--set <ID> --status applied`.
+9. **Gate:** `php $UP/check-performance.php --verify` exits 0. Phase 6.5 then verifies the result, and
    Phase 7 does not start before it exits 0.
 
 ## Fetching the guidelines
@@ -206,7 +218,9 @@ php $UP/check-performance.php --decide <ID> --decision skip --reason "<the devel
 `apply` keeps the fix `pending` for step 7; `defer` records `deferred` (the fix goes to the
 Performance backlog of the report); `skip` records `skipped`. `deferred` and `skipped` come only from
 `--decide`, so they always carry the developer's decision and reason. A decision can change while the
-fix is `pending`, `deferred` or `skipped`; `--decide` rejects an `S` fix and a fix already applied.
+fix is `pending`, `deferred` or `skipped`; `apply`, `defer` and `skip` reject an `S` fix and a fix
+already applied. The decision `accept` is only for an `applied-unverified` fix of any size
+(§ The status file).
 An `M` or `L` fix is not applied without the `apply` decision.
 
 ## Customer types and page sets
@@ -235,7 +249,8 @@ and the browser console. Store them under `.spryker-upgrade/state/perf/<ID>/befo
 the same under `after/`. The fix passes when the visible text is identical and the screenshots show no
 difference, apart from values that change on every request (CSRF tokens, timestamps, randomised
 recommendations — name them in the evidence), and the console has no new error. Any other difference
-is a failure. A fix without pages (deploy files, operator) is verified by its own checks only.
+is a failure. A fix without pages (deploy files, operator) is verified by its own checks only; its
+`--checked` names that check.
 
 ## Packages
 
@@ -265,7 +280,8 @@ migration file is part of the fix's commit.
 `.spryker-upgrade/state/performance-fixes.json`: the docs copy (`docs.dir`, `docs.commit`) and
 `pages`, keyed by slug, each with `path`, `title`, `url`, `source`, `inDocs`, `inRepository`,
 `status`, `reason`, `evidence` and `fixes` — a list of `{id, title, detected, size, touches, gain,
-decision, status, files, reason, evidence}`.
+decision, status, files, checked, reason, evidence}`, and `accepted` on an accepted
+`applied-unverified` fix.
 
 | Page status | Required | Meaning |
 |---|---|---|
@@ -277,7 +293,8 @@ decision, status, files, reason, evidence}`.
 | Fix status | Required | Meaning |
 |---|---|---|
 | `pending` | `size`, `touches`, `gain` | applicable, not applied yet; `--verify` fails |
-| `applied` | `files`, `evidence`; `decision: apply` when `M` or `L` | changed, verified, committed |
+| `applied` | `files`, `checked`, `evidence`; `decision: apply` when `M` or `L` | changed, committed, and the check of the page or flow in `checked` ran and passed |
+| `applied-unverified` | `files`, `checked`, `reason`, `evidence`; `decision: apply` when `M` or `L`; `accepted` for `--verify` | changed and committed, but the check of the page or flow in `checked` was blocked; the reason names what blocked it; `--verify` fails until the developer accepts it with `--decide <ID> --decision accept --reason <t>`; the report lists it as not proven |
 | `not-applicable` | `reason`, `evidence` | already in place, the precondition is absent, or `operator:` |
 | `not-applied` | `reason`, `evidence` | applicable, not applied without a question: visible behaviour would change, or a constraint or a higher major blocks it; the reason holds the proposal or the blocker |
 | `deferred` | `decision: defer`, `reason` | the developer chose to apply it later; listed in the Performance backlog |
@@ -293,21 +310,24 @@ Recording:
 
 ```bash
 php $UP/check-performance.php --set <slug>-1 --status pending --title "<recommendation>" --detected "<file:line or version>" --size S --touches config/Shared/config_default.php --gain "<what the page names>"
-php $UP/check-performance.php --set <slug>-1 --status applied --files config/Shared/config_default.php --evidence "<checks>; pages identical for guest, customer"
+php $UP/check-performance.php --set <slug>-1 --status applied --files config/Shared/config_default.php --checked "storefront-catalog" --evidence "<checks>; pages identical for guest, customer"
+php $UP/check-performance.php --set <slug>-3 --status applied-unverified --files <a,b> --checked "storefront-account: order detail" --reason "no order in the database" --evidence "<verifier BLOCKED output>"
+php $UP/check-performance.php --decide <slug>-3 --decision accept --reason "<the developer's reason>"
 php $UP/check-performance.php --set <slug>-2 --status not-applicable --title "<recommendation>" --detected "<what the project has>" --reason "operator: <what to pass on>" --evidence "<no setting in the repository>"
 php $UP/check-performance.php --no-fix <slug> --reason "<why the page has no fix>" --evidence "<what the page asks for>"
 php $UP/check-performance.php --import .spryker-upgrade/state/perf-<group>.json
 ```
 
 The import file is one JSON object keyed by fix ID (`{"status", "title", "detected", "size",
-"touches", "gain", "files", "reason", "evidence"}`) or by page slug (`{"status": "no-fix", "reason",
-"evidence"}`). `--set` replaces a fix's status, files, reason and evidence, and keeps its title,
-detected, size, touches, gain and decision when they are not given. `--set`, `--no-fix` and
-`--import` reject an entry that misses what its status requires, a fix of a page not in the copy,
-`no-fix` on a page with fixes, a decision, or the status `deferred` or `skipped`, and write nothing
-then (exit 2). `--verify` exits 1 while a page is `pending` or lacks its reason, or a fix is
-`pending`, incomplete, unsized, or an `M` or `L` fix without the developer's decision, and lists
-them.
+"touches", "gain", "files", "checked", "reason", "evidence"}`) or by page slug (`{"status": "no-fix",
+"reason", "evidence"}`). `--set` replaces a fix's status, files, checked, reason and evidence, drops
+its `accepted`, and keeps its title, detected, size, touches, gain and decision when they are not
+given. `--set`, `--no-fix` and `--import` reject an entry that misses what its status requires, a fix
+of a page not in the copy, `no-fix` on a page with fixes, a decision, an `accepted`, or the status
+`deferred` or `skipped`, and write nothing then (exit 2). `--verify` exits 1 while a page is
+`pending` or lacks its reason, or a fix is `pending`, incomplete, unsized, an `M` or `L` fix without
+the developer's decision, or `applied-unverified` without the developer's accept, and lists them. It
+lists every `applied-unverified` fix with its `- not-proven:` line for section 12 of the report.
 
 ## The report section
 
@@ -322,6 +342,9 @@ for `deferred` and `skipped` marked as the developer's choice), and the evidence
   no deferred fix, one line saying so.
 - the proposals of the `not-applied` fixes for the developer to decide, and the `operator:` items to
   pass on.
+- the `applied-unverified` fixes, each with the page or flow that was not checked, the reason and
+  the developer's decision. Section 12 lists each as `- not-proven: <fix ID> — <reason>`, and no
+  other text of the report calls it verified (`check-upgrade-report.php developer` checks both).
 
 When the docs were unreachable, the section is one paragraph saying Phase 6.2 did not run and why.
 The `--verify` output closes the section.

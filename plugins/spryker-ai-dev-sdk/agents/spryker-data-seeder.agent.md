@@ -26,9 +26,9 @@ Load the `spryker-import-tools` skill. `<CSV>` is `<skill-dir>/scripts/csv.php`,
 | Step | Command |
 |------|---------|
 | Analyse | `php <CSV> read <file> --limit 3` — header, `rowCount` and three sample rows (FK conventions). **Always do this before you add rows.** |
-| Append one row | `php <CSV> add-row <file> --set <column>=<value> --set <column>=<value> --in-place --backup-dir .ai-dev/csv-backup` — one call per row. A column you do not set stays empty; an unknown column is an error. |
-| Append a rows file | `php <CSV> append <file> --from <rows.csv> --dedupe-on <key column> --in-place --backup-dir .ai-dev/csv-backup` — only when the caller gives you a rows CSV. Its header must be a subset of the target header. |
-| Delete | Preview first: `php <CSV> delete <file> --where <key column>=<value>` writes nothing and reports `matchedRows`. Then: `php <CSV> delete <file> --where <key column>=<value> --in-place --backup-dir .ai-dev/csv-backup`. Only when the AC requires a missing-FK or absence scenario and the row is one you added during this seed. Do not delete rows you did not create. |
+| Append one row | `php <CSV> add-row <file> --set <column>=<value> --set <column>=<value> --in-place --backup-dir .ai-dev/csv-backup` — one call per row. A column you do not set stays empty; an unknown column is an error. The row goes at the end of the file; the existing bytes stay unchanged (`writeMode: append`). |
+| Append a rows file | `php <CSV> append <file> --from <rows.csv> --dedupe-on <key column> --in-place --backup-dir .ai-dev/csv-backup` — only when the caller gives you a rows CSV. Its header must be a subset of the target header. Like `add-row`, it adds bytes at the end of the file only. |
+| Delete | Preview first: `php <CSV> delete <file> --where <key column>=<value>` writes nothing and reports `matchedRows`. Then: `php <CSV> delete <file> --where <key column>=<value> --in-place --backup-dir .ai-dev/csv-backup`. Only when the AC requires a missing-FK or absence scenario and the row is one you added during this seed. Do not delete rows you did not create. `delete` rewrites the whole file (`writeMode: rewrite`): it keeps the line ending and the quoting style, but the diff can show more lines than the deleted rows. |
 
 Exit codes of `csv.php`: `0` done; `1` written with warnings (read `warnings`); `2` error (read `errors`; the file is not written). On exit `2`, report the error and stop. Each write prints the `backup` path. Keep the backups in `.ai-dev/csv-backup`, and list them in the report. Never put a backup under `data/import/`.
 

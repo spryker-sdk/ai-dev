@@ -219,6 +219,35 @@ function sec_feature_release(string $lockFile): ?string
     return $release;
 }
 
+/** Whether a release is after $from, up to and including $to. */
+function sec_in_range(string $release, string $from, string $to): bool
+{
+    return version_compare($release, $from, '>') && version_compare($release, $to, '<=');
+}
+
+/**
+ * The range rule, shared with the release-notes check of check-upgrade-report.php: a recorded range
+ * `<from> -> <to>` must start at or before the spryker-feature/* release of $lockBefore
+ * (<state>/composer.lock.before) and end at or after the one of $lock (composer.lock).
+ * A lock file without a spryker-feature/* release sets no limit.
+ *
+ * @return list<string>
+ */
+function sec_range_problems(string $label, string $from, string $to, string $lockBefore, string $lock): array
+{
+    $problems = [];
+    $installedRelease = sec_feature_release($lockBefore);
+    $targetRelease = sec_feature_release($lock);
+    if ($installedRelease !== null && version_compare($from, $installedRelease, '>')) {
+        $problems[] = "$label start after $from, but composer.lock.before has spryker-feature/* $installedRelease";
+    }
+    if ($targetRelease !== null && version_compare($to, $targetRelease, '<')) {
+        $problems[] = "$label end at $to, but composer.lock has spryker-feature/* $targetRelease";
+    }
+
+    return $problems;
+}
+
 /**
  * The methods and constants a class body declares: `m:<name>` / `c:<name>` => the declaration as
  * code tokens, without whitespace and comments, whether a method calls its parent method, and the name.
@@ -435,14 +464,7 @@ if (!in_array('--overrides', $argv, true)) {
         foreach ($bad as $entry) {
             $problems[] = "Security releases: \"$entry\" is not a release number";
         }
-        $installedRelease = sec_feature_release($stateDir . '/composer.lock.before');
-        $targetRelease = sec_feature_release($root . '/composer.lock');
-        if ($installedRelease !== null && version_compare($from, $installedRelease, '>')) {
-            $problems[] = "Security releases start after $from, but composer.lock.before has spryker-feature/* $installedRelease";
-        }
-        if ($targetRelease !== null && version_compare($to, $targetRelease, '<')) {
-            $problems[] = "Security releases end at $to, but composer.lock has spryker-feature/* $targetRelease";
-        }
+        $problems = array_merge($problems, sec_range_problems('Security releases', $from, $to, $stateDir . '/composer.lock.before', $root . '/composer.lock'));
         if ($releases !== null) {
             $listed = $releases;
             $feed = sec_feed_releases($feedFile);
@@ -450,7 +472,7 @@ if (!in_array('--overrides', $argv, true)) {
                 $problems[] = 'no security feed at ' . spryker_upgrade_rel($feedFile, $root) . ' (save https://docs.spryker.com/feed-security.xml there, or give --feed <file>)';
             } else {
                 foreach ($feed as $release) {
-                    if (version_compare($release, $from, '>') && version_compare($release, $to, '<=') && !in_array($release, $releases, true)) {
+                    if (sec_in_range($release, $from, $to) && !in_array($release, $releases, true)) {
                         $problems[] = "security release $release of the feed is after $from and up to $to, but not in the Security releases line";
                     }
                 }

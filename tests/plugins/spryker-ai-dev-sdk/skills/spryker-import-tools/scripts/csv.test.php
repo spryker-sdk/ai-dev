@@ -553,6 +553,43 @@ $arJson = json_decode((string) shell_exec("{$php} {$lib} add-row " . escapeshell
 check('CLI add-row: appends one row with the given cells', ($arJson['appendedRows'] ?? null) === 1 && csv_read($ap)['rows'][3] === ['key' => 'k4', 'translation' => 'four', 'locale' => 'de_DE']);
 $arBad = json_decode((string) shell_exec("{$php} {$lib} add-row " . escapeshellarg($ap) . ' --set nope=1 --in-place 2>/dev/null'), true);
 check('CLI add-row: unknown column is a hard error, file untouched', ($arBad['status'] ?? '') === 'error' && count(csv_read($ap)['rows']) === 4);
+// --- append / add-row add bytes at the end only; the existing bytes stay identical ---
+$crlfFile = $tmp . '/append_crlf.csv';
+$crlfOld = "\"key\",translation,locale\r\nk1,\"one, uno\",en_GB\r\n\"k2\",\"two\",en_GB\r\nk5,\"multi\nline\",en_GB\r\n";
+file_put_contents($crlfFile, $crlfOld);
+file_put_contents($tmp . '/crlf_rows.csv', "key,translation\nk2,dup\nk3,\"three, drei\"\n");
+$crlfJson = json_decode((string) shell_exec("{$php} {$lib} append " . escapeshellarg($crlfFile) . ' --from ' . escapeshellarg($tmp . '/crlf_rows.csv') . ' --dedupe-on key --in-place 2>&1'), true);
+$crlfNew = (string) file_get_contents($crlfFile);
+check('append (mixed quoting, CRLF): the old bytes are a byte-for-byte prefix of the new file', str_starts_with($crlfNew, $crlfOld));
+check('append (mixed quoting, CRLF): the new row uses CRLF and quotes only when needed', substr($crlfNew, strlen($crlfOld)) === "k3,\"three, drei\",\r\n");
+check('append: JSON reports writeMode append, CRLF and the dedupe skip', ($crlfJson['writeMode'] ?? '') === 'append' && ($crlfJson['lineEnding'] ?? '') === 'CRLF' && ($crlfJson['appendedRows'] ?? null) === 1 && ($crlfJson['skippedRows'] ?? null) === 1);
+shell_exec("{$php} {$lib} add-row " . escapeshellarg($crlfFile) . ' --set key=k4 --set locale=de_DE --in-place 2>&1');
+check('add-row (CRLF): only adds "k4,,de_DE\r\n" at the end', (string) file_get_contents($crlfFile) === $crlfNew . "k4,,de_DE\r\n");
+$noEolFile = $tmp . '/append_noeol.csv';
+file_put_contents($noEolFile, "key,name\r\nk1,one");
+shell_exec("{$php} {$lib} add-row " . escapeshellarg($noEolFile) . ' --set key=k2 --set name=two --in-place 2>&1');
+check('add-row: a missing final newline is completed with the file line ending', (string) file_get_contents($noEolFile) === "key,name\r\nk1,one\r\nk2,two\r\n");
+$quoteAllFile = $tmp . '/append_quoteall.csv';
+file_put_contents($quoteAllFile, "\"key\",\"name\"\n\"k1\",\"one\"\n");
+shell_exec("{$php} {$lib} add-row " . escapeshellarg($quoteAllFile) . ' --set key=k2 --set name=two --in-place 2>&1');
+check('add-row: a file that quotes every field gets a quoted row', (string) file_get_contents($quoteAllFile) === "\"key\",\"name\"\n\"k1\",\"one\"\n\"k2\",\"two\"\n");
+$apOutFile = $tmp . '/append_out.csv';
+shell_exec("{$php} {$lib} add-row " . escapeshellarg($quoteAllFile) . ' --set key=k3 --out ' . escapeshellarg($apOutFile) . ' 2>&1');
+check('add-row --out: the source bytes plus the new row, source untouched', (string) file_get_contents($apOutFile) === "\"key\",\"name\"\n\"k1\",\"one\"\n\"k2\",\"two\"\n\"k3\",\"\"\n" && str_ends_with((string) file_get_contents($quoteAllFile), "\"k2\",\"two\"\n"));
+
+// --- delete and the other rewriting commands: say so, keep the line ending and the quoting style ---
+$delCrlf = $tmp . '/delete_crlf.csv';
+file_put_contents($delCrlf, "sku,name\r\nA,\"x, y\"\r\nB,two\r\nC,three\r\n");
+$delCrlfJson = json_decode((string) shell_exec("{$php} {$lib} delete " . escapeshellarg($delCrlf) . ' --where sku=B --in-place 2>&1'), true);
+check('delete (CRLF): keeps CRLF on every line', (string) file_get_contents($delCrlf) === "sku,name\r\nA,\"x, y\"\r\nC,three\r\n");
+check('delete: JSON reports writeMode rewrite and the line ending', ($delCrlfJson['writeMode'] ?? '') === 'rewrite' && ($delCrlfJson['lineEnding'] ?? '') === 'CRLF' && str_contains((string) ($delCrlfJson['writeNote'] ?? ''), 'rewrote the whole file'));
+$delPrevJson = json_decode((string) shell_exec("{$php} {$lib} delete " . escapeshellarg($delCrlf) . ' --where sku=A 2>&1'), true);
+check('delete preview: no write, no writeMode', !isset($delPrevJson['writeMode']) && ($delPrevJson['matchedRows'] ?? null) === 1);
+$setQuoted = $tmp . '/set_quoteall.csv';
+file_put_contents($setQuoted, "\"sku\",\"store\"\r\n\"A\",\"DE\"\r\n\"B\",\"AT\"\r\n");
+$setQuotedJson = json_decode((string) shell_exec("{$php} {$lib} set " . escapeshellarg($setQuoted) . ' --column store --value PL --where sku=B --in-place 2>&1'), true);
+check('set (quote-all, CRLF): keeps the quoting style and CRLF', (string) file_get_contents($setQuoted) === "\"sku\",\"store\"\r\n\"A\",\"DE\"\r\n\"B\",\"PL\"\r\n" && ($setQuotedJson['writeMode'] ?? '') === 'rewrite' && ($setQuotedJson['quoting'] ?? '') === 'all');
+
 $orderJson = json_decode((string) shell_exec("{$php} {$lib} columns --plain " . escapeshellarg($ap) . ' 2>/dev/null'), true);
 check('CLI: a flag before the file names the actual problem', ($orderJson['status'] ?? '') === 'error' && str_contains(json_encode($orderJson), 'did you put a --flag before the file'));
 
@@ -600,7 +637,7 @@ $helpRun = static function (string $args) use ($php, $lib): array {
 };
 [$helpAll, $helpAllCode] = $helpRun('--help');
 check('CLI --help: exit 0, lists the commands and points to --help <command>', $helpAllCode === 0 && str_contains($helpAll, 'usage: csv.php') && str_contains($helpAll, '--help <command>'));
-check('CLI --help: prints the general rules (files before flags, atomic LF writes)', str_contains($helpAll, 'Files are positional and come before the flags') && str_contains($helpAll, 'LF-terminated'));
+check('CLI --help: prints the general rules (files before flags, the write modes)', str_contains($helpAll, 'Files are positional and come before the flags') && str_contains($helpAll, 'writeMode: rewrite'));
 [$helpFilter, $helpFilterCode] = $helpRun('--help filter');
 check('CLI --help filter: exit 0, full explanation and the worked example', $helpFilterCode === 0 && str_contains($helpFilter, 'keep matching rows') && str_contains($helpFilter, '--match prefix'));
 [$helpAfter, $helpAfterCode] = $helpRun('filter --help');

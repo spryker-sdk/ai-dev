@@ -241,8 +241,8 @@ interface) from `plugin-usage-report.json` into `deprecation-table.md`; fill the
 Running `table` again keeps the decisions, the hand-filled columns, and the decided items that left
 the report. Record each answer: `deprecations.php decide <item> apply|defer|keep --reason <text>`.
 After the changes, `deprecations.php verify` exits 0 when every item has a decision and the code
-agrees: an applied item is gone from its files (by full class name), a deferred or kept item is
-still there. A project plugin to port has no file to check; verify lists it as not checked, so check
+agrees: an applied item is gone from its files (by full class name) and has a passed or accepted
+check of its page or flow (below), a deferred or kept item is still there. A project plugin to port has no file to check; verify lists it as not checked, so check
 its class by hand. Each item of `plugin-usage-report.json` needs a decision in the table, with the
 same usedIn files as the report; a new run of `check-plugin-usage.php` with the same result passes.
 A usedIn file that is gone needs `decide <item> apply --reason <text> --removed <file>`. Exit 2: no
@@ -251,6 +251,23 @@ A usedIn file that is gone needs `decide <item> apply --reason <text> --removed 
 Present the table at gate #3. Apply what the developer chose, one item at a time, lint every touched
 file, and run the test that covers the behaviour. Items the developer deferred go into the report as
 the open deprecation list, with the table row.
+
+**An applied swap needs the check of its page or flow.** A replaced or added plugin stack runs only
+on the page or flow that has its data; order-detail expanders, for example, run only on an order
+detail page with an order. After each applied item, check that page or flow and record the result:
+
+```bash
+php $UP/deprecations.php check <item> passed --flow "<page or flow>" --evidence "<verifier or command output>"
+php $UP/deprecations.php check <item> blocked --flow "<page or flow>" --reason "<no data, no user, page not reachable>" --evidence "<output>"
+```
+
+`verify` exits 1 for an applied item without a check. A blocked check makes the item
+applied-unverified: `verify` lists its `- not-proven:` line and exits 1 until the developer decides.
+Ask: accept it unverified, revert the swap, or give the data and check again. Record accept with
+`deprecations.php accept <item> --reason "<the developer's reason>"`. A new decision for the item
+drops its check and accept. Section 12 of the report lists each applied-unverified item as
+`- not-proven: <short class name> — <reason>`; `check-upgrade-report.php developer` requires the line
+and refuses a report that calls the item verified.
 
 ## Lane 4 — Config constants and transfer definitions
 

@@ -58,6 +58,10 @@ run_script('deprecations.php', ['decide', 'Spryker\\Zed\\X\\OldPlugin', 'apply',
 [$code, $out] = run_script('deprecations.php', ['verify'], $dir);
 check('verify: applied but still wired fails', $code === 1 && str_contains($out, 'still in'));
 put($dir . '/src/Pyz/Zed/A/ADependencyProvider.php', "<?php\nuse Spryker\\Zed\\X\\NewPlugin;\n");
+[$code, $out] = run_script('deprecations.php', ['verify'], $dir);
+check('verify: applied and swapped without a check of the page or flow fails', $code === 1 && str_contains($out, 'no check of the page or flow'));
+$checkArgs = ['--flow', 'storefront order detail', '--evidence', 'verifier: PASS'];
+run_script('deprecations.php', array_merge(['check', 'Spryker\\Zed\\X\\OldPlugin', 'passed'], $checkArgs), $dir);
 [$code] = run_script('deprecations.php', ['verify'], $dir);
 check('verify: applied and swapped passes', $code === 0);
 
@@ -88,6 +92,8 @@ run_script('deprecations.php', ['table'], $dir);
 check('decide: a blank reason is refused', $code === 2);
 run_script('deprecations.php', ['decide', $old, 'apply', '--reason', 'x'], $dir);
 run_script('deprecations.php', ['decide', 'Pyz\\Zed\\A\\MyPlugin', 'apply', '--reason', 'x'], $dir);
+run_script('deprecations.php', array_merge(['check', $old, 'passed'], $checkArgs), $dir);
+run_script('deprecations.php', array_merge(['check', 'Pyz\\Zed\\A\\MyPlugin', 'passed'], $checkArgs), $dir);
 foreach ([
     'same short name, other namespace' => "<?php\nuse Spryker\\Zed\\Y\\Communication\\Plugin\\FooPlugin;\n",
     'V2 name' => "<?php\nuse Spryker\\Zed\\X\\Communication\\Plugin\\FooPluginV2;\n",
@@ -113,6 +119,7 @@ foreach (['not JSON' => "garbage\n", 'empty object' => '{}', 'items not a map' =
 run_script('deprecations.php', ['table'], $dir);
 run_script('deprecations.php', ['decide', $old, 'apply', '--reason', 'x'], $dir);
 run_script('deprecations.php', ['decide', 'Pyz\\Zed\\A\\MyPlugin', 'apply', '--reason', 'x'], $dir);
+run_script('deprecations.php', array_merge(['check', 'Pyz\\Zed\\A\\MyPlugin', 'passed'], $checkArgs), $dir);
 foreach ([
     'group use' => "<?php\nuse Spryker\\Zed\\X\\Communication\\Plugin\\{FooPlugin, BarPlugin};\nclass P { function f() { return [new FooPlugin()]; } }\n",
     'group use with alias' => "<?php\nuse Spryker\\Zed\\X\\Communication\\Plugin\\{FooPlugin as Old};\n",
@@ -158,6 +165,7 @@ run_script('deprecations.php', ['table'], $dir);
 [$code] = run_script('deprecations.php', ['verify'], $dir);
 check('verify: a current table with every item decided passes', $code === 0);
 run_script('deprecations.php', ['decide', $old, 'apply', '--reason', 'x'], $dir);
+run_script('deprecations.php', array_merge(['check', $old, 'passed'], $checkArgs), $dir);
 put($dir . '/src/Pyz/Zed/A/ADependencyProvider.php', "<?php\nuse Spryker\\Zed\\Y\\BarPlugin;\n");
 put($state . '/plugin-usage-report.json', json_encode(['deprecated' => []]));
 run_script('deprecations.php', ['table'], $dir);
@@ -186,5 +194,46 @@ run_script('deprecations.php', ['decide', $old, 'apply', '--reason', 'x'], $dir)
 touch($state . '/deprecations.json', time() + 360);
 [$code] = run_script('deprecations.php', ['verify'], $dir);
 check('verify: the old class named in a string is still a use', $code === 1);
+
+// --- an applied swap whose page or flow check was blocked ---
+$dir = project();
+$state = $dir . '/.spryker-upgrade/state';
+$old = 'Spryker\\Zed\\Sales\\Communication\\Plugin\\OldOrderExpanderPlugin';
+put($dir . '/src/Pyz/Zed/Sales/SalesDependencyProvider.php', "<?php\nuse Spryker\\Zed\\Sales\\Communication\\Plugin\\NewOrderExpanderPlugin;\n");
+put($state . '/plugin-usage-report.json', json_encode(['deprecated' => [['plugin' => $old, 'note' => 'Use \\Spryker\\Zed\\Sales\\Communication\\Plugin\\NewOrderExpanderPlugin instead.', 'usedIn' => ['src/Pyz/Zed/Sales/SalesDependencyProvider.php']]]]));
+run_script('deprecations.php', ['table'], $dir);
+run_script('deprecations.php', ['decide', $old, 'defer', '--reason', 'x'], $dir);
+[$code] = run_script('deprecations.php', ['check', $old, 'passed', '--flow', 'order detail', '--evidence', 'e'], $dir);
+check('check: an item that is not applied is refused', $code === 2);
+run_script('deprecations.php', ['decide', $old, 'apply', '--reason', 'x'], $dir);
+[$noReason] = run_script('deprecations.php', ['check', $old, 'blocked', '--flow', 'storefront order detail', '--evidence', 'verifier: BLOCKED'], $dir);
+[$passedReason] = run_script('deprecations.php', ['check', $old, 'passed', '--flow', 'storefront order detail', '--evidence', 'e', '--reason', 'r'], $dir);
+[$noFlow] = run_script('deprecations.php', ['check', $old, 'passed', '--evidence', 'e'], $dir);
+check('check: blocked needs --reason, passed takes none, both need --flow', $noReason === 2 && $passedReason === 2 && $noFlow === 2);
+[$code] = run_script('deprecations.php', ['check', $old, 'blocked', '--flow', 'storefront order detail', '--evidence', 'verifier: BLOCKED, order list empty', '--reason', 'no order in the database'], $dir);
+[$verify, $out] = run_script('deprecations.php', ['verify'], $dir);
+check('verify: an applied swap with a blocked check is applied-unverified, listed as not proven -> exit 1', $code === 0 && $verify === 1
+    && str_contains($out, 'OldOrderExpanderPlugin is applied-unverified (plugin stack swapped')
+    && str_contains((string)file_get_contents($state . '/deprecations-verify.txt'), 'is applied-unverified (plugin stack swapped, storefront order detail not checked: no order in the database): the developer decides')
+    && str_contains($out, '- not-proven: OldOrderExpanderPlugin — plugin stack swapped, storefront order detail not checked: no order in the database'));
+[$acceptNoReason] = run_script('deprecations.php', ['accept', $old], $dir);
+check('accept: needs the developer reason', $acceptNoReason === 2);
+[$accept] = run_script('deprecations.php', ['accept', $old, '--reason', 'developer: checks it on staging'], $dir);
+[$verify, $out] = run_script('deprecations.php', ['verify'], $dir);
+check('verify: an accepted applied-unverified swap passes and stays listed as not proven', $accept === 0 && $verify === 0 && str_contains($out, '- not-proven: OldOrderExpanderPlugin') && str_contains($out, '(accepted: developer: checks it on staging)'));
+run_script('deprecations.php', ['table'], $dir);
+$data = json_decode((string)file_get_contents($state . '/deprecations.json'), true);
+check('table again: the check and the accept stay', ($data['items'][$old]['check']['result'] ?? '') === 'blocked' && ($data['items'][$old]['accepted'] ?? '') !== '');
+run_script('deprecations.php', ['check', $old, 'passed', '--flow', 'storefront order detail', '--evidence', 'order seeded; verifier: PASS'], $dir);
+[$acceptPassed] = run_script('deprecations.php', ['accept', $old, '--reason', 'r'], $dir);
+[$verify, $out] = run_script('deprecations.php', ['verify'], $dir);
+check('check passed later: verify passes without a not-proven line; accept is refused', $verify === 0 && !str_contains($out, 'not-proven') && $acceptPassed === 2);
+run_script('deprecations.php', ['decide', $old, 'keep', '--reason', 'x'], $dir);
+run_script('deprecations.php', ['decide', $old, 'apply', '--reason', 'x'], $dir);
+[$verify, $out] = run_script('deprecations.php', ['verify'], $dir);
+check('decide: a new decision drops the check', $verify === 1 && str_contains($out, 'no check of the page or flow'));
+put($state . '/deprecations.json', json_encode(['items' => [$old => ['usedIn' => [], 'decision' => 'apply', 'check' => 'passed']]]));
+[$verify, $out] = run_script('deprecations.php', ['verify'], $dir);
+check("verify: a check that is not {result: passed|blocked} is exit 2 without a PHP error", $verify === 2 && !str_contains($out, 'Fatal') && !str_contains($out, 'Warning'));
 
 exit($failures === 0 ? 0 : 1);

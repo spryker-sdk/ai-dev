@@ -246,7 +246,9 @@ record what could not be reached and why.
 page or flow has data, for example order-detail expanders need an order. A page that renders with no
 such data proves nothing about the stack. Tell the developer. In section 12 of the report write
 `- not-proven: <plugin stack> — <the data that is missing>`, and never call that stack verified
-elsewhere in the report. If the environment cannot boot, say which of these checks
+elsewhere in the report. Record the check of an applied deprecation swap with `deprecations.php check
+<item> passed|blocked`, and a blocked check of a performance fix as `applied-unverified`
+([performance.md](performance.md)): `check-upgrade-report.php` then requires the not-proven line for each. If the environment cannot boot, say which of these checks
 that costs rather than omitting the section.
 
 ## Phase 7 — what the report contains
@@ -299,7 +301,8 @@ with a reason after the dash:
 - `- not-run: <id> — <reason>`: exactly the ids `check-upgrade-report.php unproven` prints. A
   missing, extra or unknown id is a problem. A final test run that aborted counts as not run.
 - `- not-proven: <subject> — <reason>`: each suite without signal in the test baseline (required),
-  and each plugin stack that no data exercised. A not-proven subject that a line outside section 12
+  each plugin stack that no data exercised, each `applied-unverified` performance fix (required) and
+  each applied deprecation swap with a blocked check (required). A not-proven subject that a line outside section 12
   calls verified is a problem.
 - `- open: phpstan — <reason>`: required when the last PHPStan run after the upgrade has more
   errors than the Phase 0 baseline, or no complete result.

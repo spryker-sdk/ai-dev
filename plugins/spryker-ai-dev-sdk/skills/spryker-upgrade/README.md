@@ -3,14 +3,14 @@
 Deterministic detectors for the *silent* failure modes of a Spryker module upgrade on a project
 with heavy `src/Pyz` customization. Orchestrated by the `spryker-upgrade` skill — invoke it with
 its slash command (`/spryker-upgrade`, or `/spryker-ai-dev-sdk:spryker-upgrade` on a plugin
-install); `SKILL.md` sits next to this file. The full **123-row coverage matrix** — including the
+install); `SKILL.md` sits next to this file. The full **128-row coverage matrix** — including the
 process-level modes these scripts cannot cover (Propel schema merges, glossary keys, behavioural
 changes) — is in [references/coverage-matrix.md](references/coverage-matrix.md). Every script is a
 standalone CLI, usable in CI.
 
 All scripts run on host PHP (reflection or static parsing only, no Spryker bootstrap) and keep their
 snapshots and reports in `.spryker-upgrade/state/` inside the project, created self-gitignoring on
-first use. Three exceptions: `backoffice-smoke.php` needs the booted Back Office,
+first use. Three exceptions: `backoffice-smoke.php` and `api-smoke.php` need the booted Back Office and Glue applications,
 `storage-search-counts.php` runs inside the cli container from a copy in the state directory, and
 `coverage-gaps/coverage-gaps.php` runs inside the cli container from a copy in `.spryker-upgrade/`.
 
@@ -36,6 +36,7 @@ SPRYKER_UPGRADE_STATE_DIR=/path/to/state     # move baselines/reports (e.g. a CI
 | `run-tools.php` | 0, 1.2, 3, 5, 5.5 | what did PHPStan, the sniffer, the evaluator and the test suite report, with the invocation Phase 0 pinned? |
 | `compare-tool-runs.php` | 1.2, 3, 5, 5.5 | which PHPStan errors, sniffer violations, evaluator findings and failing tests are new against the baselines? |
 | `backoffice-smoke.php` | 0 (`--baseline`), 4.9, 6.5 | does every Back Office navigation page and table data endpoint still answer? |
+| `api-smoke.php` | 0 (`--baseline`), 4.9 or 5, 6.5 | does every GET route of the Glue applications answer with the same status code and top-level keys as in Phase 0? |
 | `check-platform-alignment.php` | 0, 1.2 | will a lock resolved on this host install on the project's image, and does `vendor/` match `composer.lock`? |
 | `coverage-gaps/coverage-gaps.php` | 0.5 | which classes that extend core have methods no test reaches, and through which entry point is each tested? |
 | `check-vendor-class-replacement.php` | 0 | does the project declare classes in a vendor's namespace? |
@@ -94,6 +95,7 @@ cp composer.lock .spryker-upgrade/state/composer.lock.before
 php $UP/run-tools.php baseline phpstan sniffer evaluator
 php $UP/run-tools.php baseline codecept-build tests --tests-args=--no-exit
 php $UP/backoffice-smoke.php --url <zed base url> --baseline
+php $UP/api-smoke.php --baseline --user glue=<customer> --user glue-backend=<user>   # route list first: references/api-smoke.md
 cp $UP/storage-search-counts.php .spryker-upgrade/state/   # queues drained first
 docker/sdk cli php .spryker-upgrade/state/storage-search-counts.php --snapshot before
 php $UP/check-baselines.php                    # gate: Phase 1 starts only when this exits 0
@@ -113,6 +115,9 @@ php $UP/check-added-comments.php              # end of every lane, and Phase 7
 
 # Phase 4.9 / 6.5: the whole Back Office against the baseline
 php $UP/backoffice-smoke.php --url <zed base url>
+
+# Phase 4.9 or 5, and 6.5: every Glue GET route against the baseline (route list generated again first)
+php $UP/api-smoke.php --user glue=<customer> --user glue-backend=<user>
 
 # Phase 4.9 / 5.5: same data imported and published, queues drained
 docker/sdk cli php .spryker-upgrade/state/storage-search-counts.php --snapshot after
@@ -293,6 +298,28 @@ before it is called damage. A table endpoint that is not in the baseline and ans
 failure: a new table often needs a route parameter that the page script adds. The report lists it in
 `newTableEndpointsNotFound`, and the summary prints it in a NOTE line to check in the browser.
 
+## api-smoke.php — every GET route of the Glue applications
+
+```bash
+php $UP/api-smoke.php [--app glue,glue-backend] [--user <app>=<user>]... [--spec <app>=<file>]... \
+  [--deploy-file deploy.dev.yml] [--region <region or store>] [--baseline [--force]] [--max 300] [--timeout 30] [--insecure]
+```
+
+Calls each GET route of the Glue applications that the deploy file names (`glue`, `glue-storefront`,
+`glue-backend`) without credentials and, with `--user`, with a token from the `spryker-runtime` login.
+It records the status code and the top-level response keys of each call. `--baseline` writes
+`api-smoke-baseline.json` (Phase 0); without it the script writes `api-smoke-report.json` and compares.
+The route list is the union of the GET paths of the OpenAPI documents of each application: the
+generated `src/Generated/<Glue|GlueStorefront|GlueBackend>/Specification/*.schema.yml` and the API
+Platform export `.spryker-upgrade/state/openapi-<app>.json`. A path with one parameter takes the
+first id of its collection route; other paths with parameters are skipped and named. Findings: a new
+5xx, a changed status code, changed top-level keys, no answer. A route that answers 200 without
+credentials is a NOTE. GET only; only hosts of the deploy file; no redirects. Exit 0 no new finding,
+1 a new finding, 2 usage, no route list, failed login, no answer, or an existing baseline without
+`--force`; exit 2 writes no report and no baseline. The commands that generate the route list and
+the limits are in [references/api-smoke.md](references/api-smoke.md). Tests:
+`php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/api-smoke.test.php`.
+
 ## check-constant-overrides.php — project constants that override core constants
 
 Spryker classes read their settings through `static::CONSTANT`, so a project class that redeclares a
@@ -380,11 +407,11 @@ php $UP/check-performance.php [--before-lock <composer.lock of Phase 0>]
 php $UP/check-performance.php --scan-code
 php $UP/check-performance.php --init [--docs <spryker-docs copy>]
 php $UP/check-performance.php --set <slug>-<n> --status <status> [--title <t>] [--detected <t>] [--size S|M|L]
-    [--touches <a,b>] [--gain <t>] [--files <a,b>] [--reason <t>] [--evidence <t>]
+    [--touches <a,b>] [--gain <t>] [--files <a,b>] [--checked <page or flow>] [--reason <t>] [--evidence <t>]
 php $UP/check-performance.php --no-fix <slug> --reason <t> --evidence <t>
 php $UP/check-performance.php --import <file.json>
 php $UP/check-performance.php --decisions
-php $UP/check-performance.php --decide <slug>-<n> --decision apply|defer|skip [--reason <t>]
+php $UP/check-performance.php --decide <slug>-<n> --decision apply|defer|skip|accept [--reason <t>]
 php $UP/check-performance.php --backlog
 php $UP/check-performance.php --unreachable --evidence <t>
 php $UP/check-performance.php --verify
@@ -407,10 +434,13 @@ recorded page and fix and adds pages that appeared. Exit 2 when the copy has no 
 `--detected` (what the project has); every status except `not-applicable` also needs `--size` (`S` a
 config value or flag, `M` a package update or a change in a few files, `L` a code refactor, a schema
 change or many files), `--touches` (the files the fix would change) and `--gain` (the expected gain
-the page names); `pending` is allowed until it is applied; `applied` needs files and evidence;
-`not-applicable`, `not-applied` and `reverted` need a reason and evidence. Title, detected, size,
-touches and gain are kept when a later `--set` does not give them. An `M` or `L` fix is recorded
-`applied` or `reverted` only after the developer's `apply` decision. `--no-fix`
+the page names); `pending` is allowed until it is applied; `applied` needs files, `--checked` (the
+page or flow whose check ran and passed) and evidence; `applied-unverified` (the check of that page
+or flow was blocked: no data, no user, the page not reachable) needs files, `--checked`, a reason and
+evidence; `not-applicable`, `not-applied` and `reverted` need a reason and evidence. Title, detected,
+size, touches and gain are kept when a later `--set` does not give them. An `M` or `L` fix is
+recorded `applied`, `applied-unverified` or `reverted` only after the developer's `apply` decision.
+`--no-fix`
 records a page without a fix (reason and evidence), rejected on a page with fixes or on a page the
 repository has but the copy lacks. `--import` takes a JSON object keyed by fix ID or page slug. An
 incomplete entry is rejected and nothing is written (exit 2). The writing modes lock the status file,
@@ -418,18 +448,24 @@ so parallel sub-agents can record. `--unreachable` records that the docs could n
 page without fixes becomes `not-checked` with the reason "docs unreachable".
 
 `--decisions` lists the `pending` `M` and `L` fixes without a decision, each with its size, files and
-expected gain: the content of the one structured question. `--decide <ID> --decision apply|defer|skip`
-records the developer's answer: `apply` keeps the fix `pending` for the apply-verify-revert procedure,
-`defer` sets `deferred` and `skip` sets `skipped`, both with `--reason`. `deferred` and `skipped` are
-recorded only this way; `--set` and `--import` reject them and any decision. `--decide` rejects an `S`
-fix, a fix without a size, and a fix that is not `pending`, `deferred` or `skipped` (exit 2).
+expected gain: the content of the one structured question. It also lists the `applied-unverified`
+fixes without the developer's accept, with the page or flow and the reason. `--decide <ID> --decision
+apply|defer|skip` records the developer's answer: `apply` keeps the fix `pending` for the
+apply-verify-revert procedure, `defer` sets `deferred` and `skip` sets `skipped`, both with `--reason`.
+`deferred` and `skipped` are recorded only this way; `--set` and `--import` reject them, any decision
+and an `accepted`. These three decisions reject an `S` fix, a fix without a size, and a fix that is
+not `pending`, `deferred` or `skipped` (exit 2). `--decision accept --reason <t>` records that the
+developer keeps an `applied-unverified` fix of any size without the check; it rejects any other
+status and a blank reason (exit 2). A later `--set` drops the accept.
 `--backlog` prints the `deferred` fixes as rows of the report's Performance backlog table (ID, fix,
 size, files, expected gain, reason). Both exit 0.
 
 `--verify` exits 0 when every page has fixes or a `no-fix` / `not-checked` reason, every fix a
-final, complete status, every applicable fix a size, and every `M` and `L` fix the developer's
-decision (with `NOT RUN` when the docs were unreachable), 1 otherwise or without a status file, and
-lists what is open; Phase 7 does not start before it exits 0.
+final, complete status, every applicable fix a size, every `M` and `L` fix the developer's
+decision, and every `applied-unverified` fix the developer's accept (with `NOT RUN` when the docs
+were unreachable), 1 otherwise or without a status file, and lists what is open; Phase 7 does not
+start before it exits 0. It prints each `applied-unverified` fix with its `- not-proven:` line for
+section 12 of the report; `check-upgrade-report.php developer` requires that line.
 
 `--scan-code` writes `performance-code-scan.json`: code-pattern candidates by pattern name in the
 project's `src/<Ns>` PHP files — Propel queries, entity saves, Facade calls, storage reads and HTTP

@@ -92,10 +92,9 @@ report files. The findings of `check-platform-alignment.php`, `check-vendor-clas
 those steps.
 
 **Coverage matrix.** Every known failure mode, what detects it and which phase resolves it is in
-[references/coverage-matrix.md](references/coverage-matrix.md). Read it when something turns up that
-you cannot place, and before the Phase 7 report; a new failure mode gets a row and a check.
-When something turns up, read the section for its area (the headings name the area and the rows); a
-`matrix #N` reference names the row. Before the Phase 7 report, read all sections.
+[references/coverage-matrix.md](references/coverage-matrix.md). When something turns up that you cannot
+place, read the section for its area (the headings name the area and the rows); a `matrix #N`
+reference names the row. Before the Phase 7 report, read all sections; a new failure mode gets a row and a check.
 
 ## Phase 0 — Preflight and baselines (abort on failure)
 
@@ -138,13 +137,13 @@ When something turns up, read the section for its area (the headings name the ar
    before the upgrade" list from that file; a suite that cannot run is named with the reason, never
    counted as passing.
 8. **Back Office crawl baseline** — every navigation page and every table data endpoint; `--baseline`
-   writes `backoffice-smoke-baseline.json`. Exit 1 lists pages already failing (record them); exit 2
-   is a failed login or an unreachable or wrong URL, and no baseline was written:
+   writes `backoffice-smoke-baseline.json`; record the pages exit 1 lists (exit codes, credentials:
+   [references/verification.md](references/verification.md) § The crawl):
    ```bash
    SPRYKER_BACKOFFICE_USER=<user> SPRYKER_BACKOFFICE_PASSWORD=<password> php $UP/backoffice-smoke.php --url <zed base url> --baseline
    ```
-   The credentials come from the environment (exported by the developer, or the repository-seeded
-   demo account `spryker-runtime` documents); never write them into a file.
+   **Glue API baseline:** generate the route list, then `php $UP/api-smoke.php --baseline --user
+   <app>=<user>…` ([references/api-smoke.md](references/api-smoke.md)); exit 2 writes nothing.
 9. **Gate the baselines:** `php $UP/check-baselines.php` exits 0 before Phase 1 starts. It names each
    baseline file above that is missing or holds no result of its tool: re-run that command.
    `--no-backoffice` (`--no-data`) only when the environment cannot boot (with data); the report then says the crawl (publish check) never ran.
@@ -304,7 +303,7 @@ section of [references/lanes.md](references/lanes.md) when you enter it.
 
 ### Lane 3 — Plugin stacks and deprecations (developer gate #3)
 
-Read [references/lanes.md](references/lanes.md) § Lane 3 on entry: gate #3 rules at its top; `deprecations.php table|decide|verify` records the decisions.
+Read [references/lanes.md](references/lanes.md) § Lane 3 on entry: gate #3 rules at its top; `deprecations.php table|decide|check|accept|verify` records the decisions and the checks.
 
 ### Lane 5 — A dependency with no compatible release (developer decision)
 
@@ -319,7 +318,8 @@ Boot the upgraded code as in [references/environment.md](references/environment.
 (`docker/sdk boot deploy.dev.yml`, then `docker/sdk up -t --build --assets --data`), with the Docker SDK
 on the Phase 1.2 version and the same topology as the Phase 0 baseline. As soon as the stack is up,
 run the Back Office crawl (Phase 6.5 command): a vendor-to-vendor conflict breaks many pages at once,
-and this is the cheapest point to find it. "Could not boot" is only acceptable
+and this is the cheapest point to find it. Then a new route list and `php $UP/api-smoke.php`
+with the Phase 0 `--user` options (exit 1: a new 5xx, status or keys). "Could not boot" is only acceptable
 after `check-tooling-alignment.php --docker-checkout` and `docker info` have been shown; then record which checks it costs.
 **Publish check:** re-run the Phase 0 counts command with `--snapshot after`, then `--compare before after`.
 `--snapshot` exits 1 (`REFUSED`) while a queue holds messages (a `*.error` queue only gets a NOTE; never purge a queue),
@@ -382,10 +382,9 @@ Skip this phase when the project has no Yves storefront. Otherwise read [referen
 `$YI` is `<skill-dir>/../yves-twig-integration/scripts/` (the sibling skill shipped in the same plugin),
 substituted inline like `$UP`; it writes to `<project>/.ai-dev/yves-integration/`.
 
-For the handover report, also list what Spryker released after the starting release, up to the target,
-that the project could adopt — from the release notes (`spryker-docs-research`), not only the lock
-diff. Per feature: what it does, what it requires, its third-party costs, and whether it installs with
-little change to project code, needs an outside service, or changes project code.
+For the handover report, read the release notes of every release after the starting release, up to
+the target (`spryker-docs-research`), and list the features the project could adopt:
+[references/handover-report.md](references/handover-report.md) § 6. `check-upgrade-report.php handover` checks the release list.
 
 ## Phase 6.2 — Performance fixes
 

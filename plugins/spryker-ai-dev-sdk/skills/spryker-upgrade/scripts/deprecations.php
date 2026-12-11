@@ -6,8 +6,14 @@
  * Usage:
  *   php $UP/deprecations.php table                                    rows from plugin-usage-report.json -> deprecations.json, deprecation-table.md
  *   php $UP/deprecations.php decide <item> apply|defer|keep --reason <text>
+ *   php $UP/deprecations.php check <item> passed|blocked --flow <page or flow> --evidence <text> [--reason <text>]
+ *   php $UP/deprecations.php accept <item> --reason <text>
  *   php $UP/deprecations.php verify                                   each decision against the code
  *
+ * check: the result of the check of the page or flow that exercises the stack of an applied item.
+ * blocked (no data, no user, the page not reachable) needs --reason; the item is then
+ * applied-unverified. accept records the developer's decision to keep an applied-unverified swap.
+ * A new decision for an item drops its check and accept.
  * table: the replacement is the first class name of the `@deprecated` note. Flags per row:
  * "registered" (the replacement is already named in a file of the old item), "shared" (another
  * item names the same replacement), "interface" (the vendor files of both classes list different
@@ -20,6 +26,8 @@
  * it. Each item of plugin-usage-report.json must be in the table with the same usedIn files; the
  * content counts, not the file time, so a new run of check-plugin-usage.php with the same result
  * passes. An item without `usedIn` files (a project plugin to port) is listed as not checked.
+ * An applied item also needs its check: none recorded is a problem; blocked is listed as
+ * applied-unverified (not proven) and is a problem until the developer accepts it.
  * A class name in a string (`"Spryker\\...\\FooPlugin"`) counts as a use.
  * table refuses a report without either key or with an entry that lacks a field; decide refuses a
  * blank reason; verify without deprecations.json is exit 2.
@@ -32,6 +40,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 
 const DEP_FILE = 'deprecations.json';
+const DEP_CHECK_RESULTS = ['passed', 'blocked'];
 
 function dep_short(string $fqcn): string
 {
@@ -61,7 +70,8 @@ function dep_load(string $stateDir, bool $rebuild = false): array
     $valid = is_array($data) && is_array($data['items'] ?? null);
     foreach ($valid ? $data['items'] : [] as $name => $item) {
         if (!is_string($name) || !is_array($item) || !is_array($item['usedIn'] ?? null)
-            || !(($item['decision'] ?? null) === null || in_array($item['decision'], ['apply', 'defer', 'keep'], true))) {
+            || !(($item['decision'] ?? null) === null || in_array($item['decision'], ['apply', 'defer', 'keep'], true))
+            || !(($item['check'] ?? null) === null || (is_array($item['check']) && in_array($item['check']['result'] ?? null, DEP_CHECK_RESULTS, true)))) {
             $valid = false;
             break;
         }
@@ -130,13 +140,41 @@ function dep_text(string $root, string $file): string
     return is_file($root . '/' . $file) ? (string)file_get_contents($root . '/' . $file) : '';
 }
 
+/** The trimmed value after an option, or '' when the option is not given. */
+function dep_option(array $argv, string $name): string
+{
+    $at = array_search($name, $argv, true);
+
+    return $at === false ? '' : trim((string)($argv[$at + 1] ?? ''));
+}
+
+/**
+ * The applied items whose page or flow check was blocked: item => the reason for the report's
+ * `- not-proven:` line.
+ *
+ * @return array<string, string>
+ */
+function dep_unverified(array $data): array
+{
+    $unverified = [];
+    foreach ((array)($data['items'] ?? []) as $name => $item) {
+        $check = is_array($item) ? ($item['check'] ?? null) : null;
+        if (($item['decision'] ?? null) === 'apply' && is_array($check) && ($check['result'] ?? null) === 'blocked') {
+            $unverified[(string)$name] = 'plugin stack swapped, ' . ($check['flow'] ?? '') . ' not checked: ' . ($check['reason'] ?? '');
+        }
+    }
+
+    return $unverified;
+}
+
 if (!(PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__)) {
     return;
 }
 
 $mode = $argv[1] ?? '';
-if ($mode === '--help' || $mode === '-h' || !in_array($mode, ['table', 'decide', 'verify'], true)) {
-    fwrite($mode === '--help' ? STDOUT : STDERR, "Usage: deprecations.php table | decide <item> apply|defer|keep --reason <text> | verify\n");
+if ($mode === '--help' || $mode === '-h' || !in_array($mode, ['table', 'decide', 'check', 'accept', 'verify'], true)) {
+    fwrite($mode === '--help' ? STDOUT : STDERR, "Usage: deprecations.php table | decide <item> apply|defer|keep --reason <text>\n"
+        . "       | check <item> passed|blocked --flow <page or flow> --evidence <text> [--reason <text>] | accept <item> --reason <text> | verify\n");
     exit($mode === '--help' ? 0 : 2);
 }
 $root = spryker_upgrade_project_root();
@@ -200,7 +238,12 @@ if ($mode === 'table') {
         $item['flags'] = $flags;
         $item['decision'] = $data['items'][$name]['decision'] ?? null;
         $item['reason'] = $data['items'][$name]['reason'] ?? null;
-        $hand = array_map(static fn (string $cell): string => $cell === '' ? '' : ' ' . dep_cell($cell), $handFilled[$name] ?? ['', '', '']);
+        foreach (['check', 'accepted'] as $kept) {
+            if (isset($data['items'][$name][$kept])) {
+                $item[$kept] = $data['items'][$name][$kept];
+            }
+        }
+        $hand =array_map(static fn (string $cell): string => $cell === '' ? '' : ' ' . dep_cell($cell), $handFilled[$name] ?? ['', '', '']);
         $lines[] = '| `' . $name . '` | ' . implode(', ', $item['usedIn']) . ' | ' . ($item['replacement'] !== '' ? '`' . $item['replacement'] . '`' : 'none named')
             . ' | ' . implode(', ', $flags) . ' |' . implode(' |', $hand) . ' |';
     }
@@ -225,6 +268,9 @@ if ($mode === 'decide') {
         fwrite(STDERR, "Usage: deprecations.php decide <item from the table> apply|defer|keep --reason <text> [--removed <usedIn file>,...] (--removed only with apply, for files of the item)\n");
         exit(2);
     }
+    if (($data['items'][$item]['decision'] ?? null) !== $decision) {
+        unset($data['items'][$item]['check'], $data['items'][$item]['accepted']);
+    }
     $data['items'][$item]['decision'] = $decision;
     $data['items'][$item]['reason'] = $reason;
     if ($removed !== []) {
@@ -234,6 +280,34 @@ if ($mode === 'decide') {
     }
     dep_save($stateDir, $data);
     echo "Recorded: $item $decision\n";
+    exit(0);
+}
+
+if ($mode === 'check' || $mode === 'accept') {
+    $item = $argv[2] ?? '';
+    $decision = $data['items'][$item]['decision'] ?? null;
+    $reason = dep_option($argv, '--reason');
+    if ($mode === 'accept') {
+        if (!isset(dep_unverified($data)[$item]) || $reason === '') {
+            fwrite(STDERR, "Usage: deprecations.php accept <item> --reason <the developer's reason> (for an applied item whose check is blocked)\n");
+            exit(2);
+        }
+        $data['items'][$item]['accepted'] = $reason;
+        dep_save($stateDir, $data);
+        echo "Recorded: $item applied-unverified, accepted\n";
+        exit(0);
+    }
+    $result = $argv[3] ?? '';
+    $flow = dep_option($argv, '--flow');
+    $evidence = dep_option($argv, '--evidence');
+    if ($decision !== 'apply' || !in_array($result, DEP_CHECK_RESULTS, true) || $flow === '' || $evidence === '' || ($result === 'blocked') !== ($reason !== '')) {
+        fwrite(STDERR, "Usage: deprecations.php check <applied item> passed|blocked --flow <page or flow that exercises the stack> --evidence <text> [--reason <why the check was blocked>] (--reason only with blocked)\n");
+        exit(2);
+    }
+    $data['items'][$item]['check'] = ['result' => $result, 'flow' => $flow, 'reason' => $reason, 'evidence' => $evidence];
+    unset($data['items'][$item]['accepted']);
+    dep_save($stateDir, $data);
+    echo "Recorded: $item check $result\n";
     exit(0);
 }
 
@@ -265,9 +339,15 @@ foreach ((array)($report['deprecated'] ?? []) as $d) {
         $problems[] = "$name: the usedIn files in plugin-usage-report.json differ from the table: run deprecations.php table again (decisions and hand-filled columns stay)";
     }
 }
+$unverified = dep_unverified($data);
 foreach ($data['items'] as $name => $item) {
     $text = array_map(static fn (string $f): string => dep_text($root, (string)$f), $item['usedIn']);
     $wired = $item['usedIn'] !== [] && dep_names_class($text, $name);
+    if (($item['decision'] ?? null) === 'apply' && !isset($item['check'])) {
+        $problems[] = "$name is applied, but no check of the page or flow that exercises the stack is recorded: deprecations.php check $name passed|blocked --flow <page or flow> --evidence <text>";
+    } elseif (isset($unverified[$name]) && trim((string)($item['accepted'] ?? '')) === '') {
+        $problems[] = "$name is applied-unverified ({$unverified[$name]}): the developer decides: deprecations.php accept $name --reason <text>, or revert the swap";
+    }
     if (($item['decision'] ?? null) !== null && $item['usedIn'] === []) {
         $notChecked[] = $name;
         continue;
@@ -294,5 +374,12 @@ foreach ($data['items'] as $name => $item) {
 }
 foreach ($notChecked as $name) {
     echo "Not checked against the code (no usedIn file; a project plugin to port): $name\n";
+}
+if ($unverified !== []) {
+    echo "Applied without a passed check (the report lists each in section 12 as not proven):\n";
+}
+foreach ($unverified as $name => $reason) {
+    $accepted = trim((string)($data['items'][$name]['accepted'] ?? ''));
+    echo '  - not-proven: ' . dep_short($name) . " — $reason" . ($accepted === '' ? '' : " (accepted: $accepted)") . "\n";
 }
 exit(spryker_upgrade_verdict('Deprecation decisions', $problems, $stateDir . '/deprecations-verify.txt', $root, count($data['items'])));
