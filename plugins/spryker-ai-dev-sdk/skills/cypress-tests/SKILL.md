@@ -128,8 +128,10 @@ item yourself — don't report a test as complete without having run these:
   passes the first time is holding state it should be creating). `cypress run` retries a failing
   test twice (`retries.runMode: 2`), so check the report for a test that passed on attempt 2 or 3:
   it's reported green but is really flake, and it will eventually fail CI.
-- [ ] **Lint and formatting clean** — `npm run code:check`, or `npm run code:fix` then re-check.
-  These gate the E2E job, so a formatting slip costs a whole CI cycle.
+- [ ] **Lint and formatting clean** — `npm run lint:check && npm run prettier:check`. After
+  `npm run code:fix`, run both checks again. Do not gate on `code:check`: it is
+  `eslint . ; prettier . --check`, so it returns the prettier exit code and hides an ESLint
+  failure. These checks gate the E2E job, so a formatting slip costs a whole CI cycle.
 - [ ] **No selectors in the spec** — no `cy.get()`/`cy.visit()` in a `.cy.ts` file; no
   positional CSS, generated class hashes, or XPath anywhere.
 - [ ] **No fixed `cy.wait(<number>)`** — raise the timeout on the specific slow getter, or wait

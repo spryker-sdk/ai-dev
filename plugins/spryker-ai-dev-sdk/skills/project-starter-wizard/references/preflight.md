@@ -26,6 +26,7 @@
 - **Which names:** the script checks the application hosts and the web service hosts of the clone's `deploy.dev.yml`. A demo keeps the domain and region `deploy.dev.yml` already has, so these names are final — a machine that has run this demoshop before usually needs nothing.
 - **All present** → nothing to ask; record `hosts: present` in the decision log.
 - **Some missing** → ONE `⚠ ACTION NEEDED` at the top of the interview: one sentence ("lets your browser open the demo shop; it asks for your computer password once") and the command the script prints, in its own `bash` block, listing only the missing names. Never run `sudo` yourself. `boot-and-verify` §2 re-checks against the line `docker/sdk bootstrap` prints — that line is the final word, because a region or domain change alters the names.
+- **NOT CHECKED** → the script cannot see the hosts file: it runs inside the Docker PHP fallback container (the container has its own `/etc/hosts`), or the file cannot be read. This is not a missing-names finding: ask for no line now. `boot-and-verify` §2 checks the names.
 
 ## Still an unmodified demoshop — the gate
 

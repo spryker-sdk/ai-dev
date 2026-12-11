@@ -1681,5 +1681,46 @@ foreach ($tmpIt as $entry) {
 }
 @rmdir($tmp);
 
+// --- preflight: a store inside a JSON cell, an iso2/iso3 pair that disagrees, a dotted glossary key is not a path
+$cq = sys_get_temp_dir() . '/validate_cq_' . getmypid();
+@mkdir($cq . '/data/import/local', 0777, true);
+file_put_contents($cq . '/data/import/store.csv', "name\nDE\n");
+file_put_contents($cq . '/data/import/product_configuration.csv', "concrete_sku,configurator_key,default_configuration\n"
+    . 'S1,C,"{""groups"":[{""availableQuantity"":[{""condition"":{""store_name"":""DE""},""quantity"":3},{""condition"":{""store_name"":""AT""},""quantity"":1}]}]}"' . "\n"
+    . 'S2,C,"{""stores"":[""FR""],""store"":{""name"":""DE""}}"' . "\n"
+    . "S3,C,not json store_name AT\n");
+file_put_contents($cq . '/data/import/merchant_profile_address.csv', "merchant_reference,country_iso2_code,country_iso3_code\nM1,DE,DEU\nM2,AT,DEU\nM3,QQ,QQQ\nM4,,\nM5,AT,DEU\n");
+file_put_contents($cq . '/data/import/company_unit_address.csv', "address_key,iso2_code,iso3_code,region_iso2_code\nA1,fr,FRA,BY\nA2,US,USA,\n");
+file_put_contents($cq . '/data/import/glossary.csv', "key,translation,locale\nsales_invoice.order_documents.pdf,Order documents,en_US\n");
+file_put_contents($cq . '/data/import/file.csv', "file_reference,file_name,path\nF1,Manual.pdf,files/gone.pdf\nF2,Terms.pdf,missing_terms.pdf\n");
+$cqYml = $cq . '/data/import/local/full_EU.yml';
+file_put_contents($cqYml, "version: 0\nactions:\n"
+    . "  - data_entity: store\n    source: data/import/store.csv\n"
+    . "  - data_entity: product-configuration\n    source: data/import/product_configuration.csv\n"
+    . "  - data_entity: merchant-profile-address\n    source: data/import/merchant_profile_address.csv\n"
+    . "  - data_entity: company-unit-address\n    source: data/import/company_unit_address.csv\n"
+    . "  - data_entity: glossary\n    source: data/import/glossary.csv\n"
+    . "  - data_entity: file\n    source: data/import/file.csv\n");
+$pq = validate_preflight($cqYml, $cq);
+check('preflight undeclaredStore: a store_name/stores value inside a JSON cell is checked (AT, FR flagged; DE and a non-JSON cell not)', count($pq['undeclaredStore']) === 1
+    && $pq['undeclaredStore'][0]['column'] === 'default_configuration' && $pq['undeclaredStore'][0]['values'] === ['AT', 'FR'] && $pq['undeclaredStore'][0]['jsonKeys'] === ['store_name', 'stores']);
+$cqMismatch = $pq['countryCodeMismatch'] ?? [];
+check('preflight countryCodeMismatch: AT beside DEU flagged once with the expected iso3 and the row count; a case-only difference is not a finding', count($cqMismatch) === 1
+    && $cqMismatch[0]['iso2'] === 'AT' && $cqMismatch[0]['iso3'] === 'DEU' && $cqMismatch[0]['expectedIso3'] === 'AUT'
+    && $cqMismatch[0]['columns'] === ['country_iso2_code', 'country_iso3_code'] && $cqMismatch[0]['rows'] === 2);
+check('preflight countryCodeUnknown: QQ and QQQ flagged per column; region_iso2_code without an iso3 partner not checked', array_map(static fn ($f) => $f['column'] . '=' . $f['value'], $pq['countryCodeUnknown'] ?? []) === ['country_iso2_code=QQ', 'country_iso3_code=QQQ']);
+$cqPaths = array_map(static fn ($f) => $f['path'], $pq['embeddedPathsMissing']);
+sort($cqPaths);
+check('preflight embeddedPathsMissing: a dotted glossary key and a file_name label are not paths; a missing path with a slash and a bare name in a path column are found', $cqPaths === ['files/gone.pdf', 'missing_terms.pdf']);
+check('embedded paths: a dotted key without a slash is not a path candidate', validate_embedded_paths(['header' => ['key', 'translation'], 'rows' => [['key' => 'sales_invoice.order_documents.pdf', 'translation' => 'x']]]) === []);
+$gq = validate_gate([$cqYml], $cq, [], null, [$cq . '/data/import'], true);
+$gqGroups = array_unique(array_map(static fn ($f) => $f['group'], $gq['checks']['preflight']['findings']));
+check('gate --strict: the JSON store and the country pair findings gate', $gq['status'] === 'error' && in_array('undeclaredStore', $gqGroups, true) && in_array('countryCodeMismatch', $gqGroups, true) && in_array('countryCodeUnknown', $gqGroups, true));
+$cqIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($cq, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+foreach ($cqIt as $entry) {
+    $entry->isDir() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
+}
+@rmdir($cq);
+
 echo "\n{$count} checks, {$failures} failed\n";
 exit($failures === 0 ? 0 : 1);

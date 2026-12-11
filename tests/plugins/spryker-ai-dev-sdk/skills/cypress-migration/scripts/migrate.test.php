@@ -276,6 +276,14 @@ check('rendered: frontmatter, no placeholder left', str_starts_with($text, "---\
 check('rendered: the discovered folder, areas, suffix and locator', str_contains($text, '`tests/cypress-boilerplate/`') && str_contains($text, '`backoffice`, `storefront`') && str_contains($text, '<name>.cy.ts') && str_contains($text, '`data-qa` attribute'));
 check('rendered: every npm script and the CI jobs', str_contains($text, '| `npm run cy:run` | `npx cypress run` |') && str_contains($text, '`npm run code:check` | `eslint . ; prettier . --check` |') && str_contains($text, '`cypress-quality-gate`, `cypress-e2e`'));
 check('rendered: lint and format as two commands', str_contains($text, "      npm run lint:check\n      npm run prettier:check\n"));
+$gateSection = (string) strstr($text, '## Quality gate');
+check('rendered: the quality gate never runs code:check', $gateSection !== '' && !str_contains($gateSection, 'npm run code:check'));
+// The plugin's own cypress-tests skill and the skills that point to its gate name the same non-masking commands.
+$pluginSkills = SCRIPT_DIR . '/../..';
+$gateFiles = array_merge(glob($pluginSkills . '/cypress-tests/*.md') ?: [], glob($pluginSkills . '/cypress-tests/references/*.md') ?: [], [$pluginSkills . '/spryker-bugfix/stages.md']);
+$masking = array_values(array_filter($gateFiles, static fn (string $f): bool => str_contains((string) file_get_contents($f), 'npm run code:check')));
+check('plugin skills: no gate on npm run code:check (' . implode(', ', array_map('basename', $masking)) . ')', count($gateFiles) > 3 && $masking === []);
+check('plugin cypress-tests skill: the gate is lint:check and prettier:check', str_contains((string) file_get_contents($pluginSkills . '/cypress-tests/SKILL.md'), '`npm run lint:check && npm run prettier:check`'));
 check('rendered: env file and key names, never a value', str_contains($text, '`.envs/.env.ci`, `.envs/.env.local`') && str_contains($text, '`DEFAULT_PASSWORD`') && !str_contains($text, SECRET));
 mkdir($p . '/.claude/skills', 0777, true);
 [$exit, $out] = run($p, ['render-skill', '--harness', 'claude', '--locator', 'data-qa', '--ci-jobs', 'cypress-quality-gate,cypress-e2e']);

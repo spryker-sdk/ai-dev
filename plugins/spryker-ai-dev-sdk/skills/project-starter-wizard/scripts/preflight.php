@@ -21,7 +21,8 @@
  * Each finding goes to one bucket: stop, fix-myself, developer (before boot-and-verify, with the
  * exact command). Facts go to info, checks that cannot run (no network, no git) to "not checked" with
  * the reason. No Docker CLI is a developer finding: the developer installs Docker. Inside a container
- * (/.dockerenv: the Docker PHP fallback) the docker check is "not checked".
+ * (/.dockerenv: the Docker PHP fallback) the docker check without a Docker CLI and the hosts check are
+ * "not checked". A hosts file that cannot be read is "not checked" too, never every name missing.
  *
  * The report holds at most 20 lines of each detail list and names the rest; --full-detail writes
  * every line.
@@ -101,7 +102,9 @@ the exact command), INFO, NOT CHECKED (with the reason), EVIDENCE. At most 10 li
 detail is in .ai-dev/preflight-report.md. The report holds at most 20 lines of each detail list (for
 example the changed files) and names the count of the rest; --full-detail writes every line.
 No Docker CLI is a DEVELOPER finding: the developer installs Docker. Inside a container (/.dockerenv:
-the Docker PHP fallback), the docker check is NOT CHECKED.
+the Docker PHP fallback), the docker check without a Docker CLI and the hosts check are NOT CHECKED:
+the host's Docker and /etc/hosts are not visible there. A hosts file that cannot be read is NOT
+CHECKED too.
 
 baseline  Captures the gate baseline on an unmodified clone: validate.php gate --save
           .ai-dev/gate-baseline.json, then checks the file. Refuses while a state file exists (the
@@ -175,7 +178,7 @@ function pc_probe(string $key, array $command, string $cwd): array
     return $exit === 127 ? ['exit' => 127, 'out' => "{$command[0]}: not available"] : ['exit' => $exit, 'out' => $out];
 }
 
-/** A file outside the project (/etc/hosts, the Composer auth file): its content, or null. */
+/** A file outside the project (/etc/hosts, the Composer auth file): its content, or null when it is missing or the read fails. */
 function pc_host_file(string $key, string $path): ?string
 {
     $fixture = pc_fixture();
@@ -184,8 +187,15 @@ function pc_host_file(string $key, string $path): ?string
 
         return is_string($value) ? $value : null;
     }
+    $content = is_file($path) && is_readable($path) ? @file_get_contents($path) : false;
 
-    return is_file($path) && is_readable($path) ? (string) file_get_contents($path) : null;
+    return $content === false ? null : $content;
+}
+
+/** True inside a container (/.dockerenv: the Docker PHP fallback), where the host's Docker and /etc/hosts are not visible. */
+function pc_in_container(): bool
+{
+    return pc_host_file('/.dockerenv', '/.dockerenv') !== null;
 }
 
 function pc_env(string $name): ?string
@@ -266,7 +276,7 @@ function pc_check_state(string $root, array &$f): void
 function pc_check_docker(string $root, ?array $deploy, ?string $namespaceOption, array &$f, ?string $deployProblem = null): void
 {
     $version = pc_probe('docker-version', ['docker', '-v'], $root);
-    if (pc_not_available($version) && pc_host_file('/.dockerenv', '/.dockerenv') !== null) {
+    if (pc_not_available($version) && pc_in_container()) {
         pc_add($f, 'docker', 'not-checked', 'docker: the script runs inside a container (the Docker PHP fallback), where the host Docker is not visible');
 
         return;
@@ -542,6 +552,11 @@ function pc_check_hosts(array|string|null $deploy, string $deployFile, array &$f
 {
     if (!is_array($deploy)) {
         pc_add($f, 'hosts', 'not-checked', 'hosts: ' . ($deploy === null ? "no {$deployFile}" : $deploy));
+
+        return;
+    }
+    if (pc_in_container()) {
+        pc_add($f, 'hosts', 'not-checked', "hosts: the script runs inside a container (the Docker PHP fallback), where the host's /etc/hosts is not visible");
 
         return;
     }

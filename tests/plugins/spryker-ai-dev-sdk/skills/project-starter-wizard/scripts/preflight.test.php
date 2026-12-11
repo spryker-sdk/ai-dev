@@ -282,6 +282,29 @@ $probes['files']['/etc/hosts'] = "127.0.0.1 localhost yves.eu.shop.local backoff
 [$code, $out] = preflight($h, $probes, ['--only', 'hosts']);
 check('hosts: a comment with "Å" stays one comment line', $code === 1 && str_contains(bucket($out, 'DEVELOPER'), 'echo "127.0.0.1 mail.shop.local" | sudo tee'));
 
+// --- inside the Docker PHP fallback the hosts file is the container's: not checked, never missing ---
+$k = project('container-hosts');
+$probes = good_probes($k);
+$probes['files']['/etc/hosts'] = "127.0.0.1 localhost\n";
+$probes['files']['/.dockerenv'] = '';
+[$code, $out] = preflight($k, $probes, ['--only', 'hosts']);
+check('hosts inside a container: not checked with the reason, no command', $code === 0 && str_contains(bucket($out, 'NOT CHECKED'), 'hosts: the script runs inside a container') && !str_contains($out, 'sudo tee'));
+
+// --- a host file that passes is_file() and is_readable() but fails to read: null, not an empty file ---
+$failingRead = 'stream_wrapper_register("fail", get_class(new class {
+    public $context;
+    public function url_stat(string $path, int $flags): array { return ["mode" => 0100444, "size" => 10]; }
+    public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool { return false; }
+}));
+require $argv[1];
+echo json_encode(pc_host_file("/etc/hosts", "fail://hosts"));';
+$process = proc_open([PHP_BINARY, '-r', $failingRead, SCRIPT_DIR . '/preflight.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, ['PATH' => (string) getenv('PATH')]);
+$readResult = (string) stream_get_contents($pipes[1]);
+fclose($pipes[1]);
+fclose($pipes[2]);
+proc_close($process);
+check('a host file whose read fails: null ("cannot be read"), not an empty file', $readResult === 'null');
+
 // --- --only baseline: the check of the saved file, without reading it into the conversation ---
 $g = project('preflight-baseline');
 mkdir($g . '/.ai-dev');

@@ -524,7 +524,7 @@ it the repro scenarios, the root-cause summary, the changed files, and the QA re
   4. **None needed** — the flow is genuinely outside the suite's scope → return that verdict with a
      one-line reason instead of forcing a spec.
 - Run the result **targeted** (`npx cypress run --spec "<the spec>"`) and then the suite's quality
-  gate (`npm run code:check`), per the skill's Step 3–4 checklist — including the re-run-green and
+  gate (`npm run lint:check && npm run prettier:check`), per the skill's Step 3–4 checklist — including the re-run-green and
   no-flake (passed on attempt 1, not on a retry) checks.
 - **Write the full run output to `$BUGFIX_DIR/cypress-attempt<N>.log`** and return only:
   `pass|fail|skipped(<reason>)`, the action taken (fix/improve/add/none), the spec + fixture paths

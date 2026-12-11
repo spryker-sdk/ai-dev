@@ -931,6 +931,8 @@ function validate_preflight_invariants(array $entries, string $baseDir, array $l
     $priceNonInteger = [];
     $embeddedMissing = [];
     $undeclaredStore = [];
+    $countryMismatch = [];
+    $countryUnknown = [];
     $lineEndings = [];
     $discountShipmentByName = [];
     $categoryParents = [];
@@ -1106,6 +1108,14 @@ function validate_preflight_invariants(array $entries, string $baseDir, array $l
                     $undeclaredStore[] = ['file' => $entry['file'], 'column' => $col, 'values' => array_keys($unknown), 'rows' => array_sum($unknown)];
                 }
             }
+            if ($entity !== 'store' && $base !== 'store.csv') {
+                $undeclaredStore = array_merge($undeclaredStore, validate_json_store_refs($entry['file'], $data, $stores));
+            }
+        }
+        if (!$isVendor) {
+            $pairs = validate_country_pairs($entry['file'], $data);
+            $countryMismatch = array_merge($countryMismatch, $pairs['mismatch']);
+            $countryUnknown = array_merge($countryUnknown, $pairs['unknown']);
         }
         if (!$isVendor && $templates !== [] && ($entity === 'category' || $base === 'category.csv') && in_array('template_name', $data['header'], true)) {
             $seen = [];
@@ -1263,6 +1273,8 @@ function validate_preflight_invariants(array $entries, string $baseDir, array $l
         'priceNonInteger' => $priceNonInteger,
         'embeddedPathsMissing' => $embeddedMissing,
         'undeclaredStore' => $undeclaredStore,
+        'countryCodeMismatch' => $countryMismatch,
+        'countryCodeUnknown' => $countryUnknown,
         'lineEndings' => $lineEndings,
         'discountShipmentByName' => $discountShipmentByName,
         'categoryStoreIncomplete' => $categoryStoreIncomplete,
@@ -1273,7 +1285,167 @@ function validate_preflight_invariants(array $entries, string $baseDir, array $l
 function validate_preflight_groups(): array
 {
     return ['unreadableSources', 'urlDuplicates', 'searchableBlanks', 'priceMissing', 'foreignLocaleColumns', 'foreignLocaleRows', 'shapeWarnings', 'orderViolations',
-        'headerOnlySources', 'glossaryMultiLocale', 'duplicateEntitySources', 'storeDirMismatch', 'searchAttributeOverlap', 'categoryTemplateUnknown', 'rootCategoryNotInMenu', 'approvalStatusMissing', 'priceNonInteger', 'embeddedPathsMissing', 'undeclaredStore', 'lineEndings', 'discountShipmentByName', 'categoryStoreIncomplete'];
+        'headerOnlySources', 'glossaryMultiLocale', 'duplicateEntitySources', 'storeDirMismatch', 'searchAttributeOverlap', 'categoryTemplateUnknown', 'rootCategoryNotInMenu', 'approvalStatusMissing', 'priceNonInteger', 'embeddedPathsMissing', 'undeclaredStore', 'countryCodeMismatch', 'countryCodeUnknown', 'lineEndings', 'discountShipmentByName', 'categoryStoreIncomplete'];
+}
+
+/**
+ * Store names inside JSON cells (a cell that is a JSON object or array): the string values of the
+ * keys `store`, `store_name`, `store_names`, `stores`, `included_store_names` and
+ * `excluded_store_names`, at any depth, that the declared stores do not hold. One finding per column.
+ *
+ * @param array{header: list<string>, rows: list<array<string,string>>} $data
+ * @param array<string,bool> $stores
+ * @return list<array<string,mixed>>
+ */
+function validate_json_store_refs(string $file, array $data, array $stores): array
+{
+    $out = [];
+    foreach ($data['header'] as $col) {
+        $unknown = [];
+        $keys = [];
+        foreach ($data['rows'] as $row) {
+            $cell = trim((string) ($row[$col] ?? ''));
+            if ($cell === '' || ($cell[0] !== '{' && $cell[0] !== '[')) {
+                continue;
+            }
+            $decoded = json_decode($cell, true);
+            if (!is_array($decoded)) {
+                continue;
+            }
+            $found = [];
+            validate_json_store_values($decoded, null, $found);
+            $rowUnknown = [];
+            foreach ($found as [$key, $value]) {
+                if (!isset($stores[$value])) {
+                    $rowUnknown[$value] = true;
+                    $keys[$key] = true;
+                }
+            }
+            foreach (array_keys($rowUnknown) as $value) {
+                $unknown[$value] = ($unknown[$value] ?? 0) + 1;
+            }
+        }
+        if ($unknown !== []) {
+            ksort($unknown);
+            ksort($keys);
+            $out[] = ['file' => $file, 'column' => $col, 'jsonKeys' => array_map('strval', array_keys($keys)), 'values' => array_map('strval', array_keys($unknown)), 'rows' => array_sum($unknown)];
+        }
+    }
+
+    return $out;
+}
+
+/**
+ * Collect [key, store name] pairs from a decoded JSON value. A list key (`stores`, `*_store_names`)
+ * may hold a comma list or an array of strings.
+ *
+ * @param list<array{0:string,1:string}> $found
+ */
+function validate_json_store_values(mixed $node, ?string $key, array &$found): void
+{
+    $storeKeys = ['store' => false, 'store_name' => false, 'store_names' => true, 'stores' => true, 'included_store_names' => true, 'excluded_store_names' => true];
+    if (is_array($node)) {
+        foreach ($node as $k => $child) {
+            // An array item keeps its parent key ("stores": ["DE"]); an object key replaces it.
+            validate_json_store_values($child, is_int($k) ? $key : (isset($storeKeys[$k]) ? $k : null), $found);
+        }
+
+        return;
+    }
+    if ($key === null || !is_string($node)) {
+        return;
+    }
+    foreach ($storeKeys[$key] ? explode(',', $node) : [$node] as $value) {
+        $value = trim($value);
+        if ($value !== '') {
+            $found[] = [$key, $value];
+        }
+    }
+}
+
+/**
+ * ISO 3166-1 alpha-2 → alpha-3, the set the Spryker country installer writes (CLDR code mappings).
+ *
+ * @return array<string,string>
+ */
+function validate_iso_country_codes(): array
+{
+    static $map = null;
+    if ($map === null) {
+        $map = [];
+        $table = 'ACASC ADAND AEARE AFAFG AGATG AIAIA ALALB AMARM ANANT AOAGO AQATA ARARG ASASM ATAUT AUAUS AWABW AXALA AZAZE BABIH BBBRB '
+            . 'BDBGD BEBEL BFBFA BGBGR BHBHR BIBDI BJBEN BLBLM BMBMU BNBRN BOBOL BQBES BRBRA BSBHS BTBTN BVBVT BWBWA BYBLR BZBLZ CACAN '
+            . 'CCCCK CDCOD CFCAF CGCOG CHCHE CICIV CKCOK CLCHL CMCMR CNCHN COCOL CPCPT CRCRI CUCUB CVCPV CWCUW CXCXR CYCYP CZCZE DEDEU '
+            . 'DGDGA DJDJI DKDNK DMDMA DODOM DZDZA ECECU EEEST EGEGY EHESH ERERI ESESP ETETH EUQUU FIFIN FJFJI FKFLK FMFSM FOFRO FRFRA '
+            . 'GAGAB GBGBR GDGRD GEGEO GFGUF GGGGY GHGHA GIGIB GLGRL GMGMB GNGIN GPGLP GQGNQ GRGRC GSSGS GTGTM GUGUM GWGNB GYGUY HKHKG '
+            . 'HMHMD HNHND HRHRV HTHTI HUHUN IDIDN IEIRL ILISR IMIMN ININD IOIOT IQIRQ IRIRN ISISL ITITA JEJEY JMJAM JOJOR JPJPN KEKEN '
+            . 'KGKGZ KHKHM KIKIR KMCOM KNKNA KPPRK KRKOR KWKWT KYCYM KZKAZ LALAO LBLBN LCLCA LILIE LKLKA LRLBR LSLSO LTLTU LULUX LVLVA '
+            . 'LYLBY MAMAR MCMCO MDMDA MEMNE MFMAF MGMDG MHMHL MKMKD MLMLI MMMMR MNMNG MOMAC MPMNP MQMTQ MRMRT MSMSR MTMLT MUMUS MVMDV '
+            . 'MWMWI MXMEX MYMYS MZMOZ NANAM NCNCL NENER NFNFK NGNGA NINIC NLNLD NONOR NPNPL NRNRU NUNIU NZNZL OMOMN PAPAN PEPER PFPYF '
+            . 'PGPNG PHPHL PKPAK PLPOL PMSPM PNPCN PRPRI PSPSE PTPRT PWPLW PYPRY QAQAT QOQOO REREU ROROU RSSRB RURUS RWRWA SASAU SBSLB '
+            . 'SCSYC SDSDN SESWE SGSGP SHSHN SISVN SJSJM SKSVK SLSLE SMSMR SNSEN SOSOM SRSUR SSSSD STSTP SVSLV SXSXM SYSYR SZSWZ TATAA '
+            . 'TCTCA TDTCD TFATF TGTGO THTHA TJTJK TKTKL TLTLS TMTKM TNTUN TOTON TRTUR TTTTO TVTUV TWTWN TZTZA UAUKR UGUGA UMUMI USUSA '
+            . 'UYURY UZUZB VAVAT VCVCT VEVEN VGVGB VIVIR VNVNM VUVUT WFWLF WSWSM XKXKK YEYEM YTMYT ZAZAF ZMZMB ZWZWE ZZZZZ';
+        foreach (explode(' ', $table) as $pair) {
+            $map[substr($pair, 0, 2)] = substr($pair, 2);
+        }
+    }
+
+    return $map;
+}
+
+/**
+ * iso2/iso3 column pairs in one file (`*iso2*` with the same name using `iso3`, for example
+ * `country_iso2_code`/`country_iso3_code`): a row whose two codes name different countries
+ * (`mismatch`), and a code the country table does not hold (`unknown`). Case is ignored.
+ *
+ * @param array{header: list<string>, rows: list<array<string,string>>} $data
+ * @return array{mismatch: list<array<string,mixed>>, unknown: list<array<string,mixed>>}
+ */
+function validate_country_pairs(string $file, array $data): array
+{
+    $codes = validate_iso_country_codes();
+    $alpha3 = array_flip($codes);
+    $mismatch = [];
+    $unknown = [];
+    foreach ($data['header'] as $col2) {
+        if (stripos($col2, 'iso2') === false) {
+            continue;
+        }
+        $col3 = (string) preg_replace('/iso2/i', 'iso3', $col2);
+        if (!in_array($col3, $data['header'], true)) {
+            continue;
+        }
+        $pairs = [];
+        $bad = [$col2 => [], $col3 => []];
+        foreach ($data['rows'] as $row) {
+            $a2 = trim((string) ($row[$col2] ?? ''));
+            $a3 = trim((string) ($row[$col3] ?? ''));
+            $known2 = $a2 !== '' && isset($codes[strtoupper($a2)]);
+            $known3 = $a3 !== '' && isset($alpha3[strtoupper($a3)]);
+            if ($a2 !== '' && !$known2) {
+                $bad[$col2][$a2] = ($bad[$col2][$a2] ?? 0) + 1;
+            }
+            if ($a3 !== '' && !$known3) {
+                $bad[$col3][$a3] = ($bad[$col3][$a3] ?? 0) + 1;
+            }
+            if ($known2 && $known3 && $codes[strtoupper($a2)] !== strtoupper($a3)) {
+                $sig = strtoupper($a2) . '|' . strtoupper($a3);
+                $pairs[$sig] ??= ['file' => $file, 'columns' => [$col2, $col3], 'iso2' => $a2, 'iso3' => $a3, 'expectedIso3' => $codes[strtoupper($a2)], 'rows' => 0];
+                $pairs[$sig]['rows']++;
+            }
+        }
+        foreach ($pairs as $finding) {
+            $mismatch[] = $finding;
+        }
+        foreach ($bad as $col => $values) {
+            foreach ($values as $value => $n) {
+                $unknown[] = ['file' => $file, 'column' => $col, 'value' => (string) $value, 'rows' => $n];
+            }
+        }
+    }
+
+    return ['mismatch' => $mismatch, 'unknown' => $unknown];
 }
 
 /** A source under `vendor/` is package-owned data: checked for store references only. */
@@ -1299,7 +1471,7 @@ function validate_relative_path(string $file, string $baseDir): string
 
 /**
  * `data/import/...` paths embedded in CSV cell values (workflow.csv `definition`, SSP file
- * assets).
+ * assets), and file names with a known extension that contain `/` or sit in a `path`/`*_path` column.
  *
  * @param array{header: list<string>, rows: list<array<string,string>>} $data
  * @return array<string, list<string>> column → unique paths
@@ -1320,7 +1492,10 @@ function validate_embedded_paths(array $data): array
                 continue;
             }
             $trim = trim($cell);
-            if (preg_match('~^[A-Za-z0-9_][A-Za-z0-9_./ -]*\.(pdf|xml|json|csv|docx?|xlsx?|zip)$~i', $trim) === 1 && !str_starts_with($trim, 'http')) {
+            // A bare name (no `/`) is a path only in a path column: a glossary key such as
+            // `sales_invoice.order_documents.pdf` or a `file_name` label is not a file reference.
+            $pathCandidate = str_contains($trim, '/') || preg_match('~(^|[._])path$~i', (string) $column) === 1;
+            if ($pathCandidate && preg_match('~^[A-Za-z0-9_][A-Za-z0-9_./ -]*\.(pdf|xml|json|csv|docx?|xlsx?|zip)$~i', $trim) === 1 && !str_starts_with($trim, 'http')) {
                 $out[$column][$trim] = true;
             }
         }
@@ -4865,7 +5040,13 @@ directory not distinguished by a store/locale token — the `<entity>.csv` + `<e
 `storeDirMismatch` (a source under a `<STORE>/` dir whose `store`/`store_name`/`included_store_names` name
 another store — the `cp -r` seeding leftover that boots a silently half-empty store), `undeclaredStore` (a
 store value not in the `store` source — a vendor config hardcoding a removed store aborts the reset after
-the project import reported Successful), `searchAttributeOverlap` (a key in both
+the project import reported Successful; a JSON cell is also read: the `store`, `store_name`, `store_names`,
+`stores`, `included_store_names` and `excluded_store_names` values at any depth, for example
+`product_configuration.csv` `availableQuantity[].condition.store_name`, reported with `jsonKeys`),
+`countryCodeMismatch` (an `*iso2*` column and the same name with `iso3` in one file whose codes in a row
+name different countries, for example `country_iso2_code` AT beside `country_iso3_code` DEU; checked
+against a built-in ISO 3166-1 table, case ignored), `countryCodeUnknown` (a code in such a column pair that
+the table does not hold — the country lookup of the importer fails), `searchAttributeOverlap` (a key in both
 `product_search_attribute_map` and `product_search_attribute` — every facet count exactly doubled),
 `categoryTemplateUnknown` (`category.csv` `template_name` not in the category-template source — every
 category then fails, then every abstract, three importers later, aborting the install),
@@ -4875,7 +5056,9 @@ silently), `priceNonInteger` (`value_gross`/`value_net`/`value_cost`/`amount`/`t
 Spryker money is minor units; a decimal renders 100x wrong), `embeddedPathsMissing` (a path inside a CSV cell
 — workflow XML, file assets — that does not exist; relative paths such as `file.csv`'s
 `common/common/files/X.pdf` are resolved against the base dir, `data/import/` and the CSV's own directory, so
-a relative asset reference is checked, never skipped), `lineEndings` (a manifest CSV containing CRLF —
+a relative asset reference is checked, never skipped; a value is a path only when it contains `/` or sits in
+a `path`/`*_path` column, so a glossary key such as `sales_invoice.order_documents.pdf` or a `file_name`
+label is not checked), `lineEndings` (a manifest CSV containing CRLF —
 Python's `csv` writer default; the repo is LF and git flags it only at `add` time), `discountShipmentByName`
 (a discount `decision_rule_query_string`/`collector_query_string` clause `shipment-method`/`shipment-carrier`
 with a non-numeric value — both rules compare the numeric id, so `shipment-method = 'DHL Standard'` imports
