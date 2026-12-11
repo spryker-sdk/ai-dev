@@ -1,14 +1,6 @@
 ---
 name: spryker-qa-coverage
-description: >
-  Hands-on QA of a Spryker feature against the running application: turns a PRD or feature
-  description into a checklist and test cases (happy path, negative, authorization, edge
-  cases), runs them through spryker-runtime (Back Office and storefront in the browser, CLI,
-  HTTP/API, database/Redis/queue checks) and reports pass/fail with evidence. Use when a
-  feature is done, mid-development, or as a smoke test after a refactor — "test this", "does
-  this still work", "did my refactor break anything", "make sure it works in the back office",
-  or a PRD with "is this implemented correctly?". Does not write automated tests
-  (codecept-functional, cypress-tests), run static analysis (static-validation) or fix code.
+description: "Runs manual QA of a Spryker feature on the running app: PRD test cases in browser, CLI and API, pass/fail with evidence. Use for 'test this', 'is this implemented correctly', a smoke test."
 ---
 
 # Spryker QA & Testing (from PRD → checklist → execute → report)
@@ -23,7 +15,7 @@ The bar is **the real user flow**: act as the actor through the rendered UI (cli
 
 A **workaround** (hitting the endpoint directly via Mode 4/5, invoking a facade/console path, seeding state in the DB) tests a *layer below the UI*. It is legitimate and valuable — but it is **not** E2E, and a green workaround must never be reported as if the user flow works. Use a workaround only when true E2E is genuinely blocked, e.g.:
 - a client control is broken (dead button) but you still want to prove the server independently,
-- the harness can't supply what the UI path needs (e.g. it blocks reading the CSRF token — see `spryker-runtime` Mode 5),
+- the case needs a session that the UI login cannot give: log in with `runtime.php login` or ask the person. A step the harness blocks or the person denies is never reached another way (not with Mode 5, another tool or a copied request): mark the case BLOCKED,
 - the case is inherently below the UI (a console command, a queue worker, a Glue contract with no UI).
 
 When you fall back, **state which layer you actually exercised** and keep the UI-flow case itself honest (FAIL/BLOCKED if the UI couldn't be driven). Tag every result with its execution layer (see Step 4) so "server works" can never masquerade as "feature works". When a workaround passes but the real flow is broken or unverified, the case is **not** a clean PASS — record it as `PASS (server only)` / FAIL / BLOCKED as appropriate.
@@ -34,8 +26,10 @@ This skill is behavior-first, but reading the implementation to **understand wha
 
 It deliberately stays in the QA lane:
 - **No static analysis.** Never run phpstan/phpcs/`spryker-ci`/`validation.sh`. QA here is about runtime behavior, not code style or types. If asked to "check the code", clarify that this skill tests behavior; static checks live in other skills.
-- **No automated test code.** This is manual/exploratory execution against a live environment. Writing Codeception/Cypress code is `codecept-functional` / `cypress-e2e-test`.
+- **No automated test code.** This is manual/exploratory execution against a live environment. Writing Codeception/Cypress code is `codecept-functional` / `cypress-tests`.
 - **No fixing.** QA observes and reports; it does not change product code (see "On failure").
+
+**References.** Read a reference only when its case occurs, one at a time, with the built-in file read tool. Never read several references at the start.
 
 ## Two modes — pick by the moment
 
@@ -45,14 +39,7 @@ QA isn't only a final gate. This skill runs in two modes; choose by what the use
 A feature is complete (or the user explicitly wants thorough QA). Run the **full workflow below**: the test-case buckets that apply to each story (scaled to its risk, not a fixed matrix), every actor the feature touches, **save the checklist/test-case artifact**, and produce the **written report**. This is the durable QA record.
 
 ### Smoke test (light, no artifact, no report)
-For **mid-development sanity checks** and **post-refactor regression checks** — "does this still work", "did my refactor break anything", "quick check the slice I just built". **No PRD needed** — derive the key paths straight from what the user changed or described (the file/area touched, the flow they name). The point is fast feedback, not a paper trail, so:
-- **Do NOT save a checklist artifact and do NOT write the formal report.** Just run the checks and tell the user inline: a short pass/fail line per check with the evidence, and a one-line verdict ("looks good" / "this broke: …").
-- Run only the **key paths**: the happy path for the touched area, plus the one or two checks most likely to regress (e.g. the authorization boundary, or whether published data still lands in storage). Skip the full corner-case sweep.
-- Lean on the **lightest modes** (CLI / API / storage); reserve Chrome for flows whose UI actually changed.
-- The bar is **"still behaves the same"** — favour catching regressions over hunting new edge cases.
-- Open the reply by stating it's a smoke test (not full coverage), so the user knows what was and wasn't checked.
-
-If a smoke test surfaces something serious, say so and offer to do a full QA pass on that area. When unsure which mode the user wants, default to smoke for "still works / refactor" phrasing and full for "QA this feature / test this PRD".
+For a mid-development sanity check or a post-refactor regression check, read [references/smoke-test.md](references/smoke-test.md) and follow it in place of the full workflow.
 
 ## How this runs — inline vs. subagent
 
@@ -94,7 +81,7 @@ For each user story / acceptance criterion, derive test cases from these five bu
 
 Think explicitly about what could break this *specific* feature — don't just template. If the feature publishes data, a corner case is "does the storefront storage actually reflect it after publish?". If it's a bulk action, "what about a partial failure mid-batch?".
 
-Write each case using the template in [test-case-template.md](test-case-template.md). Each case records: id, title, **actor**, **execution mode** (chosen in Step 2), preconditions, steps, expected result, bucket.
+When you write the cases, read [test-case-template.md](test-case-template.md) and use its structure. Each case records: id, title, **actor**, **execution mode** (chosen in Step 2), preconditions, steps, expected result, bucket.
 
 Save the artifact (checklist + cases) to:
 ```
@@ -111,7 +98,7 @@ Each case names how it will be exercised. **The lightest mode that genuinely pro
 | Rendered UI, client JS, a real user flow, "does the button work" | **Chrome** (Mode 3) — log in as the actor, drive the UI |
 | Endpoint contract: status, response shape, fields (Glue, or a Zed/Yves URL) | **HTTP/API** (Mode 2) — curl with a real session/token |
 | Multi-step or CSRF-protected flow, repeated runs, fast iteration | **Browser-seeded curl** (Mode 4) — log in once, harvest cookie/CSRF, replay with curl |
-| CSRF/session endpoint where the harness blocks reading the token, or proving the server when a UI control is broken | **Page-context fetch** (Mode 5) — run the page's own `fetch`; proves the server, **not** the user flow |
+| Proving the server when a UI control is broken (never to get past a blocked or denied step) | **Page-context fetch** (Mode 5) — run the page's own `fetch`; proves the server, **not** the user flow |
 | Data created/changed, config applied, command behavior | **Console/CLI** (Mode 1) — `docker/sdk cli console …` |
 | Data actually persisted / published | **Storage checks** — DB (`mariadb`), Redis (`key_value_store`), Elasticsearch, queues — via Mode 1 |
 
@@ -154,53 +141,12 @@ QA stays independent: report the failure with full evidence and a clear reproduc
 
 ## Report format
 
-ALWAYS structure the final report like this:
-
-```markdown
-# QA Report: [Feature Name]
-
-**Source:** [PRD path | feature description]
-**Environment:** [hosts from deploy.dev.yml | user-specified target]
-**Actors tested:** [list]
-
-## Summary
-- Total: N  | ✅ Pass: N  | 🟡 Pass (server only): N  | ❌ Fail: N  | ⛔ Blocked: N
-
-## Results
-| # | Test case | Actor | Mode | Layer | Result | Evidence | Severity |
-|---|-----------|-------|------|-------|--------|----------|----------|
-| 1 | … | Customer | Chrome | E2E | ✅ PASS | clicked Add to cart; cart shows 3 items; `spy_quote` row updated | — |
-| 2 | … (no permission) | Customer | API | endpoint(synthetic) | ✅ PASS | 403 as expected | — |
-| 3 | … generate via button | BO content editor | Chrome | E2E | ❌ FAIL | button inert; no request fired (browser net + server log) | blocker |
-| 3s | … generate endpoint (server) | BO content editor | Mode 5 | endpoint(synthetic) | 🟡 PASS (server only) | 200; valid JSON; logged in `spy_ai_interaction_log` | — |
-
-## Failures (detail)
-### [#3 title] — blocker
-- **Actor / endpoint / layer:** …
-- **Steps:** …
-- **Expected:** …
-- **Actual:** … (+ evidence: status / DB row / Redis key / log / screenshot)
-- **Reproduction:** …
-- **Note:** if a `PASS (server only)` companion case exists, state that the server works but the user flow does not.
-
-## Blocked
-- [case] — needs [what]
-
-## Not covered
-- [anything skipped and why — keeps the report honest]
-```
+Before you write the final report of a full QA run, read [references/report-format.md](references/report-format.md) and use its structure.
 
 ## Red flags — stop and reconsider
 
-- "I'll just run phpstan/spryker-ci to check it" → NO. This skill never runs static analysis.
-- "I'll write a Codeception test for this" → NO. That's `codecept-functional`. Here you execute against the running app.
 - "Only the happy path matters" → NO. Corner and authorization cases are where features break; cover all five buckets (Scale/NFR when an envelope is supplied — else note its absence).
 - "It probably works" / "the code looks right" → NO. QA reports *observed* behavior with evidence, not inferences from code.
-- "The endpoint returns 200, so the feature works" → NO. A synthetic/endpoint hit is a layer below the UI. If the AC is a user flow, prove it through the real UI (E2E); otherwise mark it `PASS (server only)` and keep the UI-flow case FAIL/BLOCKED. Reading code is fine to *understand what to test* — it is never a substitute for *observing* the running flow.
-- "The button did nothing once, so it's a blocker" → NO. Reproduce on ≥3 fresh loads (hard reload + navigate-back) and rule out your own driver first. Spryker Zed front-end bootstrap bugs are often intermittent races — works-on-some-loads is a *minor/flaky* finding, not a blocker. One dead load is a hypothesis, not a verdict.
-- "Server works (Mode 5 = 200) and the UI is dead — clean story, done" → NO. That split is the signature of a *prematurely-closed* investigation. Mode 5 proves the server only; keep driving the real button to completion across reloads before you fail the UI case.
-- "I'll fix the bug I found" → NO. Report it; offer handoff; don't change product code.
-- "Mark it passed even though I couldn't run it" → NO. That's BLOCKED, not PASS.
 
 ## Supporting files
-- **[test-case-template.md](test-case-template.md)** — the per-case structure and a worked example.
+- **[test-case-template.md](test-case-template.md)** — the per-case structure and a worked example. Read it in Step 1 of a full QA run, when you write the cases.

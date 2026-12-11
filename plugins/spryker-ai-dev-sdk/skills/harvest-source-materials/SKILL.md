@@ -1,14 +1,6 @@
 ---
 name: harvest-source-materials
-description: >
-  Use to collect the raw material a demo will be built from — product data, product imagery,
-  editorial/campaign imagery, brand assets — out of a customer's public website or a supplied export,
-  into a harvest directory that sits beside the project and never inside it. Triggers: "gather the
-  images", "harvest the product data", "scrape their site for the demo", "we need the materials for
-  the demo", "get the assets from <url>", "prepare the source data". Runs after `demo-intake` (which
-  pinned the platform and recorded where the material lives) and after the demo's needs list is derived —
-  the needs list decides what is fetched. It produces the `dataset:` input `project-data` consumes; it
-  does not write `data/import/**`, does not import, and does not build.
+description: "Collects product data, imagery and brand assets for a demo from a customer site or export into a harvest folder beside the project. Use to gather demo materials after demo-intake."
 ---
 
 # harvest-source-materials
@@ -92,7 +84,9 @@ it, which needs another pass.
 - The harvest root is not a git repository of the project's. If it is versioned at all, it is
   versioned on its own.
 
-State the harvest root in one line before the first fetch, and use it literally from then on.
+`php <HARVEST> init` creates the root (§4); with `--customer <name>` from the clone it is the default of
+point 2. The script refuses a root inside the clone or under a `public/` folder. State the harvest root in
+one line before the first fetch, and use it literally from then on.
 
 ---
 
@@ -140,21 +134,9 @@ Between the survey and the first image download, put the fetch list in front of 
 one "ok" — except in an autonomous demo run (`.ai-dev/demo-prep.md` says `run_mode: autonomous`): there, fetch against your recommended list, log it as one decision, and
 let the wizard's final review show it. **Show it in their terms** — which products (by name), which categories, how many images
 for which page — and keep the scraping parameters (caps, depth, margin, request delay) in
-`fetch-list.md`: those are yours to set, not theirs to approve. In the file, **every row carries the
-demo beat or spec panel that justifies it**:
-
-```
-# fetch list — <source url>                    (<harvest>/fetch-list.md)
-what                                   why (demo beat / spec panel)                      depth
-hero: <master ids, named>              beat 2 "<beat headline>"                  all colours, all sizes, all image roles
-supporting: <listing slugs, named>     beat 3 catalogue browse + "under €250" filter     default colour only, cap stated
-category tree                          beat 1 navigation                                 breadcrumbs of everything fetched
-related products                       beat 4 "<beat headline>"                            hero masters only
-editorial full-bleed                   spec band 1 hero, 16:5                            per the spec's panel count
-editorial contained                    spec band 3 editorial, 3:2                        per the spec's panel count
-brand                                  logo, favicon, wordmark                           from the customer's own brand only
-margin                                 stated explicitly, with the reason                e.g. one extra colour per hero
-```
+`harvest.json` (§4): those are yours to set, not theirs to approve. In `fetch-list.md` (`init` writes it
+from `templates/fetch-list.md.tpl`), **every row carries the demo beat or spec panel that justifies it**,
+and its depth.
 
 - **The margin is declared explicitly.** "One spare colour per hero master and one spare
   supporting master per category, because a colour may turn out to have no imagery" is a margin. "As
@@ -166,37 +148,47 @@ margin                                 stated explicitly, with the reason       
 
 ## 4. Pass B — the targeted fetch
 
-Build a **re-runnable fetcher script in the harvest root** (`harvest.py` / `harvest.php` — the
-harvest root is outside the project, so the project's script-writing guards do not apply and the
-script is a durable artefact, not a scratchpad file). Its shape:
+**Locations.** `<HARVEST>` is `<skill-dir>/scripts/harvest.php` and `<DERIVE>` is
+`<skill-dir>/scripts/derive-images.php`, where `<skill-dir>` is the path reported as `Base directory for
+this skill:` when this skill loaded. Substitute them inline as literal paths; never set a shell variable and
+never `cd`. `--help` gives the modes, the flags, the output and the exit codes (0 good, 1 anomalies or
+findings, 2 could not run). `<HARVEST>` writes only inside the harvest root; `<DERIVE>` writes only below
+the project's `frontend/static/`, and its detail to `.ai-dev/harvest-source-materials/derive-images.md`.
 
-- **Configuration is a literal block at the top of the file**: the base URL, the hero set as an
-  explicit map of master id → why it is in the demo, the supporting listings as `(slug, max masters)`
-  pairs, per-listing and per-variant caps as named constants, a request delay, and a fallback URL map
-  for a hero the listings do not surface. Nothing about the scope is buried in the code.
-- **Heroes and supporting products are fetched differently, and the difference is a config fact.**
-  A hero master is fetched in every colour with its own product page each, with sizes, prices and
-  every image role. A supporting master is fetched once on its default colour; extra colours carry
-  imagery only and reuse the default colour's sizes and prices. Whichever asymmetry you choose,
-  **record it** — it is a limit of the fetch, of the kind §5 writes down.
-- **Images are cached by destination path**: a file that exists and is non-empty is not refetched. A
-  re-run after a change to the demo then costs a listing sweep, not a full refetch.
-- **Fetches are parallel but polite** — a small worker pool, a fixed delay, a retry with backoff, a
-  realistic user agent and the source's own language header. A failed fetch is an anomaly line, never
-  a silently missing record.
+`php <HARVEST> init --root <harvest-root> --base-url <url>` writes `harvest.json`, `source.php`,
+`README.md` and `fetch-list.md` into the root. The fetch is then two files of yours and one command:
+
+- **`harvest.json` — the scope, as literal configuration.** The source (base URL, storefront path,
+  language, currency, tax basis), the heroes as a map of master id → why it is in the demo, `hero_urls`
+  for a hero the listings do not surface, the supporting listings with their `max_masters`, the caps,
+  the margin, the `image_size_rewrite` rules that turn an asset URL into its largest variant (most CDNs
+  encode the size in the path; the survey found how), the editorial pages, the brand files, what is
+  skipped and why, and the fetch settings. Nothing about the scope is buried anywhere else.
+- **`source.php` — how this source's pages are read.** Two functions from the survey: `listing()` (the
+  masters on a listing page, the next page) and `product()` (one master record, one variant per colour,
+  sizes keyed by the source's own variant key, images with the source's own label). Read the structured
+  payload when the survey found one (`hv_json_ld()`, `hv_embedded_json()`), markup otherwise (`hv_dom()`).
+  The harvest root is outside the project, so the project's script-writing guards do not apply and
+  `source.php` is a durable artefact, not a scratchpad file.
+- **`php <HARVEST> run --root <harvest-root>`** writes `out/` (§12) and `harvest.log`. Heroes come in every
+  colour, each on its own page, with sizes, prices and every image role; a supporting master comes on its
+  default colour, and extra colours carry imagery only with the default colour's sizes and prices. The run
+  records this asymmetry in `coverage.json`: it is a limit of the fetch, of the kind §5 writes down.
+  Fetches are parallel but polite (a small pool, a fixed delay, retries with backoff, the source's
+  language, a user agent that names the tool: `fetch.user_agent`). The script reads robots.txt of each
+  host and refuses a disallowed path. Only the person sets `fetch.ignore_robots: true`; `report.md`
+  records the choice. The script refuses a host with a loopback, private or link-local address at every
+  redirect, stops a download at `fetch.max_file_mb` and `fetch.timeout_s`, and refuses an image of more
+  than 40 million pixels. Images keep the largest variant, land in
+  `out/images/<master>/<variant>/<role>-<n>.<ext>` with the source's label next to the role (a flat
+  `images/` directory loses the one fact §6 needs), and an existing file is not fetched again.
+- **Anomalies land in `out/report.md`** (exit 1): a hero not found in any configured listing, a product page
+  that failed to parse, a failed fetch, an image that 404'd, and every cap that was hit — it marks where the
+  harvest stops covering the source. Read each one.
 - **`--export-only` rebuilds every CSV and the report from the stored JSON without touching the
   network.** Most re-runs are export shape changes, and they must not cost a refetch.
-- **Anomalies accumulate into a list that lands in the report**: a hero not found in any configured
-  listing, a product page that failed to parse, an image that 404'd, a cap that was actually hit.
-  A cap that was hit is always listed: it marks where the harvest stops covering the source.
-- **Image roles are captured as roles.** Write each asset to
-  `out/images/<master>/<variant>/<role>-<n>.<ext>` and record, per record, the source's own label for
-  that asset alongside the normalised role. A flat `images/` directory loses the one fact §6 needs.
-- **Always store the largest available variant** of an asset URL (most CDNs encode the size in the
-  path; the survey found how). Downscaling is §7's job and can be redone; refetching cannot.
 
-The fetcher writes `out/` (§8). It does not write into the project, does not touch `data/import/**`,
-and does not run an import.
+The fetcher does not write into the project, does not touch `data/import/**`, and does not run an import.
 
 ---
 
@@ -251,32 +243,33 @@ CMS / editorial         <- never a product role; §8's editorial set only
 ## 7. Derivatives, not originals, enter the repo
 
 Originals stay in the harvest root. What crosses into the project is **web-sized derivatives, actually
-resized**:
+resized**, written by `<DERIVE>`:
 
-- **Genuinely resized — not copied and renamed.** Thumbnails are not produced by copying the
-  large file: a copied thumbnail makes every product tile on every listing download a full-size image. Assert the
-  derivative's pixel dimensions and byte size after writing it; a small variant whose byte size
-  equals the large one is a defect.
+```bash
+php <DERIVE> --from <harvest-root>/out/images --to frontend/static/images/<folder> \
+  --size small=400x400:crop --size large=1600x1600:fit --budget 15M
+```
+
+- **Genuinely resized — not copied and renamed.** A copied thumbnail makes every product tile on every
+  listing download a full-size image. The script reads each derivative back (pixel size, byte size) and
+  flags two sizes of one source with the same byte size: that is a defect.
 - **A portrait cropped to a landscape box keeps the heads.** A centre crop of a 2:3 portrait to 16:9
-  cuts through the head or face. Crop from the **top third**: an offset of roughly 1–5 % of the height
-  from the top, computed in **pixels** — never `0 0`. With `sips`, `-c <h> <w> --cropOffset <y> <x>`
-  measures from the top-left corner, but `--cropOffset 0 0` is ignored and gives a **centre** crop, and
-  an offset of `height − h` or more returns the image uncropped or padded with black — both with exit
-  0 — so assert the output's `sips -g pixelHeight -g pixelWidth` after writing it. Then **look at every cropped file**
-  (open it, zoom) before placing it: head, face and — when in shot — feet inside. A file cropped
+  cuts through the head or face. `:crop` cuts from the top (`--top-offset`, default 3 % of the height,
+  in pixels) and never upscales. Then **look at every cropped file** (the detail file lists them; open
+  it, zoom) before placing it: head, face and — when in shot — feet inside. A file cropped
   through the head cannot be fixed by CSS later (`../match-reference-design/references/visual-defects.md` (a)).
 - **Both URL columns of every image import row are filled** — the listing renders the small one and
   the product page the large one, so a row with one column filled gives broken thumbnails everywhere
   while the product page looks perfect. Same for both alt-text columns, per locale.
   (`project-data` (`../project-data/references/generate.md`) step 5 owns the column rules; follow them there.)
-- **Destination is the tracked static frontend directory** (`frontend/static/images/...`), never the
-  published assets directory — the next build overwrites the latter, and the alt text keeps rendering
+- **Destination is the tracked static frontend directory** (`frontend/static/images/...`; the script
+  refuses any other `--to`), never the published assets directory — the next build overwrites the latter, and the alt text keeps rendering
   so nothing looks broken until a screenshot.
 - **State a size budget before the first copy, and report the actual total after the last one.**
   Without one, tens of megabytes of product imagery reach git with no size decision taken anywhere,
   and a raw campaign hero can be a couple of megabytes on its own. Set a sensible default budget
-  yourself (sized to the needs list's image count at web size), log it as one decision; `du -sh` on
-  the destination is the report. An overrun is not asked about mid-run — it is reported at the final
+  yourself (sized to the needs list's image count at web size), log it as one decision, and pass it as
+  `--budget`; the script reports the destination's total against it. An overrun is not asked about mid-run — it is reported at the final
   review, where the preparer decides.
 
 ---
@@ -289,18 +282,18 @@ them puts product packshots into full-bleed homepage bands.
 - **Sized by the composition spec, not by what the source has.** The spec says how many panels each
   band carries, which aspect ratio each is, and whether it is full-bleed or contained. Fetch to that,
   plus the declared margin. Nothing else.
-- **Two directories.** `out/editorial/` is everything harvested from the homepage, collection and
-  topic pages, with `manifest.csv` mapping each stored file to the page and the URL it came from.
-  `out/editorial/selected/` is the curated subset, one subdirectory per demo beat, named for the
-  beat, with `index.csv` mapping every selected file back to its entry in the harvest — so any
-  selected image can be traced to a source URL in one lookup.
-- **Rename selected files for what they are and what size they are** (`hero-banner_2200x900.jpg`),
-  because the person wiring a band into a CMS block is choosing by aspect ratio.
+- **Two directories.** `run` stores everything harvested from the editorial pages of `harvest.json` in
+  `out/editorial/`, with `manifest.csv` mapping each stored file to the page and the URL it came from.
+  `php <HARVEST> select --root <harvest-root> --file editorial/<file> --beat <NN-slug> --as <what>` puts
+  a pick into `out/editorial/selected/<NN-slug>/` (one subdirectory per demo beat, named for the beat),
+  renamed for what it is and its size (`hero-banner_2200x900.jpg`, because the person wiring a band into
+  a CMS block is choosing by aspect ratio), and adds it to that folder's `index.csv` with its source URL —
+  so any selected image can be traced to a source URL in one lookup.
 - **Where the source has no campaign imagery for a beat, say so in the README** and name what you used
   instead (typically lifestyle product shots). That sentence keeps a later session from claiming a
   seasonal campaign exists.
-- **Brand assets** — logo, wordmark, favicon, brand fonts — land in `out/brand/` with a `source.csv`
-  of where each came from, and only from the customer's own brand. Structure and layout may be taken
+- **Brand assets** — logo, wordmark, favicon, brand fonts — are the `brand` list of `harvest.json`; `run`
+  puts them in `out/brand/` with a `source.csv` of where each came from. Only from the customer's own brand. Structure and layout may be taken
   from any reference; imagery, photography and logos only from the customer — that is `brand-project`'s
   asset-scope rule, applied here, not restated here.
 
@@ -308,17 +301,11 @@ them puts product packshots into full-bleed homepage bands.
 
 ## 9. Coverage is recorded as data, not remembered
 
-Everything below goes into the harvest README **and** into a machine-readable `out/coverage.json`, in
-the same run that fetched it:
-
-- **source**: base URL, the exact storefront path (locale/market), the date of the run.
-- **visited**: every listing slug fetched and how deep pagination went; every product page URL that
-  produced a record; every editorial page swept.
-- **caps**: each one, by name and value — colour cap for supporting products, master cap per listing,
-  page depth, image-role cap, request budget. A cap that was actually reached is flagged separately
-  from a cap that was merely configured.
-- **skipped**: what was deliberately not fetched, and why ("category-c range: no demo beat").
-- **failed**: fetches that errored, with the URL.
+`run` writes `out/coverage.json` in the same run that fetched it: **source** (base URL, storefront path,
+language, currency, tax basis, date), **visited** (each listing with its page depth, every product page
+that produced a record, every editorial page), **caps** (each by name and value, a cap that was reached
+flagged apart from one that was only configured), the fetch asymmetry, **skipped** (from `harvest.json`,
+with the reason) and **failed** (with the URL). Carry it into the harvest README in prose.
 
 > **Any later statement about what the source's range contains cites this file, or is phrased "in what
 > we captured".** For example, "the range has two", read from a harvest whose colour cap stopped
@@ -329,11 +316,9 @@ the same run that fetched it:
 
 ## 10. Legal and labelling — one short paragraph
 
-The harvest README opens with what the material is and what it is for. One paragraph, in this shape:
-
-> Source: `<url>` (`<which storefront, which language, which currency, what tax basis>`). All data is
-> `<customer>`'s public product data — label it **illustrative demo data** in the demo; do not imply
-> live `<target market>` assortment or pricing.
+The harvest README opens with what the material is and what it is for: one paragraph, which `init`
+writes from `templates/README.md.tpl` (the source, the **illustrative demo data** label, no implied live
+assortment or pricing). Fill in its storefront, language, currency, tax basis and target market.
 
 That paragraph is all this skill writes on the subject. Do not expand it into a rights section, do not produce a licensing
 checklist, and do not raise go-live imagery debt when the intake block says `purpose: demo` — a demo
@@ -345,63 +330,18 @@ rights confirmation; ask there, once.
 
 ## 11. Re-running and pivoting
 
-- **The harvest is re-runnable by construction** (§4): cached images, `--export-only` for export
-  changes, config at the top of the file. Re-running after a change to the demo must be a listing sweep
-  and a handful of new product pages.
-- **When the demo changes, the fetch list is re-derived from the new needs list** — §3 again, then
-  a diff against the previous list shown to the person (logged instead, in an autonomous run): added,
-  still needed, no longer needed.
-- **A pivot gets a sweep, in one message.** List everything the abandoned approach brought in —
-  harvest records, harvest imagery, and every derivative already copied into the project — as a single
-  removable set, so it can be struck out in a single pass. Without the sweep, images from the
-  abandoned approach stay in the project with no recorded purpose.
-- **A file referenced from a CSV cell is still in use.** Before any orphan sweep deletes an asset,
-  grep the CSV cells as well as the markup.
+When the harvest runs again, the demo changes, or the approach is abandoned, read `references/rerun-and-pivot.md` before the next fetch or delete.
 
 ---
 
 ## 12. Output contract
 
-```
-<harvest-root>/                         # beside the project, never inside it
-  README.md                             # §10 legal paragraph · §2 survey · hero table (price + why it is in the demo)
-                                        # · editorial picks mapped to demo beats · §5 gaps · §9 coverage in prose · caveats
-  fetch-list.md                         # §3, with the confirming "ok" dated — or, autonomous: "recommended list taken", dated + logged
-  harvest.py                            # §4 fetcher; config block at the top, --export-only
-  harvest.log                           # stdout of the most recent run
-  out/
-    products.json                       # one record per master × variant — name, colour, prices (gross/net, tiers),
-                                        #   sizes with the source's own variant keys, breadcrumb, copy, structured
-                                        #   details, source image URLs + local paths
-    products.csv                        # flat summary, one row per record, one column per demo-relevant attribute
-    sizes.csv                           # one row per size variant, keyed by the source's variant key
-    categories.json                     # breadcrumb chains seen
-    relations.json                      # related-product relations, for a related-products beat
-    coverage.json                       # §9 — source, visited, caps, skipped, failed
-    report.md                           # totals, hero listing with URLs, anomalies
-    images/<master>/<variant>/<role>-<n>.<ext>     # roles: main (packshot) · action (lifestyle) · secondary (back) · detail
-    editorial/                          # campaign imagery + manifest.csv (file → source page + URL)
-      selected/<NN>-<beat-slug>/        # curated picks per demo beat + index.csv back to the harvest
-    brand/                              # logo, wordmark, favicon, fonts + source.csv
-```
+Before you fill the harvest README or read a file under `out/`, read `references/output-contract.md` for the layout of the harvest root and which parts never bend to the source.
 
-Entity names bend to the source: a source with no colour axis has no `<variant>` level, a source with
-no related products has no `relations.json`. `README.md`, `coverage.json`, `report.md`, the role-named
-image tree and the two editorial manifests do not bend — they are what a later session and the data
-step read.
-
-**Handoff line** — one line, at the end of the run, exactly this shape:
-
-```
-harvest: <harvest-root>/out/   ready for project-data  source: dataset: <harvest-root>/out/
-  sku: products.csv:key            name: products.csv:name        category: products.csv:categoryPath
-  price: products.csv:priceGrossEUR (gross, incl. <x>% <market> VAT)
-  image: images/<master>/<variant>/  small<-main-1, large<-main-1 at full size
-  variant_axis: colour=products.csv:colourCode, size=sizes.csv:size
-  editorial (separate deliverable): editorial/selected/   coverage: coverage.json
-```
-
-The column names are read from the files you wrote, not remembered. This block is what `project-data`
+**Handoff line** — at the end of the run, print the block that `run` writes under `## Handoff` in
+`out/report.md`, with the field mapping `harvest:`, `sku:`, `name:`, `category:`, `price:` (with its tax
+basis), `image:`, `variant_axis:`, `editorial` and `coverage`. Its column names are read back from the
+written files. This block is what `project-data`
 `../project-data/references/generate.md` `dataset:` mode takes as its two inputs — the path and the field mapping — so
 an unmapped target here costs the data step a question round.
 
@@ -409,44 +349,4 @@ an unmapped target here costs the data step a question round.
 
 ## Verify & close
 
-Confirm each, in one line each:
-
-- [ ] Every fetched thing appears on the confirmed fetch list, and the fetch list cites a demo
-      beat or spec panel per row. The margin is stated.
-- [ ] The harvest root is outside the project clone; nothing was written to `data/import/**` or to a
-      published assets directory.
-- [ ] `coverage.json` exists and names source, date, visited listings and pages, every cap with its
-      value, what was skipped and what failed. Caps that were actually hit are flagged.
-- [ ] `report.md` anomalies were read, not just written — every hero not found, parse failure and
-      404 is either resolved or listed in the README.
-- [ ] Gaps are in the README with all three options and no ranking (autonomous: the recommended one
-      in the decision log, for the final review); no attribute was invented or borrowed.
-- [ ] Image roles are in the path, and the live product page's rendered `<img src>` was read for at
-      least each hero before any wiring.
-- [ ] Derivatives that entered the repo were resized (dimensions and byte size asserted), both URL
-      columns and both alt-text columns are filled, destination is the tracked static directory, and
-      the total against the logged budget is reported (any overrun carried to the final review).
-- [ ] Editorial selection matches the composition spec's panel count and aspect ratios; both
-      `manifest.csv` and `selected/index.csv` resolve every selected file to a source URL.
-- [ ] Every portrait cropped to a wider box was cropped from the top third and looked at — no head
-      or face cut; output dimensions asserted.
-- [ ] The README's opening paragraph carries the illustrative-demo-data label and the price basis.
-- [ ] The handoff block was printed, with column names read from the written files.
-
-## Pitfalls
-
-Format: **symptom → cause → fix.**
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| A very large harvest that is missing the product the story needs, or a whole category | The harvest ran before the needs list existed, so breadth substituted for a target list | Rule 0: the needs list and the composition spec are the scope. §3 fetch list, confirmed, before the first image |
-| A range size stated from the harvest contradicts the live listing | The scraper's own colour cap and unvisited listings were recorded nowhere, so a scraper artefact was read as a fact about the customer's catalogue | §9 `coverage.json` + README coverage; every later claim cites it or says "in what we captured, these: <named>" |
-| The tiles show a studio side-view; the live product page shows a three-quarter front shot, and cropping does not fix it | The harvest's own directory order was trusted over what the source renders | §6 — read the live page's `<img src>` and match the asset family before wiring; `project-data` C16 |
-| Every product tile on every listing downloads a full-size image | The small derivative was produced by copying the large file rather than resizing it | §7 — resize for real, then assert the derivative's dimensions **and** byte size; equal byte size is a defect |
-| Imagery vanishes after a rebuild, but a markup check passes because the alt text still renders | Images were written into the published assets directory, which the build regenerates | §1 and §7 — the tracked static frontend directory only; a markup check cannot see a missing binary |
-| Tens of megabytes of imagery in git, no decision recorded anywhere | No size budget was set, and raw campaign heroes run to a couple of megabytes each | §7 — set and log a default budget before the first copy, report the actual total, carry any overrun to the final review |
-| Images with no recorded purpose remain after a pivot | The abandoned approach's intake was never swept | §11 — on a pivot, list harvest records, harvest imagery and copied derivatives as one removable set, in one message |
-| A referenced PDF is deleted by an orphan sweep | The only reference to it lived inside a CSV cell, and the sweep only looked at markup | §11 — grep CSV cells before any orphan sweep; a cell-embedded reference is a reference |
-| A proposal to tag ordinary products with an attribute they do not have, so a category looks fuller | The demo was treated as ground truth and the source as adjustable | §5 — the source is ground truth; a gap gets three options and no fourth, and fabrication is never one of them |
-| The data step spends question rounds reconstructing master / colour / size semantics out of the harvest CSVs | The run ended without the handoff block, so the field mapping had to be re-derived by hand | §12 — print the handoff block with column names read from the written files |
-| Homepage bands filled with product packshots, or editorial fetched without a panel count, inflating the harvest | Editorial was treated as a by-product of the product fetch instead of its own deliverable | §8 — editorial is sized by the composition spec's panels and ratios, kept in its own tree, with a manifest per file |
+Before you close the harvest, read `references/verify-and-close.md` and confirm each line of it, in one line each.

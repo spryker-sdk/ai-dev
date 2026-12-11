@@ -1,6 +1,6 @@
 ---
 name: technical-specification
-description: Use when the user asks for a technical specification (tech spec) or a technical design document for a new Spryker feature, from a PRD or from business requirements. Creates the spec in steps with the user — a template first, then module dependency graph, ERD, transfer model, flow (sequence) diagrams, module API, test coverage outline, and risks — all as Mermaid diagrams and method signatures, with no implementation code.
+description: "Writes a technical specification for a new Spryker feature step by step: module graph, ERD, transfers, sequence diagrams, API, tests, risks. Use when asked for a tech spec or design doc."
 user-invocable: true
 ---
 
@@ -108,4 +108,3 @@ The user tells the assistant when the sections are ready.
 - **Real names:** Read the `*Interface.php` file (or the class file) of each existing Facade, Client, Service or plugin before you write its method name. Do not write a method name that you did not see in the code or define in section 2.8.
 - **Release types:** Show the expected release type (major, minor or patch) of each new or changed module in the module dependency graph.
 - **Test coverage:** Write a test coverage outline in section 2.9. Put the functional tests of the public API first.
-- **Last section:** Risks and Open Questions is always the last section.

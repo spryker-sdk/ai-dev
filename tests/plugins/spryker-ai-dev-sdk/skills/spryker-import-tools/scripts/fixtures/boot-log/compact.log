@@ -1,0 +1,8 @@
+[1A[0G[+] Building 4.1s (32/32) FINISHED
+ => [cli 1/8] FROM x 0.0s
+Loading demo data for EU region. 
+Install docker finished in 0s
+[33m Section demodata                                                               [39m
+Command import-demodata [vendor/bin/console data:import --config=data/import/local/full_${SPRYKER_REGION}.yml] [32m(In progress...)[39mCommand import-demodata [vendor/bin/console data:import --config=data/import/local/full_${SPRYKER_REGION}.yml] (61.73s)
+Command stripe [vendor/bin/console data:import --config=data/import/common/stripe/stripe.yml] (0.51s)
+Install docker finished in 89.51s

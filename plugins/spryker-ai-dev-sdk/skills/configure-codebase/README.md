@@ -24,23 +24,23 @@ flowchart TD
     M -- "yes" --> SK([Record skipped keep-shipped<br/>and stop])
     M -- "no — Ns = namespace.name" --> E1
 
-    E1["1 · Register the namespace<br/>config_default.php:<br/>PROJECT_NAMESPACE + PROJECT_NAMESPACES<br/>+ GlueBackendApiApplicationConstants"]
-    E1 --> E1B{"Grep every<br/>config_default-*.php overlay<br/>for a PROJECT_NAMESPACE<br/>re-assignment"}
+    E1["1 · namespace.php register<br/>config_default.php:<br/>PROJECT_NAMESPACE + PROJECT_NAMESPACES<br/>+ GlueBackendApiApplicationConstants"]
+    E1 --> E1B{"Every<br/>config_default-*.php overlay<br/>with a PROJECT_NAMESPACES<br/>re-assignment"}
     E1B -- "found (docker.dev, ci)" --> E1C["Patch each overlay to<br/>['Ns','Pyz'] — the base-file<br/>edit alone is NOT registration"]
     E1C --> E1D
     E1B -- "none left" --> E1D["Append 'src/Ns' to<br/>sourceDirectories() in all THREE<br/>spryker_api_platform.php files"]
 
     E1D --> E2["2 · Autoload<br/>composer.json psr-4:<br/>Ns → src/Ns<br/>NsTest → tests/NsTest"]
-    E2 --> E3["3 · Skeletons<br/>src/Ns/{Client,Glue,Service,<br/>Shared,Yves,Zed} + Zed/Translator/data<br/>tests/NsTest/{Zed,Yves,Glue,Shared}"]
+    E2 --> E3["3 · Skeletons (register)<br/>src/Ns/{Client,Glue,Service,<br/>Shared,Yves,Zed} + Zed/Translator/data<br/>tests/NsTest/{Zed,Yves,Glue,Shared}"]
 
-    E3 --> E4["4 · Test infrastructure<br/>root codeception.yml include + whitelist<br/>EVERY aggregate suite config found by<br/>ls tests/codeception.*.yml<br/>test-autoload.php NsTest branch"]
-    E4 --> SH{"Store helper already<br/>shipped by this clone?<br/>grep the suite codeception.yml files"}
+    E3 --> E4["4 · Test infrastructure<br/>namespace.php seed: the seed module, then<br/>include + whitelist of the root config and<br/>EVERY tests/codeception.*.yml<br/>test-autoload.php NsTest branch by hand"]
+    E4 --> SH{"Store helper already<br/>shipped by this clone?<br/>check lists the suites on the core one"}
     SH -- "present, suites repointed" --> INH["Inherit it — follow the<br/>pattern for new suites"]
     SH -- "absent" --> CRE["Create PyzTest StoreDependencyHelper<br/>resolving the store from the DB,<br/>repoint every suite modules.enabled"]
     INH --> SEED
     CRE --> SEED
 
-    SEED["Seed module tests/NsTest/Shared/Example<br/>namespace: NsTest\\Shared\\Example<br/>LocatorHelper projectNamespaces: ['Ns','Pyz']<br/>ExampleCest + ProjectNamespaceCest<br/>assert via the actor, never static Assert::"]
+    SEED["Seed module tests/NsTest/Shared/Example<br/>rendered from templates/seed/<br/>namespace: NsTest\\Shared\\Example<br/>LocatorHelper projectNamespaces: ['Ns','Pyz']<br/>ExampleCest + ProjectNamespaceCest<br/>assert via the actor, never static Assert::"]
     SEED --> SWEEP["Sweep EVERY projectNamespaces:<br/>already in tests/ and prepend Ns<br/>— can move test outcomes, apply deliberately"]
 
     SWEEP --> E5["5 · Frontend build — probe THREE shapes<br/>(a) projectNamespaces array → add<br/>(b) no array → append to<br/>componentEntryPoints/shopUiEntryPoints dirs<br/>(c) no settings.js — test the FACT:<br/>which settings file exists + ShopUi version<br/>≥2.0.0 → yves.settings.mts,<br/>else DEFER as post-boot verification<br/>tsconfig include · package.json globs<br/>LEAVE tsconfig.yves.json paths aliases"]
@@ -48,7 +48,7 @@ flowchart TD
     E6 --> E7["7 · eslint.config.mjs<br/>fix the Yves-TS glob that matches<br/>no project code — a post-boot gate<br/>with a NAMED rollback"]
     E7 --> E8["8 · architecture-sniffer<br/>optional — flag, don't assume"]
 
-    E8 --> VER{"Verify (static)<br/>Grep PROJECT_NAMESPACE across ALL<br/>config_default*.php — Ns in every one?<br/>BOTH NsTest AND PyzTest in the root +<br/>every tests/codeception.*.yml + whitelists?<br/>ZERO projectNamespaces: ['Pyz'] in tests/?<br/>php -l · JSON-validate with php"}
+    E8 --> VER{"Verify (static): namespace.php check<br/>PROJECT_NAMESPACES across ALL<br/>config_default*.php — Ns in every one?<br/>BOTH NsTest AND PyzTest in the root +<br/>every tests/codeception.*.yml + whitelists?<br/>ZERO projectNamespaces: ['Pyz'] in tests/?<br/>php -l · JSON-validate with php"}
     VER -- "an overlay still ['Pyz']" --> E1C
     VER -- "clean" --> POST(["Step done — but two GREEN PROOFS are<br/>post-boot (vendor/ needed):<br/>codecept build/run on the seed, and the<br/>Yves add-component + override-component probe"])
 ```
@@ -82,7 +82,7 @@ the namespace. All four are required — the first three pre-boot, the fourth ve
   inherited demoshop layer. Extending core when a Pyz class exists silently drops its overrides.
 - **The overlays clobber the base file.** `config_default-docker.dev.php` and `config_default-ci.php`
   re-assign `GlueBackendApiApplicationConstants::PROJECT_NAMESPACES = ['Pyz']` — in exactly the
-  environment the first boot runs, and in CI. Registration is only complete when a grep across
+  environment the first boot runs, and in CI. `register` patches each one; registration is only complete when `check` across
   *every* `config_default*.php` shows `<Ns>` in every assignment.
 - **A suite can go green on the wrong values.** `LocatorHelper` **overwrites** the runtime
   `PROJECT_NAMESPACES` from the suite's own YAML, so a suite left on `['Pyz']` exercises `src/Pyz`
@@ -92,7 +92,7 @@ the namespace. All four are required — the first three pre-boot, the fourth ve
 - **The shipped tests assume store `DE`.** The core `StoreDependencyHelper` hardcodes
   `DEFAULT_STORE = 'DE'`, so a non-`DE` project throws `StoreNotFoundException` deep inside a plugin
   and reads as a code bug. The fix is a project-level helper resolving the store from the DB — with
-  a detect-first grep, because some clones already ship it and some don't.
+  a detect-first check, because some clones already ship it and some don't.
 - **Inspect the file's real shape before editing it — and accept that it may not exist.**
   `frontend/settings.js` comes in three shapes, the third being **absent**: from ShopUi **2.0.0** the
   Yves builder is vendorized and the project settings file is `frontend/yves.settings.mts`
@@ -106,10 +106,10 @@ the namespace. All four are required — the first three pre-boot, the fourth ve
 - **`tsconfig.yves.json`'s `paths` aliases are deliberately left alone.** The build resolves each
   alias to its first entry, so prepending an empty `src/<Ns>/Yves` skeleton aborts
   `frontend:yves:build`. The namespace is wired through `settings.js` dirs instead.
-- **Every mandate gets a greppable check.** Step 4's two test-scoping
+- **Every mandate gets a check.** Step 4's two test-scoping
   mandates (every aggregate config; the `projectNamespaces` sweep) are easy to skip, so
-  § Verify checks them instead of trusting them: it greps for `<Ns>Test` **and** `PyzTest` in the
-  root config and every `tests/codeception.*.yml`, plus both coverage whitelists, and for **zero** `projectNamespaces: ['Pyz']` under `tests/`. The failure is
+  § Verify checks them instead of trusting them: `scripts/namespace.php check` looks for `<Ns>Test` **and** `PyzTest` in the
+  root config and every `tests/codeception.*.yml`, plus both coverage whitelists, and for **no** `projectNamespaces` list under `tests/` that does not start with `<Ns>`. The failure is
   bidirectional — one direction runs only `<Ns>`, the other only `Pyz`, and each reports `OK` while
   testing half the code.
 - **An `include` glob that matches nothing is a project-wide fatal.** `include: tests/<Ns>Test/*/*`
@@ -121,6 +121,19 @@ the namespace. All four are required — the first three pre-boot, the fourth ve
 - **Project-authored test code goes in `tests/<Ns>Test/`, never `tests/PyzTest/`** — anything in the
   Pyz tree sits in the merge path the next time it re-syncs from upstream. Closing check:
   `find tests/PyzTest -newer composer.json`.
+
+## Script
+
+`scripts/namespace.php` does the fixed part: `register` (Edits 1–3: every `PROJECT_NAMESPACES`
+assignment of the base file and the overlays, the API Platform source directories, the composer
+autoload, the skeletons), `seed` (the seed module from `templates/seed/`, and the include and
+whitelist lines, only when a module exists) and `check` (§ Verify, read-only). `--plan` makes
+`register` and `seed` print their edits and write nothing. Edits are additive; a
+file of an unknown shape is listed for a hand edit, never guessed. The script reads the namespace the
+clone ships (`Pyz` on a stock demoshop) from `config/Shared/config_default.php` and the `composer.json`
+autoload, so a clone that ships another namespace works the same way. The judgment edits stay with the
+model: the store helper, the `projectNamespaces` sweep, `test-autoload.php`, the frontend build, the
+lint configs. `tests/plugins/spryker-ai-dev-sdk/skills/configure-codebase/scripts/namespace.test.php` covers it with a fixture project.
 
 ## Output
 

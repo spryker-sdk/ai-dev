@@ -5,11 +5,45 @@ classifying a failing test, the publish check section before the first `storage-
 snapshot, the Phase 6.5 section before the Back Office crawl, and the report section before writing
 Phase 7.
 
+- [Phase 5 — the rules](#phase-5--the-rules)
 - [Phase 5 — regeneration is not read-only](#phase-5--regeneration-is-not-read-only)
 - [Phase 5.5 — classifying a failing test](#phase-55--classifying-a-failing-test)
 - [Publish check — storage and search row counts (Phase 0, Phase 4.9 / 5.5)](#publish-check--storage-and-search-row-counts-phase-0-phase-49--55)
+- [Phase 6.5 — the two parts](#phase-65--the-two-parts)
 - [Phase 6.5 — Back Office crawl, then the verifier](#phase-65--back-office-crawl-then-the-verifier)
 - [Phase 7 — what the report contains](#phase-7--what-the-report-contains)
+
+## Phase 5 — the rules
+
+- **Check `git status` after every command** — regeneration deletes tracked migration files and writes
+  generated config into unignored paths (matrix #61/#62). Command names differ; read `console list`.
+- A non-empty migration diff goes to the developer before anything touches a database. Record each
+  migration for the handover report: what it changes, its data-loss risk, and what its down migration
+  drops or narrows.
+- **Sniffer:** auto-fix the PHP files the upgrade changed first (`-f`), then compare with the sniffer
+  baseline. A new violation blocks, like a PHPStan or evaluator regression.
+- Tests: compare per suite with the test baseline, with the pinned invocation.
+- A tool's baseline is its Phase 1.2 re-take (`*-post-tooling.txt`), else its Phase 0 file. After a deferred tooling step the baseline is the
+  Phase 0 findings plus the findings from rules new in the tool version: compare with
+  `--baseline phase0` and take those tool findings out of its list.
+- **A re-take that the upgraded code stops.** After a deferred tooling step the re-takes run on the
+  upgraded code. A PHP fatal error there (for example a PHP 8.3 typed-member fatal) stops the sniffer
+  and the tests, and `check-baselines.php` names the re-take NO RESULT. Do this in order: fix the
+  fatal (Lane 1, `check-typed-members.php`), commit the fix on its own, then re-take.
+- **An incomplete PHPStan run is no result.** "Result is incomplete because of severe errors" means
+  that PHPStan did not analyse all code. `run-tools.php` prints `incomplete`, and `compare-tool-runs.php`
+  compares it with nothing. Fix the severe error it names, then run PHPStan again.
+- **PHPStan errors from the tooling bump are upgrade damage.** A new PHPStan major parses docblocks
+  more strictly: `phpDoc.parseError` errors appear in project code. The post-tooling baseline holds
+  them, so the comparison does not list them. Fix the docblock syntax that each error names. An
+  ignore, a baseline entry or a narrower path is a suppression (non-negotiable 5): never. A final
+  PHPStan count above the Phase 0 baseline is an open finding: section 12 needs `- open: phpstan`.
+- **A test run that aborted is no result.** A run that stops before its summary line, for example
+  at `settings.memory_limit` of codeception.yml, proves nothing for any suite. `run-tools.php`
+  prints `aborted` and the limit to use. Run the same run again with `--memory-limit <value>`: it
+  passes Codeception's `-o "settings: memory_limit: <value>"` and leaves the project file unchanged.
+  Name the limit in the report. A change of codeception.yml needs the developer's yes. When the run
+  aborts again, tell the developer; never call the suites verified.
 
 ## Phase 5 — regeneration is not read-only
 
@@ -42,7 +76,8 @@ script). Read `console code:sniff:style --help` for how it takes a path or modul
    `git diff --name-only --diff-filter=AM "$(cat .spryker-upgrade/state/base-ref)" -- '*.php'`.
 2. Auto-fix those files first (`code:sniff:style -f <path>`, or `phpcbf <files>`), and review the
    fixer's diff — it is part of the upgrade diff.
-3. Run the sniffer over the same scope Phase 0 used and compare with the sniffer baseline
+3. Run the sniffer over the same scope Phase 0 used (`run-tools.php` runs the pinned entry point)
+   and compare with the sniffer baseline with `compare-tool-runs.php`
    (`sniff-post-tooling.txt` when Phase 1.2 re-took it, else `sniff-baseline.txt`; after a deferred
    tooling step, the Phase 0 findings plus the new-rule findings). A violation that is not in the
    baseline blocks, like a PHPStan regression; fix it by hand. Never add an ignore rule or exclude a
@@ -51,10 +86,21 @@ script). Read `console code:sniff:style --help` for how it takes a path or modul
 ### Comparing the test run with the baseline
 
 Compare per suite against the test baseline — `codecept-post-tooling.txt` when Phase 1.2 re-took it,
-else `codecept-baseline.txt` — with the exact invocation Phase 0 pinned. A test that was red in the
+else `codecept-baseline.txt` — with the exact invocation Phase 0 pinned. `compare-tool-runs.php`
+lists, per suite, the tests that fail now and did not fail in the baseline. A test that was red in the
 baseline and is still red is not upgrade damage — list it under "Tests already red before the
 upgrade". A test that was green and is now red is classified in Phase 5.5 (app damage, harness
 damage or environment noise).
+
+`compare-tool-runs.php` groups the new failures by failure message (`<n>x <message>`, then the
+tests). Classify each group. Give a cause to a group only; never give one cause to groups with
+different messages until a fix shows that they share it.
+
+**A suite with many red tests in the baseline gives no signal.** When more than 10 % of the tests
+of a suite were red in the test baseline, a new failure in it hides among the old ones.
+`run-tools.php` prints a `no signal` line after the baseline tests, and `check-baselines.php` a
+NOTE. Tell the developer which suites give no signal. Never count them as verified: section 12 of
+the report lists each as `- not-proven: <suite> — <reason>`.
 
 ## Phase 5.5 — classifying a failing test
 
@@ -92,9 +138,11 @@ label, timestamp, engine, database name, table count and total rows:
 
 - the same `data/import` set and the same stores;
 - a full import (`docker/sdk up --data`, or the same `data:import` configuration);
-- the publish queues drained before the snapshot: the worker idle and every queue at length 0
-  (`script -q /dev/null docker/sdk cli vendor/bin/console queue:worker:start --stop-when-empty`, then
-  the broker's management UI). A snapshot taken while events are still queued under-counts.
+- the publish queues drained before the snapshot (`script -q /dev/null docker/sdk cli vendor/bin/console
+  queue:worker:start --stop-when-empty`). `--snapshot` reads the queue lengths from the broker's management
+  API (`SPRYKER_BROKER_API_HOST`, `--broker-url`) and exits 1 with `REFUSED` when one is not 0, writing
+  nothing. It also stores a hash of `data/import/**/*.yml` and `config/Shared/stores.php`; `--compare`
+  exits 1 with `REFUSED` when the hashes differ.
 
 Reading `--compare` (`storage-search-counts-report.json`):
 
@@ -110,6 +158,28 @@ Reading `--compare` (`storage-search-counts-report.json`):
 
 Without the `before` snapshot (`check-baselines.php --no-data`) the publish check is not done; the
 report says so and names matrix #80 as unverified.
+
+## Phase 6.5 — the two parts
+
+A page list derived from what the upgrade touched never visits the pages a vendor-to-vendor conflict
+breaks. So this phase has two parts, in order:
+
+1. **The deterministic crawl of the whole Back Office** — every navigation page and every table data
+   endpoint — against the final code:
+   ```bash
+   SPRYKER_BACKOFFICE_USER=<user> SPRYKER_BACKOFFICE_PASSWORD=<password> php $UP/backoffice-smoke.php --url <zed base url>
+   ```
+   `backoffice-smoke-report.json` marks each problem `inBaseline`. **Any page or endpoint that is not
+   in the baseline is upgrade damage**, however unrelated it looks (matrix #72). Fix and re-run until
+   there is no new failure. The crawl requests table endpoints as a plain GET without DataTables
+   parameters, so an endpoint failing only in the crawl is confirmed in the browser (step 2) first.
+2. **The visual and manual checks go to the `spryker-verifier` agent**, not the main agent. Spawn it
+   with acceptance criteria built from what the upgrade touched (merged templates, table overrides, CSS
+   framework majors, layout and login templates, the asset build, the storefront if `yves` exists) —
+   the criteria table is in [references/verification.md](references/verification.md). It returns
+   PASS / FAIL / BLOCKED per page with a screenshot and the browser console. One at a time.
+
+Console errors, 500s and missing styling are upgrade damage; an unvisited page counts as unverified.
 
 ## Phase 6.5 — Back Office crawl, then the verifier
 
@@ -165,11 +235,20 @@ Build the criteria from what the upgrade touched:
 | a storefront (only if `yves` exists) | home, a category, a product page, cart and checkout up to the summary step render with no console error |
 
 Per page, the verifier captures a screenshot and reads the browser console — a clean-looking page with
-`Uncaught TypeError` in the console is a failure. Run one browser-driving verifier at a time. Save its
-verdicts to `.spryker-upgrade/state/verifier-report.md` and quote them in the report.
+`Uncaught TypeError` in the console is a failure. Run one browser-driving verifier at a time. Name
+the report path `.spryker-upgrade/state/verifier-report.md` in its prompt: without a path, it writes
+`.ai-dev/verifier-report.md`. Quote its verdicts in the report.
 
 Console errors, 500s and missing styling are upgrade damage. An unvisited page counts as unverified:
-record what could not be reached and why. If the environment cannot boot, say which of these checks
+record what could not be reached and why.
+
+**A plugin stack without data is not proven.** A replaced or added plugin stack runs only when its
+page or flow has data, for example order-detail expanders need an order. A page that renders with no
+such data proves nothing about the stack. Tell the developer. In section 12 of the report write
+`- not-proven: <plugin stack> — <the data that is missing>`, and never call that stack verified
+elsewhere in the report. Record the check of an applied deprecation swap with `deprecations.php check
+<item> passed|blocked`, and a blocked check of a performance fix as `applied-unverified`
+([performance.md](performance.md)): `check-upgrade-report.php` then requires the not-proven line for each. If the environment cannot boot, say which of these checks
 that costs rather than omitting the section.
 
 ## Phase 7 — what the report contains
@@ -212,5 +291,27 @@ shows the shape. Required sections:
 12. **What is proven and what is not** — give each claim its scope ("the Zed functional suites pass in
     the container" and "the suite passes" are different statements). For every check that did not run,
     name it and the matrix row it would have caught.
+
+`php $UP/check-upgrade-report.php developer <report>` checks the report against the state files. It
+needs the 12 headings, each starting with its name above (a number before it is allowed); the line
+`Majors: <N>` in section 1 (`lock-diff-report.json` must exist); every line of
+`failing-tests-baseline.txt` written as a whole name; and, in section 12, three kinds of line, each
+with a reason after the dash:
+
+- `- not-run: <id> — <reason>`: exactly the ids `check-upgrade-report.php unproven` prints. A
+  missing, extra or unknown id is a problem. A final test run that aborted counts as not run. The
+  Glue API smoke check (`api-smoke`) counts as not run when no `api-smoke-report.json` is newer than
+  `api-smoke-baseline.json`, or when the baseline is missing. A baseline that records "not
+  applicable" needs no line.
+- `- not-proven: <subject> — <reason>`: each suite without signal in the test baseline (required),
+  each plugin stack that no data exercised, each `applied-unverified` performance fix (required) and
+  each applied deprecation swap with a blocked check (required). A not-proven subject that a line outside section 12
+  calls verified is a problem.
+- `- open: phpstan — <reason>`: required when the last PHPStan run after the upgrade has more
+  errors than the Phase 0 baseline, or no complete result.
+
+`unproven` prints the required lines: paste them. No other text of section 12 counts. Exit 0: no
+problem and no open item. Exit 1: a problem; detail in `report-check.txt`. Exit 2: no report file.
+Exit 3: no problem, and the script lists the open items (the lines above): tell the developer each one.
 
 Ask before committing; the pull requests to deliver are in SKILL.md § Phase 7.

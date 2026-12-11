@@ -1,0 +1,7 @@
+{
+    "name": "spryker-shop/b2b-demo-marketplace",
+    "description": "Fixture for preflight.test.php",
+    "require": {
+        "php": ">=8.3"
+    }
+}

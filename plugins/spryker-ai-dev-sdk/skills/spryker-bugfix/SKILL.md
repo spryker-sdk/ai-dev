@@ -1,19 +1,11 @@
 ---
 name: spryker-bugfix
-description: >
-  End-to-end bug-fixing workflow: from an optional tracker ticket (JIRA, GitHub Issues, or any
-  service) or a plain bug description to a committed,
-  validated, QA-accepted fix on a bugfix branch (autonomous mode adds a pushed Draft PR +
-  CI watch). Orchestrates reproduce → root-cause → fix → functional tests → static checks →
-  review → QA → Cypress E2E coverage (when warranted) → final verification via the project's stage
-  skills. Trigger — "fix this bug",
-  "fix ticket XY-1122", "broken, reproduce and fix it": any bug symptom PLUS the expectation of a
-  DELIVERED fix. NOT for a single isolated step (one test, "just run CI"), new features,
-  refactors without a symptom, or investigation-only requests ("just find where it goes wrong,
-  don't fix").
+description: "Fixes a bug end to end: reproduce, root cause, fix, tests, static checks, review, QA, commit on a bugfix branch. Use when a bug or ticket needs a delivered fix, not only an analysis."
 ---
 
 # Spryker Bug-Fixing Workflow
+
+Boundary: use it for a bug symptom plus the expectation of a delivered fix. Not for a single isolated step (one test, "just run CI"), new features, refactors without a symptom, or investigation-only requests ("just find where it goes wrong, don't fix").
 
 This skill drives a bug from intake to a delivered, validated fix. It is an **orchestrator**: each
 stage delegates to an existing installed skill. Your job is to run the stages in order, carry context
@@ -54,8 +46,15 @@ companion files in this directory:
 - [stages.md](stages.md) — complete per-step instructions (Steps 0–12) + the stage→skill quick map.
   **Read the relevant § before executing each step below.**
 - [reference.md](reference.md) — the run-lean context discipline (`$BUGFIX_DIR`, State Object),
-  operating principles, the decision & question log, and the red-flags list. **Read it once at the
-  start of every run, before Step 0.**
+  operating principles, the decision & question log, and the red-flags list. **At the start of every
+  run, before Step 0, read § Run lean — the orchestrator is a coordinator, not a worker, § Operating
+  principles and § The decision & question log.**
+
+**Locations.** `<RUN-LOG>` is `<skill-dir>/../spryker-customization/scripts/run-log.php`, where
+`<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded.
+Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the
+project root; `php <RUN-LOG> --help` gives the modes, output and exit codes. It writes every line of
+`run.log` and `decisions.md` (run `spryker-bugfix/<bugfix-id>`).
 
 ## Context discipline (summary)
 
@@ -75,7 +74,9 @@ attempt task. The task list is the live, at-a-glance checklist a human (or a res
 see where the run stands — it **survives compaction and scheduled wake-ups**, complementing the
 append-only `run.log` timeline (the log is the history; the task list is the current state). This is the
 same pattern the PRD workflow uses. Details: [stages.md](stages.md) § Step 0 (plan task list) and
-[reference.md](reference.md) § Plan task list.
+[reference.md](reference.md) § Plan task list. A resumed run starts with `php <RUN-LOG> show
+spryker-bugfix/<bugfix-id>`: it prints the open steps, the OPEN items, the attempt, the branch and the
+last lines of `run.log`.
 
 ## Principles (summary)
 
@@ -95,7 +96,7 @@ structured multiple-choice questions, asked in two back-to-back batches of four)
 free-text description), base branch, env freshness, pre-push personal review, **PR delivery** (create a
 PR or not, and via which channel — auto / `gh` / a named forge MCP / push-only), **Cypress E2E
 coverage** (auto / always / skip — gates Step 9b), and extra expectations
-beyond the default scope. Then create `$BUGFIX_DIR` + `run.log` step logger, **probe `PR_CHANNEL`**,
+beyond the default scope. Then create `$BUGFIX_DIR` with `php <RUN-LOG> init` (the step logger), **probe `PR_CHANNEL`**,
 handle the env-reset decision, and — only if a ticket was given and its tracker is reachable — pull the
 ticket for extra context. Read [stages.md](stages.md) § Step 0 before executing this stage.
 

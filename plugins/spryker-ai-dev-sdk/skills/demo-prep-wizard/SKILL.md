@@ -1,6 +1,6 @@
 ---
 name: demo-prep-wizard
-description: "Use when a demo is coming and the job is to prepare it end to end — 'we have a demo coming up', 'help me prepare a demo for <customer>', 'prepare the demo', 'here is the briefing for the demo', 'what do we need for this demo'. The demo-side parallel of `project-starter-wizard`: that one turns a demoshop clone into a project, this one takes the demo the preparer already has and drives the gathering and shaping of everything it needs — intake, requirements, design reference, harvest, build, rehearsal, handover report. It orchestrates: every phase is owned by a named skill (`demo-intake`, `match-reference-design`, `harvest-source-materials`, `project-data`, `demo-run-sheet`, …) and this skill never re-implements harvesting, design or data mechanics. Also the resume entry when a prior run left `.ai-dev/demo-prep.md`."
+description: "Prepares a customer demo end to end through the owning skills: intake, requirements, design, harvest, build, rehearsal, handover. Use for 'prepare the demo', a demo briefing, a resumed run."
 ---
 
 # demo-prep-wizard
@@ -30,7 +30,7 @@ and feel; the engineering is yours.
   the demo walks through, how it should look, and whether a result looks right.
 - **When they must act, give one command** in its own code block, what it does in one sentence, and
   nothing else.
-- The plain-language table in `../project-starter-wizard/references/interview.md` applies to every line
+- The plain-language table in `../project-starter-wizard/references/interview.md` § Plain language applies to every line
   shown to them.
 
 **Open the local shop through a browser-automation MCP server**, not a built-in browser pane that prompts the person for each action on a local host. The `spryker-runtime` skill's **Browser tool map** gives the tool name for each capability under Claude in Chrome and under Playwright MCP.
@@ -84,17 +84,22 @@ it lives in its `brief:` line, so a resume hours later does not have to ask agai
 | 3 | Design reference | **`match-reference-design`** | the composition spec (`spec.md`) | the spec is recorded; in an autonomous run your recommended version is taken, logged, and shown at the final review (that skill's §1.4) |
 | 4 | Harvest | **`harvest-source-materials`** | the gathered material, its coverage record, the gap list | coverage recorded against phase 2; every gap named |
 | 5 | Build | **the project track** — `project-data`, `define-stores`, `translate-content`, `match-reference-design`, `boot-and-verify` | a booted shop carrying the harvested material | `boot-and-verify`'s verdict (`.ai-dev/verifier-report.md`) |
-| 6 | Rehearsal | **this skill** (+ `spryker-verifier` for anything behind a login) | `.ai-dev/rehearsal.md` — pass/gap per beat | every beat passes or is a named, accepted gap |
+| 6 | Rehearsal | **this skill** (+ `spryker-verifier` for every beat) | `.ai-dev/rehearsal.md` — pass/gap per beat | every beat passes or is a named, accepted gap |
 | 7 | Handover report | **`demo-run-sheet`** | the report the presenter works from and the team takes over | the preparer has the report |
+
+**Locations.** `$WZ` is `<skill-dir>/../project-starter-wizard/scripts` (`preflight.php`,
+`wizard-step.php`), where `<skill-dir>` is the path reported as `Base directory for this skill:` when
+this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`.
+Run the scripts from the project root; `--help` gives the flags, output and exit codes.
 
 ### Before phase 1 — what the machine needs, checked first
 
-Run `project-starter-wizard`'s pre-flight checks read-only, before the first question: Docker running,
-disk space, and the host names in `/etc/hosts` (`../project-starter-wizard/references/preflight.md`).
-Anything the preparer must do goes into **one** up-front message — each item one sentence plus the
-exact command to copy — so nothing surfaces an hour later. Nothing to do → say nothing and start. On an
-unmodified clone, also capture the gate baseline now (`validate.php gate --save .ai-dev/gate-baseline.json`)
-— later phases touch the clone, and the harvest's copies and `.ai-dev/` are expected changes, not a question.
+Run `php $WZ/preflight.php --only docker,disk,hosts` before the first question: Docker running, disk
+space, and the host names in `/etc/hosts`. It only reads. Everything in its DEVELOPER bucket goes into
+**one** up-front message — each item one sentence plus the exact command it prints — so nothing
+surfaces an hour later. Nothing to do → say nothing and start. On an unmodified clone, also capture the
+gate baseline now with `php $WZ/preflight.php baseline` (exit 0: a sound baseline) — later phases
+touch the clone, and the harvest's copies and `.ai-dev/` are expected changes, not a question.
 
 ### 1 · Intake
 
@@ -166,7 +171,8 @@ line names the beat that demands it:
 
 **Write the list into `.ai-dev/demo-prep.md` under `## Needs`** — one `### <id> — <title>` section per
 beat, then `key: value` lines (`story`, `actor`, `products`, `categories`, `facets`, `blocks`,
-`strings`), with prose free around them. That shape is what
+`strings`), with prose free around them. Items are split on `,` or `;`; attributes go in brackets after
+the item (`products: Hero Jacket (navy, €249)`), and a facet is `facets: colour: Navy, Red; size: S, M`. That shape is what
 `validate.php demo-needs` parses at phase 6 — once phase 5 has built the import, rewrite each beat's
 `products`/`categories`/`blocks`/`actor` to the SKUs, keys and persona emails it produced — so the data
 gaps are found by a command instead of by hand. Fields the brief does not state are left out, never guessed. Before phase 3, give the preparer
@@ -192,8 +198,11 @@ first means fetching without the ratios and then fetching again.
 Delegate to `harvest-source-materials`, driven by the phase-2 needs list and the phase-3 spec. Hand it
 both; take back its coverage record and its gap list.
 
-**Gate:** the harvest's coverage record read against the phase-2 list, line by line — every product,
-category, facet, block and image either covered or on the gap list. A gap is carried forward named; it
+**Gate:** `php $WZ/wizard-step.php done harvest-source-materials` runs `harvest.php verify` against the
+phase-2 list: every product, category, facet, block and image is in the harvest or on the README gap list,
+compared as whole values (`harvest-source-materials/references/verify-and-close.md`). Write an `imagery:` item as
+the `<what>` that `harvest.php select --as` gets, a ratio may follow.
+Exit 0 `done`; exit 1 the row stays `in-progress` and names the uncovered items. A gap is carried forward named; it
 is never closed by substitution.
 
 ### 5 · Build
@@ -204,25 +213,16 @@ Hand off to the project track. Nothing here is this skill's to do:
 - **`define-stores`** for the store/locale/currency shape the demo needs;
 - **`translate-content`** when the demo names wording in another language or register;
 - **`match-reference-design`** for the look, against the phase-3 spec;
-- **`boot-and-verify`** for the boot and the independent verdict;
+- **`boot-and-verify`** for the boot and the independent verdict; for an AC behind a login, do the
+  script logins of [references/logins.md](references/logins.md) first and put its table into the verifier prompt;
 - **`spryker-customization`** for every row confirmed as "a small working version", invoked with the
   **demo preset** (its Step 0): PoC quality bar, screenshots on, everything else off. Hand it the row
   and the beat; it asks the preparer nothing technical.
-- **The two consumer rows** (phase 2) — only when `audience` is `consumer` or `both`. A `business` demo has
-  neither, runs no customization before the first boot, and boots as usual. Guest access and guest checkout → **`spryker-customization`**, demo
-  preset, following [the B2B guest-checkout recipe](../spryker-customization/references/b2b-guest-checkout.md)
-  from its part 1 (the guest-access installer defaults) through the checkout changes. The installer writes
-  those defaults only into an empty table, so the clone's state decides when the row runs:
-  - **Unmodified clone:** run this row after `project-starter-wizard`'s pre-boot steps (1–7) and before its
-    step 8, and tell the skill to use the demo preset's **pre-boot mode** (file edits only). `boot-and-verify`
-    asserts the guest journey after the first boot; the phase-6 rehearsal walk supplies the screenshots.
-  - **Clone already booted:** its report says "needs a reset": that reset is yours to order — invoke
-    `boot-and-verify` for it (§3b, a trusted rebuild on a demo clone), which then asserts the guest journey per store.
-  Hiding the business-only screens → **`match-reference-design`** §12 (shown only to a logged-in company user).
+- **The two consumer rows** (phase 2) — when `audience` is `consumer` or `both`, read `references/consumer-rows.md` before phase 5 starts. A `business` demo has neither.
 
 If the demo runs on a clone that is still an unmodified demoshop, this phase **is**
 `project-starter-wizard` with `purpose: demo`. Its **demo fast path**
-(`../project-starter-wizard/references/interview.md`) takes the shop's name, the countries, languages
+(`../project-starter-wizard/references/interview.md` § Demo fast path) takes the shop's name, the countries, languages
 and currencies, what happens to the sample products and the reference sites from `up_front` — **it
 asks nothing again**, and the one-sitting confirmation (`up_front_confirmed_at`) is its confirmation.
 Everything technical is derived. Let it own its own state file.
@@ -275,24 +275,44 @@ It proves the data exists, not that the story reads well, so the walk follows:
 
 - Walk each beat in the browser. A `curl | grep` does not count as evidence for a beat: markup shows
   that a string is present, not that the beat looks or works right.
-- **Anything behind a login is delegated to the `spryker-verifier` agent** with the AC written out; this
-  skill does not log in.
+- **Every beat is run by the `spryker-verifier` agent**, not only paths behind a login: pass it the beat as the
+  AC and use the beat id as the AC id. Name `.ai-dev/rehearsal-verifier-report.md` as the report path
+  when you delegate: the default path `.ai-dev/verifier-report.md` holds the build verdicts. The report
+  has one `VERDICT <beat id>: PASS|FAIL|BLOCKED` line per beat. `done rehearsal` refuses a `pass` without a PASS verdict.
+- **All logins happen before the walk, with the script first.** Read [references/logins.md](references/logins.md)
+  before the first verifier call. Write the `## Logins` table (actor, app, account, beats) in `.ai-dev/rehearsal.md`.
+  Run `php <skill-dir>/../spryker-runtime/scripts/runtime.php login <app> <user>` once per actor. When the
+  browser refuses the password, ask the preparer once, before the walk, to log in as every actor of the table.
+  A `blocked: login` result names the `login` command and its exit code.
 
 **Gate:** every beat either passes or is a **named, accepted gap** — named to the preparer, accepted
 by the preparer (in an autonomous run, at the final review; the step is `done` once the walk is
-recorded). Mark this step `done` only when `.ai-dev/rehearsal.md` carries pass/gap lines written
-after the last rebuild. A gap stays recorded as a gap; it is never reworded
+recorded). Close it with `php $WZ/wizard-step.php done rehearsal`: it runs `gate --strict` and refuses
+`done` while a beat is `pending`, while a need has no beat row, a result is not one of the four forms, while `.ai-dev/rehearsal.md` or the verifier report is older than the last rebuild, while two verdict lines of one beat disagree, or while
+the design acceptance is out of date. A gap stays recorded as a gap; it is never reworded
 into something the demo happens to do well.
 
 **A rehearsal fix that edits a template or style re-runs `match-reference-design` §11a** before `build` or
-`rehearsal` is marked `done`: either step is `done` only with a `.ai-dev/design-acceptance.md` newer
-than both the newest template or style edit and the last rebuild.
+`rehearsal` is closed: `wizard-step.php done build|rehearsal` refuses `done` without a
+`.ai-dev/design-acceptance.md` newer than both the newest template or style edit and the last rebuild.
+
+**After a fix batch, re-walk only what the fixes can change.** Do not walk all beats again:
+
+1. Record each fix in `.ai-dev/rehearsal-fixes.md` as `FIX <beat id>[, <beat id>…]: <what changed>`.
+   Name every beat whose pages or data the fix touches; use `FIX none: …` for a fix that touches no beat.
+2. Brief the verifier with the beats that were not PASS in the first walk, plus every beat the fix log names. List the other
+   beats as "not re-walked". Name `.ai-dev/rehearsal-rewalk-report.md` as the report path.
+3. After a full rebuild or a data reset, walk every beat again.
+
+`done rehearsal` keeps the earlier verdicts and lets the re-walk verdicts win. The rules are in
+[references/state-file.md](references/state-file.md) § Rehearsal re-walk.
 
 ### 7 · Handover report
 
 Delegate to `demo-run-sheet`. It takes its demo points from the brief, one per requirement, in the
 brief's order and wording, and the format from `up_front.handover_format`, in every run. The report
-lands in `.ai-dev/demo-handover-report.html` or `.md`.
+lands in `.ai-dev/demo-handover-report.html` or `.md`. `demo-run-sheet` starts it with `handover-check.php
+skeleton` and fills only the `<write: …>` markers, so this step runs in the main session.
 
 ---
 
@@ -308,75 +328,13 @@ confirmation means phase 2 is not closed: close it before going on.
 
 ## Run modes — one sitting, then silence
 
-**Autonomous (the recommended mode) runs from start to finish without the preparer in between.** Three
-moments with the preparer: the routing-table confirmation, the one sitting (with its confirmation), and
-the final review — nothing in between. After the routing table (phase 2):
-
-1. **One sitting, up front** — straight after the routing table is confirmed, ask everything the run
-   will ever need, in as few structured-question calls as possible (up to four questions each), each with
-   the recommended option first:
-   - **products that must appear** — names or links (unless the brief already names them);
-   - **the intake block's open questions** — in plain words, each with your recommendation;
-   - on an unmodified demoshop, **the demo fast path's questions** — the shop's name; the countries,
-     languages and currencies; what happens to the sample products
-     (`../project-starter-wizard/references/interview.md` → Demo fast path);
-   - **the handover report format** — `demo-run-sheet` §0's question and options, stored as its token;
-   - **run mode — last**: "Run it through and tell me when it's ready (Recommended)" or "Check in with
-     me after each step".
-
-   Then **one confirmation** listing every answer and every derived value (domain, region and store
-   codes from the fast path; the harvest folder — `harvest-source-materials` §1's default beside the
-   project; the site(s) the look is matched to — the intake's source URL unless the brief names
-   others, shown here, not asked), write it all under `up_front:` and stamp `up_front_confirmed_at`.
-   Every delegate reads its answer from there instead of asking again. The sitting happens in every
-   run — run mode is its last question — so a collaborative run starts from the same answers.
-2. **Silence until done.** No further questions. The two checkpoints that depend on material not seen
-   yet — the design spec (phase 3) and the harvest fetch list (phase 4) — take your recommended version,
-   get one decision-log line each, and are shown in the final review. Visual sign-offs and rehearsal
-   gaps are collected, never asked mid-run.
-3. **One final review** — see "The final review" below. Changes asked for there are a follow-up pass.
-
-Only a hard-stop interrupts the silence: something only the preparer can do (starting Docker, the one
-`/etc/hosts` command). A third rebuild is not one — the agent logs its reason and continues (phase 5).
-The routing table is never autonomous — it comes before the sitting.
-
-**Collaborative** — a one-line result and an explicit "Continue to `<next phase>`?" at each phase
-boundary; every decision surfaced as a question with a recommendation, at the moment it arises.
-
-Neither mode relaxes the hard-stops: a `⚠ ACTION NEEDED` prerequisite, an irrecoverable action, and a
-phase failure return control in both.
-
-## The final review — autonomous runs
-
-After phase 7, one message and one question. Show, per page, the reference next to the result; each
-small working version's screenshots; the gap list with what each gap means for the story; the look we
-matched to and the list of pictures and texts we gathered, both taken as recommended; any decision
-logged mid-run for this review; and the handover report's path. Ask once: "Does this look
-right, and are these gaps OK?" Record accepted gaps in `gaps_accepted`. Anything they want changed is a
-follow-up pass through the phase that owns it.
+Straight after the routing table is confirmed, read `references/run-modes.md` § Run modes and run the one sitting. After phase 7 of an autonomous run, read § The final review of the same file.
 
 ---
 
 ## Skip-ahead — this skill is usable from any phase
 
-**A demo can start at any phase.** Infer from what the preparer said and supplied which of these they
-are in (never a question), state the entry phase in one line, write it to `entry_phase`, mark the skipped phases `skipped (<reason>)` in the Steps table so
-resume never lands on one, and start there.
-
-| the preparer says | entry | what you still need first |
-|---|---|---|
-| "here is the briefing for the demo" | **1** | nothing |
-| "a second demo on the project we already built" | **2** | the new demo's beats, from wherever they were supplied; the earlier run's `## Needs` block stays as prior art and is never overwritten |
-| "here is the demo, what do we need" | **2** | nothing — the beats are the input, and phase 2 derives the needs from them |
-| "I already have the material — build it" | **5** | the phase-2 needs list, even if you derive it in one pass: phase 6 has no acceptance criterion without it, and the harvest coverage gate is skipped by a preparer who has done the harvesting themselves |
-| "we ran this before, continue" | **resume** | read `run_mode` and `answers_confirmed_at` from `.ai-dev/demo-prep.md`, continue from the first phase that is not `done`/`skipped` |
-
-**Resume rule (the same as the wizard's):** resume from the frontmatter **only when
-`answers_confirmed_at` is present**. Without it the routing was never confirmed — say so in one line,
-then re-show the table with the recorded rows as candidates. Without `up_front_confirmed_at`, re-run
-the one sitting before any delegate starts. Resuming from a just-rejected state file treats it as an
-accepted answer set and skips the re-asking entirely, which leaves deleting the state directory by
-hand as the only way out.
+When the preparer starts at a phase other than 1, or asks to continue an earlier run, read `references/skip-ahead.md` before the first step.
 
 ---
 
@@ -398,12 +356,20 @@ harvesting, design or data mechanics.**
 - **`harvest-source-materials` runs as its own skill.** Hand it the phase-2 needs list and the
   phase-3 spec, and take its coverage record; do not pre-fetch, do not fetch on its behalf, and do not reach into the
   source site yourself.
+- **Sub-agents, in every run mode:** read `../project-starter-wizard/references/autonomous-runs.md` § 2
+  before the first dispatch. Delegate only large, independent steps (the catalogue, each small working
+  version, the rehearsal walks, verification) and keep short steps here. Give each sub-agent one item:
+  one small working version, one group of defects on the same page or in the same module, or one stage
+  of a large catalogue (harvest conversion, catalogue import files, content). Use `spryker-verifier`
+  for verification and `spryker-data-seeder` for a small seed. A sub-agent past about 150k tokens of
+  context hands its rest to a fresh one with a short hand-over: what is done, what is left, the files.
 
 ---
 
 ## What "prepared" means
 
-The closing checklist. State each line at the close, with its evidence:
+The closing checklist. Run `php $WZ/wizard-step.php close`: it checks the four lines, prints each with its
+evidence and writes `.ai-dev/evidence/close.md`. Line 1 runs the checks of `done rehearsal` again on the files as they are now. Exit 0: say "prepared". Exit 1: report what is left as it is.
 
 - [ ] **Every beat rehearsed** — walked end to end in the browser as the persona it names, logged-in
       paths delegated to `spryker-verifier`, pass/gap recorded per beat in `.ai-dev/rehearsal.md`.
@@ -417,50 +383,3 @@ The closing checklist. State each line at the close, with its evidence:
 
 Anything short of all four is reported as what it is. A demo is reported "prepared" only after every
 beat was walked end to end.
-
----
-
-## Pitfalls
-
-Format: **signature → cause → fix.**
-
-- **The demo scope arrives pasted halfway through the build, and every data gap is then found by playing
-  the story out by hand** — a category with two products where the story needed a range, a hero product
-  with one colour where the story said "show colour options" → the needs the beats create were never
-  written down before the data was shaped, so nothing had a requirements list to be checked against →
-  phase 2 comes before any harvesting or import; the needs list is the acceptance criterion.
-
-- **The demo is re-designed instead of read** — a set of beats proposed, or the supplied script
-  "tidied up" → the preparer already had the demo, and asking them to agree it again delays the run
-  and lets the demo drift from the brief → the beats are an input: read them, derive from them, and ask only when
-  nothing was supplied at all.
-
-- **Quoted UI strings from the scope replaced with the agent's own phrasing** → the script was
-  summarised instead of quoted → every quoted string is carried character for character out of the
-  brief, and is fixed wording from that moment for brand-project, the CMS pass and the handover report.
-
-- **Content work answered with new features — product hotspots, quick view, a bundle builder slipped into
-  the look-and-content work** → a demo-script wish was read as part of the restyle → phase 2's rule:
-  behaviour the platform lacks is its own customization row, shown to the preparer as "a small working
-  version" with its cost, and built only once confirmed.
-
-- **The preparer is asked something they cannot answer** — a work class, a namespace, a rebuild
-  strategy, a CI option → a technical decision was handed to the preparer → decide
-  it yourself, log it, and ask only about content, look and the story.
-
-- **Harvesting runs, then the design spec lands and asks for editorial panels at ratios nobody fetched
-  for** → the composition spec was treated as a look-and-feel step at the end rather than as an input to
-  gathering → phase 3 runs before phase 4, because it is what sizes the editorial imagery.
-
-- **The first end-to-end walk of the demo is the preparer's, live** → there is no phase
-  between "it booted" and "it is ready" → phase 6: every beat is walked, in the browser, as its
-  persona, before the handover report is written.
-
-- **A phase 5 delegation is about to start while `.ai-dev/demo-prep.md` carries no
-  `answers_confirmed_at`** → the routing table was never confirmed → do not stamp the file to get past
-  it: show the table, get the confirmation, then stamp.
-
-- **The wizard's interview is run on the demo clone to collect demo scope** → the two tracks were
-  conflated; `project-starter-wizard` collects *project setup* decisions and knows nothing about the
-  demo → this skill owns the demo's needs; phase 5 hands the project-setup decisions to the wizard and
-  lets it own its own state file and confirmation.

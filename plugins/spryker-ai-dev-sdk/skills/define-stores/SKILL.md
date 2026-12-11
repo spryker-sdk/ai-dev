@@ -1,11 +1,11 @@
 ---
 name: define-stores
-description: "Use when a Spryker DMS project's stores or region must be created or redefined pre-boot — a new store set, a region rename, or hardcoded store/locale literals (CodeBucketConfig, default_store, host maps) that block boot. Invoked by the wizard's store step, or standalone on an un-booted clone. Store skeleton only — catalog/CMS/price content is project-data's job."
+description: "Creates or redefines the store set and region of a Spryker DMS project before boot; fixes store or locale literals that block boot. Not for store data or currencies: use project-data."
 ---
 
 # define-stores (skeleton + config, files-mode)
 
-You make the project's stores **exist** before first boot: the store-definition CSVs, the region token across deploy/recipes, and the hardcoded literals that otherwise fatal the boot. You do **not** bring catalog/CMS/price content — that is `project-data`. You adapt the shipped store-definition import **in place**, working from the store dirs — but read the seeding rule first. (Failure-signature triage for this step lives in the Known-traps catalog: `../project-starter-wizard/references/pitfalls.md`.)
+You make the project's stores **exist** before first boot: the store-definition CSVs, the region token across deploy/recipes, and the hardcoded literals that otherwise fatal the boot. You do **not** bring catalog/CMS/price content — that is `project-data`. You adapt the shipped store-definition import **in place**, working from the store dirs — but read the seeding rule first. (Failure-signature triage for this step: `../project-starter-wizard/scripts/pitfalls.php` (from this skill's base directory), run with the error text from the project root, prints the matching Known-traps entries; `--section "Stores & region"` prints the area.)
 
 > **Seed EVERY project store from ONE canonical demo source dir; do NOT 1:1-rename whichever demo dirs happen to exist.** The shipped demo store dirs embody different commercial conventions, so pairing project stores with different demo dirs produces structurally inconsistent stores. Why it matters, concretely: `common/US` is net-only (pre-tax), USD, and currency-mixed per file, while `DE`/`AT` carry gross+net in EUR — a store seeded from `US` lands with `gross=0` prices (no visible prices), can lose a product's only price when a stray off-currency row is dropped as dirt, and prices through a double currency conversion, while a store seeded from `DE` prices directly. One canonical source dir avoids all of it.
 >

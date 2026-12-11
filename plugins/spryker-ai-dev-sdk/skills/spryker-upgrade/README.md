@@ -3,15 +3,16 @@
 Deterministic detectors for the *silent* failure modes of a Spryker module upgrade on a project
 with heavy `src/Pyz` customization. Orchestrated by the `spryker-upgrade` skill — invoke it with
 its slash command (`/spryker-upgrade`, or `/spryker-ai-dev-sdk:spryker-upgrade` on a plugin
-install); `SKILL.md` sits next to this file. The full **82-row coverage matrix** — including the
+install); `SKILL.md` sits next to this file. The full **128-row coverage matrix** — including the
 process-level modes these scripts cannot cover (Propel schema merges, glossary keys, behavioural
 changes) — is in [references/coverage-matrix.md](references/coverage-matrix.md). Every script is a
 standalone CLI, usable in CI.
 
 All scripts run on host PHP (reflection or static parsing only, no Spryker bootstrap) and keep their
 snapshots and reports in `.spryker-upgrade/state/` inside the project, created self-gitignoring on
-first use. Two exceptions: `backoffice-smoke.php` needs the booted Back Office, and
-`storage-search-counts.php` runs inside the cli container from a copy in the state directory.
+first use. Three exceptions: `backoffice-smoke.php` and `api-smoke.php` need the booted Back Office and Glue applications,
+`storage-search-counts.php` runs inside the cli container from a copy in the state directory, and
+`coverage-gaps/coverage-gaps.php` runs inside the cli container from a copy in `.spryker-upgrade/`.
 
 **Where they live and how to call them.** `$UP` in every example below is the scripts directory:
 `<skill-dir>/scripts`, where `<skill-dir>` is the path reported as `Base directory for this skill:`
@@ -25,17 +26,21 @@ SPRYKER_PROJECT_ROOT=/path/to/project        # skip discovery
 SPRYKER_UPGRADE_STATE_DIR=/path/to/state     # move baselines/reports (e.g. a CI cache directory)
 ```
 
-## The twenty-one scripts
+## The scripts
 
 | Script | Phase | What it answers |
 |---|---|---|
 | `check-added-comments.php` | 0 (`--record-base`), every lane, 7 | were explanatory comments or suppressions added since the upgrade began? |
 | `check-baselines.php` | 0 (gate) | do all Phase 0 baselines exist, so Phase 1 may start? |
+| `run-detectors.php` | 0, 3 | what do the detectors of the phase find, and what is new against Phase 0? |
+| `run-tools.php` | 0, 1.2, 3, 5, 5.5 | what did PHPStan, the sniffer, the evaluator and the test suite report, with the invocation Phase 0 pinned? |
+| `compare-tool-runs.php` | 1.2, 3, 5, 5.5 | which PHPStan errors, sniffer violations, evaluator findings and failing tests are new against the baselines? |
 | `backoffice-smoke.php` | 0 (`--baseline`), 4.9, 6.5 | does every Back Office navigation page and table data endpoint still answer? |
-| `check-platform-alignment.php` | 0, 1.2 | will a lock resolved on this host install on the project's image? |
-| `check-test-coverage.php` | 0, 0.5 | which customised modules would not notice if the upgrade broke them? |
+| `api-smoke.php` | 0 (`--baseline`), 4.9 or 5, 6.5 | does every GET route of the Glue applications answer with the same status code and top-level keys as in Phase 0? |
+| `check-platform-alignment.php` | 0, 1.2 | will a lock resolved on this host install on the project's image, and does `vendor/` match `composer.lock`? |
+| `coverage-gaps/coverage-gaps.php` | 0.5 | which classes that extend core have methods no test reaches, and through which entry point is each tested? |
 | `check-vendor-class-replacement.php` | 0 | does the project declare classes in a vendor's namespace? |
-| `check-tooling-alignment.php` | 1.2, 5 | do tooling, the Docker SDK pin and the deploy files match the target release's reference demo shop? |
+| `check-tooling-alignment.php` | 0 (`--docker-checkout`), 1.2, 5 | do tooling, the Docker SDK pin, Node and the deploy files match the target release's reference demo shop, and did the tooling step move runtime packages? |
 | `check-constraint-style.php` | 0, 1.5 | which root constraints are patch-locked, exact, or merged in from another repository? |
 | `resolve-constraints.php` | 1.5 | what must the root constraints become for the release group to resolve? |
 | `unpin-feature-driven-modules.php` | 1.5 | which root pins can go so the feature meta-packages decide (cohort deadlocks)? |
@@ -53,8 +58,10 @@ SPRYKER_UPGRADE_STATE_DIR=/path/to/state     # move baselines/reports (e.g. a CI
 
 Phase 0 (`snapshot`) and Phase 6.1 (`diff`) also run `yves-integration-scan.php` from the sibling `yves-twig-integration` skill: which widgets the upgrade added that no template the project renders calls. Its findings are suggestions for the developer, not upgrade damage.
 
-`bootstrap.php` is the shared library the scripts load. `upgrade-scripts.test.php` is the
-maintainer test suite for the scripts (`php $UP/upgrade-scripts.test.php`); it is not part of an
+`bootstrap.php` is the shared library the scripts load; `detector-output.php` prints the detector
+summaries; `tool-output.php` parses the tool output
+for `check-baselines.php`, `run-tools.php`, `compare-tool-runs.php` and `spryker-feature-install`. `upgrade-scripts.test.php` is the
+maintainer test suite for the scripts (`php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/upgrade-scripts.test.php` from the repository root); it is not part of an
 upgrade run.
 
 ## What these detectors typically find on an older project
@@ -83,19 +90,12 @@ The scripts depend on each other's output; running them out of order produces sp
 ```bash
 # Phase 0: base ref, detector baselines, then (booted) quality baselines
 php $UP/check-added-comments.php --record-base
-php $UP/check-platform-alignment.php           # is this host a valid place to resolve at all?
-php $UP/check-test-coverage.php                # override surface vs. tests
-php $UP/check-vendor-class-replacement.php     # classes declared in vendor namespaces
-php $UP/check-constraint-style.php             # patch-locked / merged constraints
-php $UP/check-typed-members.php                # must be clean before upgrading
-php $UP/check-dead-overrides.php snapshot
-php $UP/twig-shadow-map.php snapshot
-php $UP/check-plugin-usage.php || true         # record pre-existing damage
-php $UP/check-config-constants.php || true
-php $UP/check-constant-overrides.php --snapshot
+php $UP/run-detectors.php phase0              # the detector baselines, in the order of SKILL.md Phase 0
 cp composer.lock .spryker-upgrade/state/composer.lock.before
-# ... PHPStan, sniffer, evaluator and codecept runs tee'd into the state dir (see SKILL.md Phase 0)
+php $UP/run-tools.php baseline phpstan sniffer evaluator
+php $UP/run-tools.php baseline codecept-build tests --tests-args=--no-exit
 php $UP/backoffice-smoke.php --url <zed base url> --baseline
+php $UP/api-smoke.php --baseline --user glue=<customer> --user glue-backend=<user>   # route list first: references/api-smoke.md
 cp $UP/storage-search-counts.php .spryker-upgrade/state/   # queues drained first
 docker/sdk cli php .spryker-upgrade/state/storage-search-counts.php --snapshot before
 php $UP/check-baselines.php                    # gate: Phase 1 starts only when this exits 0
@@ -109,19 +109,15 @@ php $UP/resolve-constraints.php --max-rounds=8
 php $UP/unpin-feature-driven-modules.php --match=...   # only on a cohort deadlock
 
 # Phase 3 and the lanes: detection, then resolution
-php $UP/list-major-bumps.php                  # -> migration guide worklist
-php $UP/check-typed-members.php               # FIRST: fatals block the console
-php $UP/check-dead-overrides.php verify
-php $UP/twig-shadow-map.php diff
+php $UP/run-detectors.php phase3              # check-typed-members FIRST (fatals block the console), then the rest
 php $UP/merge-shadowed-files.php --dry-run
-php $UP/check-plugin-usage.php
-php $UP/check-config-constants.php
-php $UP/check-constant-overrides.php
-php $UP/check-performance.php
 php $UP/check-added-comments.php              # end of every lane, and Phase 7
 
 # Phase 4.9 / 6.5: the whole Back Office against the baseline
 php $UP/backoffice-smoke.php --url <zed base url>
+
+# Phase 4.9 or 5, and 6.5: every Glue GET route against the baseline (route list generated again first)
+php $UP/api-smoke.php --user glue=<customer> --user glue-backend=<user>
 
 # Phase 4.9 / 5.5: same data imported and published, queues drained
 docker/sdk cli php .spryker-upgrade/state/storage-search-counts.php --snapshot after
@@ -140,6 +136,43 @@ php $UP/check-performance.php --backlog       # the deferred fixes, for the repo
 php $UP/check-performance.php --verify        # gate: Phase 7 starts only when this exits 0
 ```
 
+## Detector output and run-detectors.php
+
+Every detector prints one verdict line (the detector, `OK` or `FOUND`, a count per category), at
+most 10 findings of one line each, one "For each <CATEGORY>: ..." line per printed category with the
+fix or command that is the same for each of its findings (`<placeholders>` name the parts of the
+finding line), and "(K more: <command>)" with the complete command that prints the rest. The report
+file holds the full list; its path is not printed. `FOUND` is the condition of the detector's exit
+1; informational counts (minor/patch bumps, IDENTICAL merges, new overlaps) do not make it `FOUND`.
+A finding line leaves out the file of a class in src/<namespace path>.php and the namespace of a
+parent that differs only in its root (`Spryker\…`); a legend line says so. A prose field is cut to
+about 120 characters.
+`--limit N` sets the number of findings; `--limit 0` prints the counts only. `--category <name>`
+(comma list or repeated; the name is the first word of a finding line) prints only that category,
+the Phase 0 entries marked `[Phase 0]`; a name that is not a category of the detector exits 2 and
+lists the names.
+`check-plugin-usage.php`, `check-config-constants.php` and `check-typed-members.php` have no snapshot
+of their own: `--baseline` (Phase 0) also writes `<name>-baseline.json`, and a later run marks each
+finding `inBaseline` in its report, lists only the new findings and counts those Phase 0 already
+had. A finding is in Phase 0 only when the fields that give its meaning are the same (for
+`check-plugin-usage.php` the note or the reason, so a plugin that stops loading is new). When the
+baseline file exists, `--baseline` exits 2 and keeps the file; `--force` records it again. A baseline file that is not valid JSON gives a note.
+Exit codes do not change: exit 1 means findings exist, also when Phase 0 had them all.
+
+```bash
+php $UP/run-detectors.php phase0 [--limit N] [--force]
+php $UP/run-detectors.php phase3 [--limit N] [--typed-members-dir vendor/<v>/<pkg>/Bundles]
+```
+
+Runs the detectors of the phase in the order of SKILL.md, each as its own process, and prints their
+summaries. `phase0` does not run `coverage-gaps.php`: Phase 0.5 runs it in the container. `--force` goes to the
+`--baseline` detectors. `phase0` skips a snapshot detector whose snapshot file exists (`override-map.json`,
+`twig-shadow-map.json` or `vendor-baseline/`, `constant-overrides-baseline.json`) and prints a `SKIPPED` line;
+with `--force` it records the snapshot again. A detector that exits with another code than 0 or 1, or that prints no
+verdict line, is reported as `DID NOT RUN` with its first error line; the others still run. The
+first stderr line of a detector that ran is printed under its output. Exit 0 nothing found,
+1 findings, 2 a detector did not run or usage.
+
 ## check-added-comments.php — no explanatory comments, no suppressions
 
 Upgrade code carries no explanatory comments: methods and variables are named so the code explains
@@ -152,8 +185,9 @@ php $UP/check-added-comments.php --base <ref>               # compare against an
 ```
 
 `--record-base` writes `base-ref`; a second call keeps the existing ref unless `--force` is given.
-Without flags it lists comment lines added since the base in the project's own code (`src/` and
-`config/`, excluding generated code) and writes `added-comments-report.json`. Allowed without being
+Without flags it lists comment lines added since the base in the project's own code (`src/`,
+`config/` and `tests/`, excluding generated code) and writes `added-comments-report.json`. A comment on
+a changed line whose text the base version of the file already holds is not added. Allowed without being
 reported: the license header, docblock tags, `{@inheritDoc}`, `Specification:` blocks, and any comment
 containing `upgrade-debt`. Suppressions (`phpcs:ignore`, `@phpstan-ignore`, `@psalm-suppress`,
 `eslint-disable`, `@ts-ignore`, …) are reported with kind `suppression`: an upgrade fixes each finding
@@ -164,23 +198,89 @@ instead of silencing it. Exit 0 clean, 1 findings, 2 no base ref.
 ```bash
 php $UP/check-baselines.php                   # all baselines required
 php $UP/check-baselines.php --no-backoffice   # only when the environment cannot boot
+php $UP/check-baselines.php --no-api          # only when the environment cannot boot
 php $UP/check-baselines.php --no-data         # only when the environment cannot boot with data
 ```
 
 Checks the state directory for `base-ref`, `codecept-baseline.txt`, `phpstan-baseline-run.txt`,
 `sniff-baseline.txt`, `evaluator-baseline.txt`, `backoffice-smoke-baseline.json`,
-`constant-overrides-baseline.json` and `storage-search-counts-before.json`, and that each holds a real
-result of its tool: `2>&1 | tee` creates the file even when the command failed. The check is a
+`api-smoke-baseline.json`, `constant-overrides-baseline.json`, the Phase 0 results of the detectors (`plugin-usage-baseline.json`,
+`config-constants-baseline.json`, `typed-members-baseline.json`) and
+`storage-search-counts-before.json`, and that each holds a real
+result of its tool: `run-tools.php` writes the file also when the tool did not run. The check is a
 codecept summary line (`OK (`, `Tests:`, `FAILURES!`), a PHPStan `[OK]` or `Found N errors` line,
 sniffer or evaluator output that is not only a tool error or usage message, a commit hash in
-`base-ref`, a `results` list in the Back Office baseline, an `overrides` list in the constant-overrides
+`base-ref`, a `results` list in the Back Office baseline, a `results` list or a `notApplicable` reason
+in the API baseline, an `overrides` list in the constant-overrides
 snapshot, and at least one row in the storage/search counts; an empty file always fails. `--no-data`
 skips the counts baseline, and the publish check (`storage-search-counts.php --compare`) is then not
-done.
+done. `--no-api` skips the API baseline, and the Glue API smoke check (`api-smoke.php`) is then not done. A
+project without a Glue application or OpenAPI document needs no `--no-api`: `api-smoke.php --baseline`
+records it as not applicable.
 The Phase 1.2 re-takes (`codecept-`, `phpstan-`, `sniff-`, `evaluator-post-tooling.txt`) are checked
 the same way when they exist. It names the command that produces each missing file or file without
 a result. Every "after" check of the upgrade is compared against a "before" run; without it a new
-failure cannot be told from a pre-existing one. Exit 0 all present with a result, 1 otherwise.
+failure cannot be told from a pre-existing one. A PHPStan log that says "Result is incomplete" holds
+no result. A post-tooling re-take that a fatal error of the upgraded code stopped gets the order of
+work: fix that error first (Lane 1), then re-take. A NOTE names each suite of the test baselines
+with more than 10 % red tests: it gives no signal, and the report lists it as not proven; the NOTE
+does not change the exit code. Exit 0 all present with a result, 1 otherwise.
+
+## run-tools.php — PHPStan, sniffer, evaluator and tests in one call
+
+```bash
+php $UP/run-tools.php baseline phpstan sniffer evaluator codecept-build tests --tests-args=--no-exit
+php $UP/run-tools.php verify evaluator phpstan sniffer
+php $UP/run-tools.php verify codecept-build tests --tests-args="-x Acceptance"
+php $UP/run-tools.php final codecept-build tests --memory-limit 2048M   # after a run aborted at the memory limit
+```
+
+Runs each named tool in the container with the commands of the phases (inside `script` for a
+pseudo-terminal, in its macOS or Linux form), writes the full output to `<tool>-<run>.txt` in the
+state directory (`phpstan-baseline-run.txt` for the baseline) with `exit <code>` as the last line,
+and prints one line per tool: exit code, result (error count, or tests passed/failed/skipped and the
+failing suites) and log file. A tool whose output holds no result is reported as "did not run".
+The baseline run pins the sniffer entry point (detected, or `--sniffer`), the `--env` variables and
+the `--codecept-options` in `tool-invocation.json`; later runs use the pin (`--pin-dir` reads it from
+another directory) and refuse values that differ from it. A repeated baseline run refuses them too;
+`--force` replaces the pin. A project with several test configurations
+gives `--codecept-options` once for each (`--codecept-options "-c codeception.api.yml"`): the tests
+tool runs `codecept run` once per configuration into one log, and a configuration that did not start
+makes it "did not run". A sniffer or evaluator output without a result line and with an exit code
+other than 0 is "did not run" too. A test run that stopped at the memory limit is "aborted" and
+names the `--memory-limit` to use: it adds Codeception's `-o "settings: memory_limit: <value>"` and
+is not pinned. A PHPStan run that says "Result is incomplete because of severe errors" is
+"incomplete". `codecept-build` runs before the other tools of the call; the sniffer refuses (exit 2)
+without it while a tester class under `tests/` misses its generated actions trait. After the tests of
+a baseline or post-tooling run, a `no signal` line names each suite with more than 10 % red tests.
+Before a tool starts, its log of an earlier run is removed.
+`tool-runs-<run>.json` holds the commands, exit codes, the tests per suite and the names of the
+failing tests; it is written after each tool, so a stopped run keeps the tools that finished.
+`failing-tests-<run>.txt` lists the failing tests, one per line under its suite. The baseline run
+refuses to replace a baseline log that holds a result when `base-ref` exists and HEAD is another
+commit; `--force` replaces it. Exit 0 every tool ran to its end, 1 a tool did not run, aborted or is
+incomplete, 2 usage, no pin, a refused baseline run or missing actor classes for the sniffer.
+
+## compare-tool-runs.php — what is new against the baselines
+
+```bash
+php $UP/compare-tool-runs.php verify                       # every tool with a log of the run
+php $UP/compare-tool-runs.php final tests --limit 20
+php $UP/compare-tool-runs.php detect phpstan --baseline phase0
+SPRYKER_UPGRADE_STATE_DIR=<state dir of the run> php $UP/compare-tool-runs.php after --baseline-dir .spryker-upgrade/state
+```
+
+Compares the logs of a run with each tool's baseline: `*-post-tooling.txt` when it exists, else the
+Phase 0 file (`--baseline phase0` forces the Phase 0 file; the post-tooling run is always compared
+with it; `--baseline-dir` reads the baseline files from another directory). Prints one verdict line
+per tool and at most `--limit` (default 10) new entries: PHPStan errors and sniffer violations by
+file and message, printed as `file:line: message [identifier]`, evaluator violations, tests that fail
+now and did not fail in the baseline, and tests that passed in the baseline and are skipped or
+absent now, per suite. New failing tests are grouped by failure message (`<n>x <message>`, then the
+tests; every group is printed, the tests count against `--limit`). The tests verdict line holds the
+baseline totals. A log whose last line is not `exit <code>`, an aborted test run and an incomplete
+PHPStan run are NO RESULT; an incomplete post-tooling baseline is a baseline without a result. The full lists go to `tool-comparison-<run>.json`. Exit 0 no
+regression, 1 regression or a run without a result, 2 usage, a missing log or a missing baseline.
 
 ## backoffice-smoke.php — crawl the whole Back Office
 
@@ -199,7 +299,34 @@ without a login form, or failed login; exit 2 writes no report and no baseline.
 
 Table endpoints are requested as a plain GET without DataTables parameters, so a table endpoint that
 fails only here is confirmed in the browser (the skill hands that to the `spryker-verifier` agent)
-before it is called damage.
+before it is called damage. A table endpoint that is not in the baseline and answers HTTP 404 is no
+failure: a new table often needs a route parameter that the page script adds. The report lists it in
+`newTableEndpointsNotFound`, and the summary prints it in a NOTE line to check in the browser.
+
+## api-smoke.php — every GET route of the Glue applications
+
+```bash
+php $UP/api-smoke.php [--app glue,glue-backend] [--user <app>=<user>]... [--spec <app>=<file>]... \
+  [--deploy-file deploy.dev.yml] [--region <region or store>] [--baseline [--force]] [--max 300] [--timeout 30] [--insecure]
+```
+
+Calls each GET route of the Glue applications that the deploy file names (`glue`, `glue-storefront`,
+`glue-backend`) without credentials and, with `--user`, with a token from the `spryker-runtime` login.
+It records the status code and the top-level response keys of each call. `--baseline` writes
+`api-smoke-baseline.json` (Phase 0); without it the script writes `api-smoke-report.json` and compares.
+The route list is the union of the GET paths of the OpenAPI documents of each application: the
+generated `src/Generated/<Glue|GlueStorefront|GlueBackend>/Specification/*.schema.yml` and the API
+Platform export `.spryker-upgrade/state/openapi-<app>.json`. A path with one parameter takes the
+first id of its collection route; other paths with parameters are skipped and named. Findings: a new
+5xx, a changed status code, changed top-level keys, no answer. A route that answers 200 without
+credentials is a NOTE. GET only; only hosts of the deploy file; no redirects. When the deploy file
+names no Glue application, or no OpenAPI document exists, `--baseline` writes a baseline that records
+"not applicable" with the reason (`notApplicable`) and exits 0; a later compare against it says so,
+writes no report and exits 0. Exit 0 no new finding or not applicable, 1 a new finding, 2 usage, no
+route list without `--baseline`, failed login, no answer, or an existing baseline without
+`--force`; exit 2 writes no report and no baseline. The commands that generate the route list and
+the limits are in [references/api-smoke.md](references/api-smoke.md). Tests:
+`php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/api-smoke.test.php`.
 
 ## check-constant-overrides.php — project constants that override core constants
 
@@ -232,7 +359,8 @@ a function is compared as `expression`.
 override) and exits 0. The default run writes `constant-overrides-report.json`: `differing` (every
 override whose value differs from core, for review), `coreChanges` (`CORE_VALUE_CHANGED`,
 `CORE_CONSTANT_REMOVED` — a core value that changed or disappeared under a project override since the
-snapshot) and `newOverlaps` (core added a constant the project already declared). Each entry names the
+snapshot) and `newOverlaps` (core added a constant the project already declared; printed as
+`NEW_OVERLAP_SAME_VALUE` when core declares the project value). Each entry names the
 source kind of the project type (`sourceKind`) and of the declaring core type (`coreSourceKind`):
 `class` or `interface`. `coreFinal: true` marks a core constant declared `final`, which PHP does not
 allow a subtype to redeclare. Each entry names the lane that owns the type: Lane 3 DependencyProvider,
@@ -258,13 +386,24 @@ count, total rows, the per-table counts, and the conditions the comparison needs
 PDO with the variables the Docker SDK sets in the cli container — `SPRYKER_DB_ENGINE` (`mysql` for
 MySQL/MariaDB, `pgsql` for PostgreSQL), `SPRYKER_DB_HOST`, `SPRYKER_DB_PORT`, `SPRYKER_DB_DATABASE`,
 `SPRYKER_DB_USERNAME`, `SPRYKER_DB_PASSWORD` — or `--dsn`, `--user` and `--password-env` (the name of
-the variable that holds the password). Exit 0 written, 2 usage or connection error.
+the variable that holds the password). Exit 0 written, 1 refused (a queue holds messages), 2 usage,
+connection or broker error, or no `data/import/**/*.yml` under the project root (`--project <dir>`).
+
+`--snapshot` reads the queue lengths from the RabbitMQ management API and refuses while a queue holds
+messages. A `*.error` queue is no refusal: workers do not process it, so the snapshot names it in a
+NOTE line and in `errorQueues`. `--broker-url` replaces the API base URL: `http` or `https` only. It
+gets the user and password of its own user info; the broker credentials of the environment go only
+to the broker host of the environment. The snapshot also records a hash of every
+`data/import/**/*.yml` and `config/Shared/stores.php`.
 
 `--compare` takes two labels or file paths (looked up next to the script, then in
 `.spryker-upgrade/state/`) and writes `storage-search-counts-report.json` next to the `<after>` file:
 before, after and delta per table, with status `same`, `grew`, `dropped`, `emptied` (rows before, 0
-after), `disappeared` or `appeared`. Exit 1 when a table dropped, emptied or disappeared; 0
-otherwise (`appeared` and `grew` are informational); 2 usage error or a missing snapshot.
+after), `disappeared` or `appeared`. Exit 1 when a table dropped, emptied or disappeared, or the
+inputs hash differs; 0
+otherwise (`appeared` and `grew` are informational); 2 usage error or a missing snapshot. A snapshot
+written in the container reaches the host through the file sync: when `--compare` on the host finds
+no snapshot, run `mutagen sync flush --all` (or wait), or run `--compare` in the container too.
 
 The comparison is valid only when both snapshots ran with the same `data/import` set and the same
 stores, after a full import, with the publish queues drained (worker idle, queue lengths 0).
@@ -276,11 +415,11 @@ php $UP/check-performance.php [--before-lock <composer.lock of Phase 0>]
 php $UP/check-performance.php --scan-code
 php $UP/check-performance.php --init [--docs <spryker-docs copy>]
 php $UP/check-performance.php --set <slug>-<n> --status <status> [--title <t>] [--detected <t>] [--size S|M|L]
-    [--touches <a,b>] [--gain <t>] [--files <a,b>] [--reason <t>] [--evidence <t>]
+    [--touches <a,b>] [--gain <t>] [--files <a,b>] [--checked <page or flow>] [--reason <t>] [--evidence <t>]
 php $UP/check-performance.php --no-fix <slug> --reason <t> --evidence <t>
 php $UP/check-performance.php --import <file.json>
 php $UP/check-performance.php --decisions
-php $UP/check-performance.php --decide <slug>-<n> --decision apply|defer|skip [--reason <t>]
+php $UP/check-performance.php --decide <slug>-<n> --decision apply|defer|skip|accept [--reason <t>]
 php $UP/check-performance.php --backlog
 php $UP/check-performance.php --unreachable --evidence <t>
 php $UP/check-performance.php --verify
@@ -303,10 +442,13 @@ recorded page and fix and adds pages that appeared. Exit 2 when the copy has no 
 `--detected` (what the project has); every status except `not-applicable` also needs `--size` (`S` a
 config value or flag, `M` a package update or a change in a few files, `L` a code refactor, a schema
 change or many files), `--touches` (the files the fix would change) and `--gain` (the expected gain
-the page names); `pending` is allowed until it is applied; `applied` needs files and evidence;
-`not-applicable`, `not-applied` and `reverted` need a reason and evidence. Title, detected, size,
-touches and gain are kept when a later `--set` does not give them. An `M` or `L` fix is recorded
-`applied` or `reverted` only after the developer's `apply` decision. `--no-fix`
+the page names); `pending` is allowed until it is applied; `applied` needs files, `--checked` (the
+page or flow whose check ran and passed) and evidence; `applied-unverified` (the check of that page
+or flow was blocked: no data, no user, the page not reachable) needs files, `--checked`, a reason and
+evidence; `not-applicable`, `not-applied` and `reverted` need a reason and evidence. Title, detected,
+size, touches and gain are kept when a later `--set` does not give them. An `M` or `L` fix is
+recorded `applied`, `applied-unverified` or `reverted` only after the developer's `apply` decision.
+`--no-fix`
 records a page without a fix (reason and evidence), rejected on a page with fixes or on a page the
 repository has but the copy lacks. `--import` takes a JSON object keyed by fix ID or page slug. An
 incomplete entry is rejected and nothing is written (exit 2). The writing modes lock the status file,
@@ -314,18 +456,24 @@ so parallel sub-agents can record. `--unreachable` records that the docs could n
 page without fixes becomes `not-checked` with the reason "docs unreachable".
 
 `--decisions` lists the `pending` `M` and `L` fixes without a decision, each with its size, files and
-expected gain: the content of the one structured question. `--decide <ID> --decision apply|defer|skip`
-records the developer's answer: `apply` keeps the fix `pending` for the apply-verify-revert procedure,
-`defer` sets `deferred` and `skip` sets `skipped`, both with `--reason`. `deferred` and `skipped` are
-recorded only this way; `--set` and `--import` reject them and any decision. `--decide` rejects an `S`
-fix, a fix without a size, and a fix that is not `pending`, `deferred` or `skipped` (exit 2).
+expected gain: the content of the one structured question. It also lists the `applied-unverified`
+fixes without the developer's accept, with the page or flow and the reason. `--decide <ID> --decision
+apply|defer|skip` records the developer's answer: `apply` keeps the fix `pending` for the
+apply-verify-revert procedure, `defer` sets `deferred` and `skip` sets `skipped`, both with `--reason`.
+`deferred` and `skipped` are recorded only this way; `--set` and `--import` reject them, any decision
+and an `accepted`. These three decisions reject an `S` fix, a fix without a size, and a fix that is
+not `pending`, `deferred` or `skipped` (exit 2). `--decision accept --reason <t>` records that the
+developer keeps an `applied-unverified` fix of any size without the check; it rejects any other
+status and a blank reason (exit 2). A later `--set` drops the accept.
 `--backlog` prints the `deferred` fixes as rows of the report's Performance backlog table (ID, fix,
 size, files, expected gain, reason). Both exit 0.
 
 `--verify` exits 0 when every page has fixes or a `no-fix` / `not-checked` reason, every fix a
-final, complete status, every applicable fix a size, and every `M` and `L` fix the developer's
-decision (with `NOT RUN` when the docs were unreachable), 1 otherwise or without a status file, and
-lists what is open; Phase 7 does not start before it exits 0.
+final, complete status, every applicable fix a size, every `M` and `L` fix the developer's
+decision, and every `applied-unverified` fix the developer's accept (with `NOT RUN` when the docs
+were unreachable), 1 otherwise or without a status file, and lists what is open; Phase 7 does not
+start before it exits 0. It prints each `applied-unverified` fix with its `- not-proven:` line for
+section 12 of the report; `check-upgrade-report.php developer` requires that line.
 
 `--scan-code` writes `performance-code-scan.json`: code-pattern candidates by pattern name in the
 project's `src/<Ns>` PHP files — Propel queries, entity saves, Facade calls, storage reads and HTTP
@@ -349,46 +497,70 @@ disappear (Lane 2 restores it). Exit 2 on an unknown argument, a missing `--befo
 
 ```bash
 php $UP/check-tooling-alignment.php --reference .spryker-upgrade/state/reference
+php $UP/check-tooling-alignment.php --docker-checkout     # Phase 0, before the boot
+php $UP/check-tooling-alignment.php --moved-since .spryker-upgrade/state/composer.lock.before-tooling
 ```
 
 Compares the project with the reference demo shop of the target release, cloned beforehand
-(`git clone --depth 1 --branch <tag>` or `gh`; the script never touches the network): the
-`require`/`require-dev` constraints of the tooling set — `phpstan/phpstan` and the PHPStan extensions
-(`phpstan/*`, `spryker-sdk/phpstan-*`), `spryker-sdk/evaluator`, `spryker/code-sniffer`,
-`phpunit/phpunit` and `codeception/*`; `.git.docker` and whether the `docker/` checkout matches it;
-and, for every `deploy*.yml` present in both, `image.tag` and the engine/version of the search,
-broker, database, key-value, session and scheduler services. Rows only the project has
-(`project-only`) and rows only the reference has (`missing-in-project`) are informational, never a
-failure, except a `.git.docker` the project lacks. Report: `tooling-alignment-report.json`. Exit 0
-aligned, 1 differs, 2 bad reference.
+(`git clone --depth 1 --branch <tag>` or `gh`):
 
-## check-test-coverage.php — is the upgrade verifiable?
+- the `require`/`require-dev` constraints of the tooling set — `phpstan/phpstan` and the PHPStan
+  extensions (`phpstan/*`, `spryker-sdk/phpstan-*`), `spryker-sdk/evaluator`, `spryker/code-sniffer`,
+  `phpunit/phpunit`, `codeception/*`, and the test-tool pins that move with Codeception:
+  `behat/gherkin`, `spryker/testify`;
+- `.git.docker`, and whether the `docker/` checkout matches it. A commit hash and a tag are the same
+  pin when the tag resolves to that commit: in the `docker/` checkout, else with `git ls-remote` on
+  its origin (the only network access). A pin that resolves nowhere is `unknown` and fails;
+- `package.json` `engines.node` and `engines.npm`;
+- every `deploy*.yml` of the project that git does not ignore: `image.tag`, `image.node.version`,
+  `image.node.npm` and the engine/version of the search, broker, database, key-value, session and
+  scheduler services. A deploy file the reference also has is compared with that file (`project-only`
+  and `missing-in-project` keys are informational). Any other deploy file is compared with the value
+  all reference deploy files share (row marked `*`); a key on which the reference deploy files disagree
+  is `not-compared` there.
+
+Only rows that are not `ok` are printed. `project-only`, `missing-in-project` and `not-compared` rows
+are informational, except a `.git.docker` the project lacks. Report: `tooling-alignment-report.json`.
+Exit 0 aligned, 1 differs or unknown, 2 bad reference.
+
+`--docker-checkout` checks only that the `docker/` checkout is at the project's pin (`.git.docker`, or
+the commit of a `docker` submodule) and prints the command that fixes it. Exit 0 at the pin or nothing
+pinned, 1 otherwise.
+
+`--moved-since <lock>` lists the packages outside the tooling set that differ between `<lock>` and
+`composer.lock`. A package the project's code depends on (reachable from the root requirements without
+passing through a tooling package) is a runtime package; any other is a tool dependency. Report:
+`tooling-moved-report.json`. Exit 1 when a runtime package crossed a major (`0.x` minors count as
+majors), 0 otherwise.
+
+## coverage-gaps/coverage-gaps.php — is the upgrade verifiable?
 
 Everything a Spryker project overrides fails *quietly* when core moves: a dead override still loads,
 a replaced plugin stack still boots, a stale template still renders. The question this script
 answers is therefore which customisations have a test that would notice if they stopped working.
 
+It loads project classes, so it runs in the cli container (PHP 7.4 or later), from a copy in the project:
+
 ```bash
-php $UP/check-test-coverage.php            # gaps, highest risk first — exit 1 on HIGH+uncovered
-php $UP/check-test-coverage.php --all      # every customised module
-php $UP/check-test-coverage.php --top=50
+mkdir -p .spryker-upgrade/coverage-gaps
+cp $UP/bootstrap.php $UP/detector-output.php .spryker-upgrade/
+cp $UP/coverage-gaps/coverage-gaps.php .spryker-upgrade/coverage-gaps/
+script -q /dev/null docker/sdk cli php .spryker-upgrade/coverage-gaps/coverage-gaps.php --section=not-analysed,core-extended
 ```
 
-Per `<Layer>/<Module>` it measures the risk surface — methods overriding a vendor parent (split into
-**logic** overrides and **wiring** overrides in `*DependencyProvider`, `*Config` and `*Factory`),
-vendor plugins registered in dependency providers, and shadowed templates — then attributes coverage
-from `tests/*Test/<Layer>/<Module>/` directories containing real `*Cest.php`/`*Test.php` files, plus any
-test file referencing a `Pyz\<Layer>\<Module>\` class. Module test directories holding only `_support/`
-helpers are reported as `supportOnlyTestDirs` and counted as **uncovered** — they look like coverage
-and assert nothing.
+It follows the calls of each test method in `tests/<Org>Test/` through facades, factories, dependency
+providers, plugin stacks and Zed stubs, and lists, per class and method, what no test reaches. A path
+through a mocked factory or a mocked project class does not count. `*Factory`, `*Config` and
+`*DependencyProvider` classes are not analysed: they are wiring, and dependency-provider stacks are
+checked statically by `check-plugin-usage.php`. Shadowed templates are not analysed either:
+`twig-shadow-map.php` covers them.
 
-Logic overrides dominate the score. Wiring gets no test hint, and a module with only wiring overrides
-is LOW risk: a test that asserts which class or value a factory, config or dependency-provider method
-returns stays green whatever the upgrade does to behaviour, and dependency-provider stacks are checked
-statically by `check-plugin-usage.php`. The hint for a logic override is one test per business
-behaviour the override changes, called through `<Module>Facade` (Client and Service through their
-public API), run as a functional test in the booted environment. Report:
-`.spryker-upgrade/state/test-coverage-report.json`.
+For each gap it names the entry point to test through ("test via"), and lists methods that no
+production code calls as "delete instead of testing". Exit 0 no core-extended class without a test,
+1 core-extended classes without a test, 2 usage or requirements error, 3 classes or files could not
+be analysed. Report: `.spryker-upgrade/state/coverage-gaps-report.json`. Flags, output, requirements
+and limits: [scripts/coverage-gaps/coverage-gaps.md](scripts/coverage-gaps/coverage-gaps.md); the
+analysis rules: [scripts/coverage-gaps/coverage-gaps-logic.md](scripts/coverage-gaps/coverage-gaps-logic.md).
 
 Suites that cover API endpoints rather than the override surface are the normal starting point, which
 is why Phase 0.5 offers to write tests *before* the upgrade: written afterwards they pin the upgraded
@@ -444,8 +616,11 @@ decision. Constraints merged in by composer-merge-plugin are reported as `merged
 ## resolve-constraints.php — iterative constraint resolution
 
 Conflicts arrive in waves: each root bump reveals the next transitive layer. This script runs a full
-composer update, parses the root conflicts, raises those constraints to what the tree demands, and
-repeats.
+`composer update --dry-run`, parses the problems, raises the root constraints to what the tree
+demands, and repeats. It parses root conflicts, `<feature> conflicts with <module>` rules (the
+range comes from `composer show`) and cohorts (`You can only install one version of a package`: the
+root-pinned holder of the old major moves to its first release that accepts the new major).
+A third-party constraint moves only inside its major.
 
 ```bash
 php $UP/resolve-constraints.php --max-rounds=8 [--dry-run]
@@ -455,12 +630,15 @@ Every bump is logged to `.spryker-upgrade/state/constraint-resolution-log.json`,
 **major** boundary are flagged — that flagged list is the migration-guide worklist. It treats
 `^0.19 -> ^0.20` as major, because caret on a `0.x` package is major-locked.
 
-The composer runs happen on the host with `--ignore-platform-reqs` and only discover constraints.
-When the resolver is done, keep the `composer.json` edits, restore `composer.lock` with git and `vendor/`
-with `docker/sdk cli composer install`; the Phase 2 full update in the container is the resolution.
+The composer runs happen on the host with `--dry-run --ignore-platform-reqs` and only discover
+constraints: only `composer.json` changes, `composer.lock` and `vendor/` stay. An error after the lock
+operations does not count as a resolution failure. The log keeps every problem line; the full output
+of the last round is in `.spryker-upgrade/state/resolve-constraints-composer.txt`. The Phase 2 full
+update in the container is the resolution.
 
 `UNRESOLVED` entries are deliberately left for a human: a third-party/eco package pinning an old core
-major, or a transitive dependency blocked by a security advisory with no safe version. The script
+major, an exact third-party pin or a third-party major, or a transitive dependency blocked by a
+security advisory with no safe version. The script
 never disables composer's advisory blocking to force a resolution.
 
 ## unpin-feature-driven-modules.php — break a cohort deadlock
@@ -478,7 +656,8 @@ php $UP/unpin-feature-driven-modules.php --all      # every feature-governed mod
 Removes root pins for modules a `spryker-feature/*` package already governs, so the meta-packages
 drive those versions — which is how Spryker's own demo shops are laid out. It reads the feature
 requirements from **composer.lock**, because feature packages are metapackages and install no files.
-Report: `.spryker-upgrade/state/unpinned-modules.json`.
+With `--match`, it lists the matching root pins that no feature package governs apart: they stay.
+Report: `.spryker-upgrade/state/unpinned-modules.json` (`unpinned`, `notGoverned`).
 
 ## check-typed-members.php — PHP 8.3 typed constants/properties (fatal on load)
 
@@ -488,6 +667,7 @@ property is a **compile-time fatal**, so it aborts
 
 ```bash
 php $UP/check-typed-members.php                                   # src/Pyz
+php $UP/check-typed-members.php --baseline                        # Phase 0: also keeps typed-members-baseline.json
 php $UP/check-typed-members.php src/Pyz vendor/<v>/<pkg>/Bundles  # + merged tree
 ```
 
@@ -541,6 +721,8 @@ the page. Two shadowing surfaces are mapped:
 ```bash
 php $UP/twig-shadow-map.php snapshot   # before composer update
 php $UP/twig-shadow-map.php diff       # after — exit 1 on conflicts
+php $UP/twig-shadow-map.php resolve <project file> --reason <text>   # a file ported by hand
+php $UP/twig-shadow-map.php skip-app <Yves|Zed> --reason <text>     # an application the project does not run
 ```
 
 `snapshot` maps every shadowing project file (twig/scss/ts/js/css) to its vendor counterpart, copies
@@ -549,16 +731,22 @@ the vendor file listing per scope. `diff` reports `VENDOR_FILE_CHANGED` with a r
 `git merge-file -p <project> <baseline> <new-vendor>` three-way merge command, `VENDOR_FILE_REMOVED`
 for renamed/deleted vendor files, and informational `NEW_VENDOR_FILE` notes for files that appeared in
 an overridden module scope (template splits, new sub-components an override may need to reference).
+A changed file whose project version already holds the vendor change (the three-way merge changes
+nothing) counts as `PORTED`. `resolve` records a file ported by hand; it counts as `RESOLVED` while
+its vendor file stays as it was when recorded. `skip-app` records an application that the developer
+confirmed the project does not run; its files count as `SKIPPED`. Both write
+`twig-shadow-decisions.json`. `PORTED`, `RESOLVED` and `SKIPPED` do not set exit 1.
 
 Known limits: assumes vendor theme `default`; scans `src/Pyz` only (not a custom namespace); and a Twig
 override that `extends` the core file explicitly (`'@SprykerShop:<Module>'`, `'@Spryker:<Module>/…'`) is
 reported like a full shadow although vendor changes outside its blocks still reach the page — review its
-blocks, don't text-merge it.
+blocks, don't text-merge it, then record it with `resolve`.
 
 ## check-plugin-usage.php — replaced plugin stacks
 
 ```bash
-php $UP/check-plugin-usage.php   # any time — exit 1 on MISSING
+php $UP/check-plugin-usage.php --baseline   # Phase 0: also keeps plugin-usage-baseline.json
+php $UP/check-plugin-usage.php              # any time — exit 1 on MISSING
 ```
 
 Scans all Pyz dependency providers for imported vendor plugin classes and reports:
@@ -577,7 +765,8 @@ Project configuration (`config/**/*.php`) keys settings by vendor `*Constants` i
 that removes/renames an interface or constant breaks bootstrap of every application.
 
 ```bash
-php $UP/check-config-constants.php   # any time — exit 1 on problems
+php $UP/check-config-constants.php --baseline   # Phase 0: also keeps config-constants-baseline.json
+php $UP/check-config-constants.php              # any time — exit 1 on problems
 ```
 
 Reports `TYPE_MISSING` (imported/inline vendor type gone) and `CONSTANT_MISSING` (constant gone
@@ -594,7 +783,9 @@ php $UP/list-major-bumps.php [--json]         # after update — exit 1 on major
 Classifies every spryker* package change in the lock diff: `MAJOR` (migration guide mandatory —
 emits a docs search URL, the module CHANGELOG URL, and a GitHub compare URL per package),
 `minor/patch`, `NEW` (input for the developer opt-in feature gate), `REMOVED` (must be
-explained). Migration guides are located via web search
+explained). A `spryker-feature/*` metapackage that moves to another release group is counted as a
+feature release (`featureReleases`), never as `MAJOR`: it has no migration guide, and its modules
+are classified on their own lines. Migration guides are located via web search
 (`site:docs.spryker.com upgrade the <Module> module`) — the docs URLs are per-PBC and not
 mechanically derivable. Report: `.spryker-upgrade/state/lock-diff-report.json`.
 
@@ -634,14 +825,18 @@ rewrites.
 
 ## check-platform-alignment.php — is this host a valid place to resolve at all?
 
-Run this in **Phase 0**, and again in Phase 1.2 after the image tag moved — always before the first
-`composer update`. It answers one question: will a lock resolved on this machine install on the
-machine the project actually runs on?
+Run this in **Phase 0**, and in Phase 1.2 with `--target` set to the new image's PHP before the
+deploy files change — always before the first `composer update`. It answers two questions: will a
+lock resolved here install on the machine the project runs on, and does `vendor/` hold what
+`composer.lock` records?
 
 ```bash
 php $UP/check-platform-alignment.php                 # report
+php $UP/check-platform-alignment.php --vendor        # only vendor/ vs composer.lock (Phase 0, before the detector baselines)
 php $UP/check-platform-alignment.php --target=8.3.2  # override the detected deployment PHP
 ```
+
+The full result goes to `platform-alignment-report.json`.
 
 The mechanism: for example, a project declares `require.php: ">=8.3"` and runs `spryker/php:8.3`. A
 host on PHP 8.5 satisfies `">=8.3"`, so composer raises no objection and resolves dev tooling
@@ -658,19 +853,25 @@ later, and any test run on the host in the meantime ran on the wrong PHP minor.
 
 It reports:
 
-- **host PHP vs every `deploy*.yml` image tag** — and flags deploy files that *disagree* with each
-  other, since then there is no single platform to resolve for;
-- **a `config.platform.php` in `composer.json`** — reported for removal: composer runs in the
-  container, which has the deployment PHP;
+- **host PHP vs the image tag of every `deploy*.yml` git does not ignore** — and flags deploy files
+  that *disagree* with each other, since then there is no single platform to resolve for. A
+  gitignored deploy file (a developer's `deploy.local.yml`) is named in a note and not read;
+- **a `config.platform.php` newer than the deployment PHP, or outside `require.php`** — the fix is
+  one: set it within `require.php` and not newer than the deployment PHP (major.minor when the target
+  is an image tag). The reference demo shops set it to the lowest version `require.php` allows. A
+  `config.platform.php` at the deployed minor or lower passes;
 - **locked packages that cannot install on the target PHP** — the decisive check, and what
   `docker/sdk up` would otherwise discover at install time;
+- **`vendor/` packages that differ from `composer.lock`** (`VENDOR`: version or dist/source reference
+  differs, missing, or extra; read from `vendor/composer/installed.json`). A detector baseline taken
+  on a stale `vendor/` is wrong;
 - **extensions the lock requires that this host lacks** (`ext-redis`, `ext-pgsql`). This is a separate
   failure: composer on this host cannot resolve those packages at all. The answer is to run composer in the container — never
   `--ignore-platform-req`, which fakes the requirement and re-creates the uninstallable lock.
 
 The target is `--target` when given, otherwise the image tag's `.0` floor.
 
-Exit 1 on anything that can produce an uninstallable lock, 0 when aligned.
+Exit 1 on anything that can produce an uninstallable lock or a stale `vendor/`, 0 when aligned.
 
 ## CI wiring
 
@@ -694,9 +895,9 @@ vendor-to-vendor conflicts no static check sees.
 Note `check-constraint-style.php` exits 1 merely for *reporting* exactly-pinned third-party packages,
 which is informational — treat its output as a review item, not a gate.
 
-`check-test-coverage.php` is also cheap enough for CI, but gate it on a *ratchet* rather than on zero:
-record `totals.logicOverridesInUncoveredModules` from `.spryker-upgrade/state/test-coverage-report.json`
-and fail when a PR increases it. New customisation then arrives with a test, without requiring full
+`coverage-gaps.php` can run in CI where the job has the project's `vendor/`, but gate it on a
+*ratchet* rather than on zero: record `counts["core-extended without test"]` from
+`.spryker-upgrade/state/coverage-gaps-report.json` and fail when a PR increases it. New customisation then arrives with a test, without requiring full
 coverage before merging.
 
 ## Known limits
@@ -705,14 +906,16 @@ coverage before merging.
 - **`check-typed-members.php`** resolves the parent from source text; a parent reached through an
   unusual alias or a trait may be missed. It also only inspects classes that declare untyped members,
   so it says nothing about classes that are already fully typed.
-- **`check-test-coverage.php`** attributes coverage by module path and by class reference, so a test
-  that exercises a customised module only indirectly (through an API endpoint, or via a differently
-  named suite) counts as absent. It measures *presence* of tests over the risk surface, never their
-  quality or assertion depth — a covered module with one weak assertion still reads as covered.
+- **`coverage-gaps.php`** does not follow HTTP tests (Glue Cest, Yves acceptance, Cypress), so a
+  class reached only through an endpoint counts as untested. It measures whether a test *reaches* a
+  method, never the quality or assertion depth of the test. Its other limits are in
+  [scripts/coverage-gaps/coverage-gaps.md](scripts/coverage-gaps/coverage-gaps.md) § Limits.
 - **`backoffice-smoke.php`** requests table endpoints without DataTables parameters and follows only
   navigation links; pages reached only through a form or a row action are not visited.
 - **`check-tooling-alignment.php`** compares against the one reference demo shop it is given; a
-  project derived from a different demo shop needs that one as the reference.
+  project derived from a different demo shop needs that one as the reference. Of the frontend
+  toolchain it compares Node and npm only (deploy files, `package.json` engines); Angular, the Back
+  Office and Merchant Portal builders and the other `package.json` entries are not compared.
 - **`check-constant-overrides.php`** reads classes and interfaces only; constants declared in traits
   and enums are not compared. Values that reference other classes are compared as text, so an alias
   change in a referenced constant reads as a difference.

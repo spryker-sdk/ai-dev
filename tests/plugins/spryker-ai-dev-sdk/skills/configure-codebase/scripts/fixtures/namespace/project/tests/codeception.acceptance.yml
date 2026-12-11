@@ -1,0 +1,13 @@
+namespace: PyzTest
+actor: Tester
+
+include:
+    - PyzTest/*/*
+
+paths:
+    tests: .
+    output: _output
+
+coverage:
+    enabled: true
+    whitelist: { include: ['src/Pyz/*.php'] }

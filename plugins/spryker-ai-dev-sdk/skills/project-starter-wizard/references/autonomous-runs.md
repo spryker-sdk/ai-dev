@@ -31,28 +31,53 @@ Stop for exactly the three hard-stops in `SKILL.md` §3, and end the turn **on**
 it applies: (a) a `⚠ ACTION NEEDED` prerequisite only the developer can do (a permission they must
 grant included); (b) an irrecoverable action outside the first-setup carve-out; (c) a step failure.
 
-## 2. Sub-agents inherit the work, not the discipline
+## 2. Sub-agents — what runs in one, one item each, and the brief
 
-A sub-agent loads **no skill, no project instructions file, and none of this session's conventions.** Every
-constraint you hold exists for that worker only if you wrote it into the prompt.
+This section applies in every run mode.
 
-A parent that uses the named tools consistently still loses that discipline at the dispatch if the
-prompt omits it. For example, a `general-purpose` worker told to "hand-write RFC4180 CSV with the
-file write tool" hand-rolls quoting, reaches for python to verify it, and produces both malformed data and
-a stream of permission prompts.
+**Delegate a step only when it is large and independent:** the catalogue, each small working version,
+the rehearsal walks, verification. Keep short steps in the main session: the store definition, the
+brand identity, a single fix, bookkeeping (the state file, the decision log, `wizard-step.php done`).
 
-Every dispatch prompt carries three blocks:
+**Give each sub-agent one item:**
+
+- one sub-agent per small working version;
+- one sub-agent per group of related defects: defects on the same page or in the same module;
+- a large catalogue split by its stages, one sub-agent each: the harvest conversion, the catalogue
+  import files, the content.
+
+**Prefer the named agent type over `general-purpose` where one exists:** `spryker-verifier` for
+verification and for anything behind a login, `spryker-data-seeder` for a small seed. A named agent
+keeps its own report format.
+
+A sub-agent starts with **no skill, no project instructions file, and none of this session's conventions.** Every
+constraint you hold exists for that worker only if you wrote it into the prompt, or the prompt tells it to load the skill that holds it.
+For example, a `general-purpose` worker told to "hand-write RFC4180 CSV with the file write tool"
+hand-rolls quoting, uses python to verify it, and produces malformed data and a stream of permission
+prompts.
+
+Every `general-purpose` brief has this format and nothing more:
 
 ```
-TOOLING — by literal command, with a "do not hand-write / do not use python or a heredoc" line.
-SKILL   — "per `<skill>`" or "load `<skill>`" naming the SDK skill that owns this work, and its rules
-          pasted literally (the worker cannot read them).
-CLASS   — setup | data | design | customization, plus the exact files this worker may touch.
+TASK     Load the <skill> skill (/<skill>, or /spryker-ai-dev-sdk:<skill> on a plugin install;
+         with no skill tool, read <skill-dir>/../<skill>/SKILL.md) and do this one item: <item>.
+         Run every step and check of that skill.
+FILES    <the files this item reads and the files it may write, one per line>
+TOOLING  <the literal commands>. Do not hand-write CSV. Do not use python or a heredoc.
+LIMITS   Class: setup | data | design | customization. Change only the files above.
+         No commit, no staging, no push. Rebuild or import only when the item names it.
+         When your context passes about 150k tokens, stop and return what is left.
+RETURN   Only these lines:
+         VERDICT: pass | fail | blocked (<reason>)
+         FILES: <files written or changed, comma-separated, or none>
+         FINDINGS: <one line each, at most 5: what — file:line — fixed | open>
+         LEFT: <what is left of the item, or none>
 ```
 
-Prefer dispatching to the **named** sub-agent type over `general-purpose` whenever one exists
-(`spryker-verifier` for anything behind a login). A `general-purpose` worker starts with none of
-these constraints.
+**Check the return in the main session.** A return in another format: send the same brief once more.
+A `LEFT` line other than `none`, or a sub-agent that passed about 150k tokens of context: stop that
+sub-agent and give the rest to a fresh one. Its brief is the same brief with a short hand-over: what
+is done, what is left, the files written so far.
 
 ## 3. Done means every surface checked after the last change
 
@@ -74,3 +99,21 @@ re-derives from screenshots what `yves-atomic-frontend` states outright (a molec
 required; the built entry points are `critical.css` + `util.css`, never `app.css`).
 
 Loading a skill takes one tool call; skipping it costs repeated round-trips.
+
+## 5. The autonomous cadence between steps (`SKILL.md` §3)
+
+- **Autonomous** — run steps 1–9 as **one continuous pass**; after a non-gated step completes, proceed to the next in the same turn. At any **reversible, in-project decision point** — which value to pick, how to resolve a dangling reference, a strategy fork the questionnaire didn't pin down, **or a questionnaire question left blank** — choose the best option, **record it in the decision log** (below), and keep going. The default is continue. **Asking a configuration question mid-run is a mode violation**: the answers were collected up front precisely so this pass needs none.
+  - **`done` is a claim backed by evidence, and only `php $WZ/wizard-step.php done <step> [--expect <N>] [--outcome "<one line>"] [--deviations "<text>"]` writes it.** In this order it runs `gate` (`define-stores`, `demo-run-sheet`) or `gate --strict` (`project-data`, `boot-and-verify`, `rehearsal`) — with a baseline, only new findings count; checks `.ai-dev/verifier-report.md` for `boot-and-verify` (the `spryker-verifier` verdict, §4c — the executor's own probes are not a substitute; `--expect <N>` is required: the count of ACs handed to the verifier, numbered 1..N, each with a verdict line) and a current `.ai-dev/design-acceptance.md` when a template, style or theming file changed (when `git status` cannot run, the design acceptance is not checked and the step stays `in-progress`); appends the gate command and its literal output to `.ai-dev/evidence/<step>.md`; sets the row; appends the `| END` line to `.ai-dev/run.log`; prints the verdict, the evidence path and the next open step. Exit 0: `done`. Exit 1: the row is `in-progress (<what is left>)` — fix what it names and run it again; never write `done` into the row by hand. Cite the evidence path in the step report.
+  - **Gate before every rebuild or import.** Before `docker/sdk reset|clean-data|up` or `console data:import`, run `php <VALIDATE> gate`; with a gate baseline, a new gating finding stops the command until the data is fixed; without a baseline, a gating finding stops a rebuild (`reset`/`clean-data`/`up`) and `data:import` proceeds — capture the baseline on the untouched clone first.
+  - **Count rebuilds yourself.** Every step report that involved a `reset`/`clean-data`/`up` states the project's rebuild count so far (per project, across steps) and why each rebuild was necessary — above two is itself the failure signature. Before the third rebuild, write `rebuild #N: <why rung 1 cannot show it>` to the decision log, then continue (not a hard stop).
+  - **`## Deviations` — mandatory in every step report.** One line per named command the skill prescribed and you did NOT run: the command, the substitute, the reason. `Deviations: none` is the normal case and fits the three-line report; a non-empty section is a **finding the developer sees now**, while they can still object — not at the end of the run. Failure signature: a run whose reports all say `none` while the transcript shows a `>` redirect, a heredoc, or a skipped `spryker-verifier` — exactly the deviations this section exists to surface.
+  - **Step-completion protocol — two acts, ONE message, in this order:** (1) `php $WZ/wizard-step.php done <step>` (the row, the evidence file and the `| END` line); (2) **invoke the next step's skill — the one the script prints after `next:` — in that same message.** Failure signature: a turn whose last tool call was `wizard-step.php done` — the protocol stopped at act 1 and the run is now stalled.
+  - **Never end a message with "Continuing to `<step>`" or any other forward-looking announcement.** If you have written that sentence, **the next skill's tool call belongs in the same message.** The *shape* of the message ends the turn: a message shaped like a finished deliverable hands back control.
+  - **The step report is a log line — at most 3 lines:** outcome / gates hit / deferred, `Deviations: none` (or the list), then the mandatory `Next step needs from you:` line (below). Failure signature: a step report carrying a table, a "✅ N of M complete" header, or more than ~80 words.
+  - **Evidence lives in a file, not in the message.** `wizard-step.php done` writes the gate output; everything else a step is asked to record — the classified `inventory`, the dispositions diff, the rebuild count's reasons — goes to the same `.ai-dev/evidence/<step>.md` (Write/Edit, appended per pass), and the report's gates line cites that path (`gate --strict ok — .ai-dev/evidence/project-data.md`). A step report that cites no evidence file for a step that ran a named check is the failure signature.
+  - **`Next step needs from you:`** — the last line of every step report, resolved for **step N+1** specifically (the exact command, or the yes/no it will gate on), or the literal word `nothing`. Never "I'll tell you when I get there".
+  - **A question whose options reduce to {continue, stop} is a mode violation, not a decision point.** The default is continue; a real decision point offers **substantive alternatives** (which value, which file, which strategy). Failure signature: a structured question whose options are "keep going" / "pause and review", including after the developer pre-approved the run. It is neither a step report nor a configuration question, yet it hands back control in the same way.
+
+## 6. The close-out of an autonomous turn (`SKILL.md` → Communication rule 4)
+
+   - **`autonomous`:** a turn that needs nothing from the developer does **not** hand control back at all — it continues in the same message (the step-completion protocol, §3). Never ask them to say "continue"; that is not autonomous. Control returns **only** for a genuinely blocking human action, and then the turn ends with `⚠ NEEDS YOU:` followed by **numbered** concrete actions — each one an **exact command** or a **yes/no**, each naming **what declining costs** — e.g. "1. Run `sudo … >> /etc/hosts` — declining leaves the browser ACs BLOCKED; the server-side checks still run."

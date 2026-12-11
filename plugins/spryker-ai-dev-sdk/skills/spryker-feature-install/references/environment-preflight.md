@@ -6,7 +6,7 @@ Report a failure as a **pre-existing environment issue**, before the confirmatio
 
 ## 1. Is the stack needed, and is it up
 
-`composer` runs in the project's PHP container (`docker/sdk cli composer ...`); `--ignore-platform-reqs` is not an option. Check `docker info` and the running containers of the project (`docker ps`). `docker/` is usually a submodule: `git submodule status` before calling it absent (see `../../spryker-upgrade/references/environment.md`).
+`composer` runs in the project's PHP container (`docker/sdk cli composer ...`); `--ignore-platform-reqs` is not an option. Check `docker info` and the running containers of the project (`docker ps`). `docker/` is a clone pinned by `.git.docker` or a submodule: check it before calling it absent (see `../../spryker-upgrade/references/environment.md`).
 
 When the stack is down or was never booted, **suggest the bootstrap in the confirmation block** instead of failing at `composer require`:
 

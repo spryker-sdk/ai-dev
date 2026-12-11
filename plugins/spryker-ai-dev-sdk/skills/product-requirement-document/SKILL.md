@@ -1,9 +1,11 @@
 ---
 name: product-requirement-document
-description: Use when creating PRDs for Spryker features, before implementation planning, or when a user requests a spec/requirements document that another AI agent will turn into tasks. This is the START of the Spryker feature-building chain — "I want to build a feature" begins here, then flows to spryker-customization (which drives build, verification, and commit). Drives an interactive, research-grounded PRD — first investigates the real codebase and official Spryker docs, strictly assigns a real Spryker actor to every story, names the affected endpoint + path, and keeps the document business-focused (no implementation, no quality gates, no task breakdown).
+description: "Writes a research-based PRD for a Spryker feature with real actors and endpoints and no implementation detail. Use when a user wants to build a feature or asks for a PRD or requirements."
 ---
 
 # Product Requirement Document (PRD) Creation
+
+Boundary: this is the start of the Spryker feature-building chain. The PRD then goes to `spryker-customization`, which drives build, verification and commit.
 
 ## Overview
 
@@ -55,14 +57,13 @@ Default to **narrow and sharp**; expand only where the user asks for detail. Cut
    - `getSprykerModuleMap` — the module's API surface: find the **controller + action** behind the feature, the **plugins / extension points** it hooks into, and whether the capability already ships. (For Yves, routes come from `RouteProviderPlugin`s; for Glue, the resource name from a `ResourceRoutePlugin`.)
    - `getTransferStructureByName` — real field names/types for any transfer a story touches. Never invent transfer fields.
    **Take vendor paths from the module-map output — never guess `Business/...` sub-paths** (a guessed path returns zero hits and wastes the call; the correct paths are already in the map).
-   **If the Spryker tooling MCP server is not connected / not running** (e.g. `getSprykerModules` is unavailable or a `/mcp` reconnect failed): try to **start the underlying server first** — it backs the local app, so `script -q /dev/null docker/sdk run` (or `up`) brings it up — then **tell the user to reload the MCP connection** (e.g. run `/mcp` to reconnect) and wait for them to confirm it is back before proceeding. Do **not** guess the names the tools would have returned; fall back to reading the codebase directly with the built-in file read/search tools (not shell) and say so explicitly. Only after the reconnect fails twice should you continue from codebase facts alone.
+   **If the Spryker tooling MCP server is not connected / not running**, read [references/research-steps.md](references/research-steps.md) § Tooling MCP server not connected (step 1). Do **not** guess the names the tools would have returned.
    **Project-overlap sweep — has this project already solved (part of) this?** Before writing any story: grep the **project namespace** for the feature's nouns, and read the **registered plugin stacks in the touched modules' project DependencyProviders**. Core research tells you what *Spryker* ships; this sweep tells you what *this project* already built — per-item fields that already persist and render, metadata plugins already registered on the exact form the feature targets. Two greps, and it is the difference between "add a field" and "reconcile with what's already there" (unreconciled, a real PRD would have shipped a form with two differently-scoped dates and two notes). Anything overlapping becomes a story input and a `.refs.md` entry.
    From these facts, **form a hypothesis** about the feature's shape (which mechanism, which precedent feature, which fields) — the docs research below then confirms or refutes it instead of sweeping blind.
 
-2. **Public documentation — ASK FIRST, then run `spryker-docs-research`, targeted by step 1.** Ask the user **one research-depth question that folds the dispatch consent in** (so consent never costs a separate question slot) — a structured multiple-choice question, using your harness's question tool if it has one, otherwise asked in chat while you wait for the answer — with options *(a) docs research via subagents (recommended — isolated, parallel)*, *(b) docs research inline (when this harness forbids unrequested subagents)*, *(c) skip docs research*. Some features are project-specific or already settled by the codebase facts and need no doc research. **On (a)**, dispatch the research to **one or more subagents using your harness's subagent tool** — each subagent's prompt instructs it to invoke the `spryker-docs-research` skill and states the specific hypothesis/concepts from step 1 to confirm. **On (b)**, run the `spryker-docs-research` skill inline and say so. Keeping docs research in a subagent isolates its large doc-fetch output from the PRD-drafting context and returns only the distilled brief. **Fan out when the feature spans multiple concepts/PBCs** — launch parallel subagents (one per concept) in a single message, **giving each an explicit non-overlap boundary** ("agent B covers Product Lists — don't"); use a single subagent for a narrow, single-concept feature. Each subagent returns the **relevant documentation content + source links** plus a short brief: official feature/PBC name, supported actors, documented behavior/constraints, and any documented endpoints. Collect and merge the briefs. If a subagent reports a missing MCP tool, relay that to the user and suggest enabling it. (It is **docs-only** — it does not read the codebase, and it is **not trusted for identifier spellings** — real field/route names come from step 1.)
-   The subagents/inline choice above **is** the harness fallback — consent to dispatch is given by picking (a), and a harness that forbids unrequested subagents is served by (b) at zero extra question cost. A followable inline run beats an unfollowable rule.
+2. **Public documentation — ASK FIRST, then run `spryker-docs-research`, targeted by step 1.** Before you ask the research-depth question, read [references/research-steps.md](references/research-steps.md) § Docs research (step 2).
 
-3. **Validate existing flows when relevant — ASK FIRST, then invoke the `spryker-runtime` skill.** If the feature modifies or extends behavior that already exists, **ask the user whether you should validate the existing endpoint(s)/flow against the running app** (ask the user to choose: "This extends an existing flow (<name> → <endpoint>). Should I run the app and validate how it behaves today?"). Running the app is slow and not always wanted. **Only if the user says yes**, invoke the `spryker-runtime` skill to confirm how it behaves today (run a console command, call the endpoint, or log in and drive the UI) — and if the app is not running, start it with `script -q /dev/null docker/sdk run`. Do this only for flows that already exist; skip it (and skip the question) for purely greenfield behavior that can't be run yet. Use what you observe to write accurate Given/When/Then and the correct endpoint path.
+3. **Validate existing flows when relevant — ASK FIRST, then invoke the `spryker-runtime` skill.** When the feature modifies or extends a flow that already exists, read [references/research-steps.md](references/research-steps.md) § Running-app validation (step 3) before you ask. Skip the question for greenfield behavior.
 
 Keep all gathered findings at hand — documented behavior (if researched), real module/transfer names, and observed behavior (if validated) feed directly into the stories and endpoints below.
 
@@ -121,34 +122,13 @@ Business-level quality attributes only: performance targets, reliability/availab
 Quick confirmation.
 
 ### Phase 8: Final Review & Save 🔄 INTERACTIVE
-Run the **scenario lint pass** (see the checklist in [gherkin-guide.md](gherkin-guide.md) — one Given/When/Then spine, quantified inputs, no unfailable assertions, titles match bodies), then the Red-Flag check (below), present the complete PRD, get final approval, then save.
+Run the **scenario lint pass** (see the checklist in [gherkin-guide.md](gherkin-guide.md) — one Given/When/Then spine, quantified inputs, no unfailable assertions, titles match bodies), then the Red-Flag check ([references/review-checks.md](references/review-checks.md) § Red flags), present the complete PRD, get final approval, then save.
 
 **For the detailed phase-by-phase script, see [workflow.md](workflow.md).**
 
 ## Critical Requirements
 
-### 1. Research before requirements — code first
-Codebase facts (step 1) are not optional and come **first** - whether Spryker already ships the capability comes from `searchSprykerCapabilities` (the first call), and module names, transfer fields, controller/actions, and endpoint paths trace to the inline codebase tools (`getSprykerModules`/`getSprykerModuleMap`/`getTransferStructureByName` + `deploy.dev.yml`), never guessed, and they target the docs research that follows. Docs research (step 2) and running-app validation (step 3) are **opt-in — ask the user first**. Docs research, when run, is dispatched to **`spryker-docs-research` subagent(s) with your harness's subagent tool** (parallel subagents with explicit non-overlap boundaries when the feature spans multiple concepts) so documented behavior/actors trace to the merged subagent briefs — with the stated harness fallback (consent, else inline) when subagent dispatch isn't permitted; existing-flow behavior traces to what `spryker-runtime` observed. If the tooling MCP server is down, start it and ask the user to reload the MCP connection before falling back to the built-in file read/search tools.
-
-### 2. Strict actor assignment
-Every story names one canonical actor from [actors.md](actors.md). One actor per story — if two actors are involved, split the story.
-
-### 3. Endpoint path per story
-See Phase 5. Real, resolved URL **paths** only in the body — no controller/action class names (those go in the `.refs.md` attachment).
-
-### 3a. No code references in the PRD body
-The PRD body MUST be code-free: no FQCNs, no `Class::method()`, no controller/action/plugin/facade/transfer/repository class names, no file paths. Use **feature/module names** and **configuration names** instead.
-
-**Explicit exception — composer package names and version constraints.** A package name (`spryker/quote-requests-rest-api`) is a **product identifier**, not a code reference — the slash is incidental. It is *allowed* in the body, and **required** in any story whose scope includes adding a dependency: a story that says "install a package" without naming the package and version is missing its single most important fact. Present it as a small **"Packages to add"** table under the affected endpoint (package · version constraint · installed-or-not). The FQCNs, plugin interfaces and resource-config constants that come *with* those packages still belong in `.refs.md`. **Corollary (Phase 0):** when a story installs a package, resolve its **published version and dependency compatibility against the project's `composer.lock`** during research, the same way endpoints are resolved — "not installed" is not a sufficient answer; "not installed, published at X, dependency-clean / needs an upgrade of Y" is. This check also verifies resource/endpoint names against the package *source*, which has caught documentation errors the docs brief propagated. All discovered code references are captured in the sibling `<feature-name>.refs.md` attachment (see [refs-attachment.md](refs-attachment.md)) and linked from the PRD's research header. This applies to **every** section, **including Dependencies** — list dependencies as module/feature names and configuration names, never as class/method references.
-
-### 4. Gherkin acceptance criteria
-ALL criteria use Gherkin. See [gherkin-guide.md](gherkin-guide.md). Max 4 steps, one behavior per scenario, every outcome quantified, two trailing spaces per line for Markdown line breaks.
-
-### 5. Quantified outcomes — no vague language
-- ❌ "Fast" → ✅ "within 500 ms"  ❌ "Good experience" → ✅ "≥90% satisfaction"  ❌ "Works well" → ✅ "handles 1000 req/sec"
-
-### 6. Interactive checkpoints — at the user's chosen pacing
-Approval required after Background & Goals, at each story/criterion checkpoint **per the pacing the user chose at Phase 3** (per-criterion / per-story / draft-then-review), after NFRs, and before saving. Ask the pacing once and honour it — don't hardcode the slowest mode, and don't silently skip checkpoints the chosen pacing implies. **Whenever a story is surfaced, the checkpoint MUST include the chosen actor and the affected endpoint (name + path, or "No endpoint affected") so the user explicitly confirms — or corrects — both, not just the story sentence.**
+Before Phase 3, read [references/review-checks.md](references/review-checks.md) § Critical requirements. When a story adds a composer package, apply § Critical requirements, rule 3a (package names and version constraints) before you draft the story.
 
 ## Using structured questions
 
@@ -157,22 +137,7 @@ Ask one at each checkpoint — with your harness's structured-question tool if i
 **After any free-text or "Other" answer, re-read the user's prior selections for contradiction** — free text is where users correct the framing of the question itself, not just answer it. If the new answer conflicts with an earlier multiple-choice selection (e.g. "do not touch shipment dates at all" after previously selecting "feeds checkout"), **restate both and re-confirm which stands before drafting anything on top of either.** Taking the first answer at face value has produced a PRD for a materially larger feature than the user wanted.
 
 For the per-story checkpoint, present the story + actor + affected endpoint (as shown in Phase 3) before asking, and make the options let the user correct the actor or endpoint specifically:
-
-```json
-{
-  "questions": [{
-    "question": "Approve this story with its actor and affected endpoint?",
-    "header": "Story Review",
-    "options": [
-      {"label": "Approve", "description": "Story, actor, and endpoint are correct — proceed to acceptance criteria"},
-      {"label": "Fix actor", "description": "Wrong actor/role — change it (e.g. Back Office content manager, not admin)"},
-      {"label": "Fix endpoint", "description": "Endpoint name/path is wrong, or it should be 'no endpoint affected'"},
-      {"label": "Modify story", "description": "Adjust the action or benefit"}
-    ],
-    "multiSelect": false
-  }]
-}
-```
+Use the story-review question in [workflow.md](workflow.md) § Phase 3, Step 3.2 c) (options: Approve, Fix actor, Fix endpoint, Modify story).
 
 ## PRD Template
 
@@ -180,39 +145,11 @@ Use [template.md](template.md). It contains exactly the allowed sections — no 
 
 ## Storage Location
 
-Ask the user at Phase 8 which location:
-- **Global feature:** `resources/plan/PRD/Features/{FeatureName}/{feature-name}.prd.md`
-- **Module-specific:** `src/{Org}/{Module}/resources/plan/PRD/{feature-name}.prd.md`
-
-**Always save the code-reference attachment alongside the PRD** as `<feature-name>.refs.md` in the **same directory** as the `.prd.md`. The PRD's research header links to it. When you confirm the save to the user, mention both files (the code-free PRD and the `.refs.md` containing the discovered code references). See [refs-attachment.md](refs-attachment.md) for its structure.
+At Phase 8, read [references/review-checks.md](references/review-checks.md) § Storage location before you save. Ask the user which location; always save `<feature-name>.refs.md` in the same directory as the `.prd.md`.
 
 ## Red Flags — STOP and Revise
 
-- "I'll write the whole PRD at once" → NO — unless the user explicitly chose **draft-then-review** pacing, which is still interactive (a full revision pass follows).
-- "I'll hardcode one-checkpoint-per-criterion because it's safest" → NO. Ask the pacing once at Phase 3 and honour it; imposing the slowest mode is how users abandon the skill.
-- "I'll skip the research" → NO. Always gather codebase facts first (no invented module/transfer/endpoint names); and ASK the user before docs research and before running-app validation — never silently skip the question.
-- "I'll run docs research inline without the user choosing that" → NO. The research-depth question offers subagents / inline / skip — the user picks. Subagent dispatch (parallel for multi-concept features, each with a non-overlap boundary) is the recommended option; inline is legitimate only as the user's explicit choice (e.g. the harness forbids unrequested subagents).
-- "As a user…" → NO. Use a canonical actor from [actors.md](actors.md).
-- "I'll guess the endpoint path" → NO. Take it from the research brief.
-- "Add the phpstan/codecept commands / Quality Gates" → NO. Excluded by design.
-- "Let me add implementation details" → NO. WHAT and WHY only.
-- "This criterion is obvious" → NO. Gherkin + quantified.
-- "I'll put the controller/facade/transfer class name in the body" → NO. Code-free body. Path-only endpoint; FQCNs and config keys go in `<feature-name>.refs.md`.
-- "Dependencies can list the facade method I'll call" → NO. Module/feature names + configuration names only; the methods/classes go in the `.refs.md` attachment.
-- "I'll discard the FQCNs I found" → NO. Save them to `<feature-name>.refs.md` so the planner has the crosswalk.
-
-## Interactive Workflow Checklist
-
-- [ ] Phase 0: Gathered codebase facts inline **first** (`searchSprykerCapabilities` as the very first call - reuse verdict per `find-existing-capability`, PRD framed as configure / extend / install when the capability ships - then `getSprykerModules`/`getSprykerModuleMap`/`getTransferStructureByName`, vendor paths from the module map — never guessed) and formed a hypothesis — started the server + asked the user to reload MCP if the tooling server was down; asked the user whether docs research is needed (and, only if yes, dispatched `spryker-docs-research` as **subagent(s) with your harness's subagent tool**, targeted by the hypothesis, non-overlapping scopes — or used the stated harness fallback: consent, else inline; merged their briefs); asked the user whether to validate existing endpoints/flows against the running app (and ran `spryker-runtime` only if yes); flagged any missing tools
-- [ ] Phase 3 (start): Asked the pacing question once (per-criterion / per-story / draft-then-review) and honoured it through Phases 3–4
-- [ ] Phase 2: Background & Goals approved
-- [ ] Phase 3: Each story approved at the chosen pacing — every checkpoint that occurred presented the **actor** and the **affected endpoint (URL path, or "no endpoint")** alongside the story, and the user confirmed both
-- [ ] Phase 4: Every acceptance criterion approved (individually, per story, or in the draft review — per the chosen pacing), all Gherkin + quantified
-- [ ] Phase 5: Each story records affected endpoint as a **URL path** (+ existing/greenfield + module name), or "no endpoint" — as confirmed at the Phase 3 checkpoint; the controller+action FQCN is recorded in `<feature-name>.refs.md`, not the body
-- [ ] Phase 6: Business NFRs approved (no tooling/test commands); numbers marked user-supplied vs baseline-default
-- [ ] Phase 7: Constraints captured (or explicitly "none discovered"); decisions & accepted risks recorded with their cost; success metrics, out-of-scope, dependencies confirmed (dependencies as module/feature + configuration names, no code references)
-- [ ] Phase 8: PRD body is code-free (no FQCNs/`::method`/file paths anywhere, including Dependencies); discovered code references captured in `<feature-name>.refs.md`; research header links the attachment
-- [ ] Final PRD approved before saving; saved the `.prd.md` and its sibling `.refs.md`, and told the user about both
+At Phase 8, before you present the complete PRD, read [references/review-checks.md](references/review-checks.md) § Red flags.
 
 ## Supporting Files
 
@@ -222,7 +159,5 @@ Ask the user at Phase 8 which location:
 - **[examples.md](examples.md)** — full PRD example and anti-patterns
 - **[template.md](template.md)** — allowed PRD section structure
 - **[refs-attachment.md](refs-attachment.md)** — structure of the `<feature-name>.refs.md` code-reference attachment (keeps the PRD body code-free)
-
-## Summary
-
-PRD creation is INTERACTIVE and RESEARCH-GROUNDED. Investigate real Spryker (docs + code, and run the app for existing flows) → ask → draft incrementally → assign a real actor and real endpoint to every story → approve at each checkpoint → keep it business-only. Alignment over speed.
+- **[references/research-steps.md](references/research-steps.md)** — Phase 0 tooling fallback, docs research and running-app validation (steps 2 and 3 are opt-in)
+- **[references/review-checks.md](references/review-checks.md)** — critical requirements, the red-flag check and the storage location

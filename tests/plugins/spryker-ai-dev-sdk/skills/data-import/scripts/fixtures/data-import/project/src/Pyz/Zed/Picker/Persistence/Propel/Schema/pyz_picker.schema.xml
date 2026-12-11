@@ -1,0 +1,43 @@
+<?xml version="1.0"?>
+<database xmlns="spryker:schema-01"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="spryker:schema-01 https://static.spryker.com/schema-01.xsd"
+          name="zed"
+          namespace="Orm\Zed\Picker\Persistence"
+          package="src.Orm.Zed.Picker.Persistence">
+
+    <table name="pyz_picker" idMethod="native" allowPkInsert="true">
+        <column name="id_picker" required="true" type="INTEGER" autoIncrement="true" primaryKey="true"/>
+        <column name="picker_key" required="true" type="VARCHAR" size="64"/>
+        <column name="first_name" required="true" type="VARCHAR" size="128"/>
+        <column name="middle_name" required="false" type="VARCHAR" size="128"/>
+        <column name="rating" required="false" type="INTEGER"/>
+        <column name="is_active" required="true" type="BOOLEAN" default="true"/>
+        <column name="date_of_birth" required="false" type="DATE"/>
+        <column name="fk_company" required="true" type="INTEGER"/>
+
+        <behavior name="timestampable"/>
+
+        <foreign-key name="pyz_picker-fk_company" foreignTable="spy_company">
+            <reference local="fk_company" foreign="id_company"/>
+        </foreign-key>
+
+        <unique name="pyz_picker-unique-picker_key">
+            <unique-column name="picker_key"/>
+        </unique>
+
+        <index name="pyz_picker-fk_company">
+            <index-column name="fk_company"/>
+        </index>
+
+        <id-method-parameter value="pyz_picker_pk_seq"/>
+    </table>
+
+    <table name="pyz_picker_note" idMethod="native" allowPkInsert="true">
+        <column name="id_picker_note" required="true" type="INTEGER" autoIncrement="true" primaryKey="true"/>
+        <column name="note" required="true" type="LONGVARCHAR"/>
+
+        <id-method-parameter value="pyz_picker_note_pk_seq"/>
+    </table>
+
+</database>

@@ -1,17 +1,11 @@
 ---
 name: yves-atomic-frontend
-description: >
-  Use when creating, extending, or overriding Spryker Yves storefront frontend code in a project — atomic
-  components, templates, views, Widgets — and their Twig, SCSS, and TypeScript. Triggers: "create a new
-  molecule", "override the product item", "extend the cart item component", "create a widget", "style this
-  component", "why isn't my style applied", "the component isn't initializing", fixing Yves lint errors.
-  Also for diagnosis: "my change did not show up", a Twig/SCSS edit with no visible effect, stale styles or
-  a cached template, verifying a UI fix by measuring the rendered page. Always use for any Yves Theme/
-  work; not for linting a diff (static-validation) or rebrands (brand-project). Which change a page needs
-  belongs to `match-reference-design`, the rows a component renders to `project-data`.
+description: "Creates, extends or overrides Yves storefront components, templates, views and widgets (Twig, SCSS, TypeScript). Use for any Yves theme work or a frontend change that does not show up."
 ---
 
 # Spryker Yves Atomic Frontend
+
+Boundary: not for linting a diff (`static-validation`) or rebrands (`brand-project`). Which change a page needs belongs to `match-reference-design`, the rows a component renders to `project-data`.
 
 Non-negotiables live in the `yves-frontend` rule — read it from `<plugin-root>/rules/yves-frontend.md`, or skip it where the project has the rules installed and the harness is already applying them. This skill is the workflow.
 `{ProjectNamespace}` = the namespace the project writes to — its custom namespace if one is defined (listed
@@ -41,57 +35,17 @@ Copy the nearest existing component (`src/*/Yves` first, then core ShopUi). The 
 
 ## Create a new component
 
-Folder `src/{ProjectNamespace}/Yves/{Module}/Theme/default/components/{tier}/{name}/`; folder == `register()` tag == `config.name` (== `config.tag` with a TS class) == mixin suffix.
+**Locations.** `<NEW-COMPONENT>` is `<skill-dir>/scripts/new-component.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the project root. `php <NEW-COMPONENT> --help` gives the flags, the output and the exit codes (0 written, 1 refused or the namespace missing from the builder sources, 2 could not run). It writes only the component folder, its detail to `.ai-dev/yves-atomic-frontend/new-component.md`, and runs no npm or console command.
 
-**`{name}.twig`**
-```twig
-{% extends model('component') %}
-
-{% define config = { name: 'my-component', tag: 'my-component' } %}  {# tag == name with a TS class; default div #}
-{% define data = { title: required, items: [] } %}  {# new keys on existing components must be optional #}
-{% define attributes = { 'target-selector': '' } %}  {# root attrs; true = bare, false/null = omitted #}
-
-{% block body %}
-    <button type="button" class="{{ config.name }}__trigger {{ config.jsName }}__trigger" {{ qa('my-component-trigger') }}>
-        {{ 'my_component.trigger' | trans }}
-    </button>
-{% endblock %}
+```bash
+php <NEW-COMPONENT> --module LoyaltyWidget --tier molecules --name loyalty-badge --ts
 ```
 
-**`{name}.scss`** — project convention: one file, mixin + trailing include (core splits it into `style.scss` +
-`helper-import`; match the neighbours). `$setting-*`, `helper-*` and `map.get` are injected — no import.
-```scss
-@mixin my-module-my-component($name: '.my-component') {
-    #{$name} {
-        padding: map.get($setting-spacing, 'default');
+- It refuses a name that a component of the same tier has in `vendor/` (the new one would shadow it) or in another project module (edit those files), and an existing folder (`--force` writes it again).
+- It writes `src/{ProjectNamespace}/Yves/{Module}/Theme/default/components/{tier}/{name}/` from `templates/component/`: `{name}.twig` (`config.name` == the folder name, with `--ts` also `config.tag`), `{name}.scss` (one file: the mixin `{module-kebab}-{name}` with `@content`, then its `@include`), with `--ts` the class in `{name}.ts` (setup in `init()`; lifecycle and base API in `references/components.md`), and `index.ts` (the style import; with `--ts` the `register()` of the tag with a lazy import). Leave out `--ts` for a CSS-only component.
+- For a namespace other than Pyz it checks that `frontend/yves.settings.mts` and `tsconfig.yves.json` name `./src/{ProjectNamespace}/Yves` (see above).
 
-        @content;
-    }
-}
-
-@include my-module-my-component;
-```
-
-**`{name}.ts`** (interactive only) — lifecycle and base API in `references/components.md`.
-```typescript
-import Component from 'ShopUi/models/component';
-
-export default class MyComponent extends Component {
-    protected init(): void {
-        this.querySelector(`.${this.jsName}__trigger`).addEventListener('click', () =>
-            this.classList.toggle(`${this.name}--active`),
-        );
-    }
-}
-```
-
-**`index.ts`** — CSS-only components keep just the first line.
-```typescript
-import './my-component.scss';
-import register from 'ShopUi/app/registry';
-
-export default register('my-component', () => import(/* webpackMode: "lazy" */ './my-component'));
-```
+Then fill in the files. New `data` keys on existing components must be optional. `$setting-*`, `helper-*` and `map.get` are injected into the SCSS — no import. Where the module's neighbours split the SCSS into `style.scss` + `helper-import` (the core layout), match them.
 
 ## Override or extend a core component
 
@@ -146,15 +100,10 @@ rendered page).
 
 ## Troubleshooting
 
-- **Style not applied:** the `.scss` defines a mixin but never `@include`s it (single-file convention);
-  no `index.ts` imports it; a project `index.ts` replaced the core entry and dropped its style import;
-  the selector targets a `js-` class; stale build or browser cache — rebuild, hard-reload.
-- **Component not initializing:** the Twig lacks `config.tag` (renders a `div`) or it differs from the
-  `register()` tag; `index.ts` is missing or nested deeper than `{tier}/{name}/`; setup is in the
-  constructor instead of `init()`; markup injected by AJAX needs `await mount()` from `ShopUi/app`.
+When a style is not applied or a component does not initialize, read `references/storefront-fixes.md` § Troubleshooting.
 
 ## References
 
 - `references/components.md` — Component lifecycle and base API, extending core TS, SCSS tokens/helpers and overriding core SCSS, design tokens, Widget PHP + view + tag
 - `references/validation.md` — where checks run, autofix, the ESLint coverage trap with a covering config, `tsc` as advisory
-- `references/storefront-fixes.md` — Twig traps, vendor mixins, form-field suppression, checkout address forms, builds and caches, verifying a UI fix
+- `references/storefront-fixes.md` — Twig traps, vendor mixins, form-field suppression, checkout address forms, builds and caches, verifying a UI fix, troubleshooting

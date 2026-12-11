@@ -156,7 +156,9 @@ not resolve.
 ## Run artifacts
 
 Every file the run produces lives in one per-bugfix folder (`$BUGFIX_DIR`), created at Step 0 and
-surviving loopbacks and scheduled wake-ups — which is what lets the watch loop re-hydrate from it:
+surviving loopbacks and scheduled wake-ups — which is what lets the watch loop re-hydrate from it.
+`run-log.php` of `spryker-customization` creates the folder and writes every line of `run.log` and
+`decisions.md`; its `attempt` mode counts the loopbacks:
 
 ```
 .ai-dev/spryker-bugfix/<bugfix-id>/     # <bugfix-id> = ticket key, else no-ticket-<brief-name>

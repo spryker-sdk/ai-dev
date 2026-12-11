@@ -26,7 +26,9 @@ Yves stylelint/eslint errors.
 
 | File | Role |
 |---|---|
-| [`SKILL.md`](SKILL.md) | Paths, builder resolution rules, create-a-component walkthrough, override/extend + what to ship, widgets in brief, build + verify. |
+| [`SKILL.md`](SKILL.md) | Paths, builder resolution rules, the new-component command, override/extend + what to ship, widgets in brief, build + verify. |
+| `scripts/new-component.php` | Writes a new component (Twig, single-file SCSS, `index.ts`, and with `--ts` the class) from `templates/component/`; refuses a name that shadows a vendor component of the same tier or that another project module has; checks the builder sources for a custom namespace. |
+| Tests (in the repository, not shipped): `tests/plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/scripts/` | Tests on a fixture project with vendor components. |
 | [`references/components.md`](references/components.md) | `Component` lifecycle and gotchas, extending core TS, SCSS tokens/helpers and core overrides, design tokens, Twig resolution details, Widget PHP + view + tag. |
 | [`references/validation.md`](references/validation.md) | Where checks run, Stylelint, the ESLint coverage trap with a covering config, `tsc` as advisory, what no tool checks. |
 | [`references/storefront-fixes.md`](references/storefront-fixes.md) | Twig traps, vendor mixins, form-field suppression, checkout address forms, builds and caches, verifying a UI fix. |

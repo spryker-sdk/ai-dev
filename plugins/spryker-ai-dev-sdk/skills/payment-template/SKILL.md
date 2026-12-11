@@ -1,20 +1,12 @@
 ---
 name: payment-template
-description: >
-  Use when a developer wants to build, implement, scaffold, or onboard a new PSP (Payment Service
-  Provider) or payment gateway integration in Spryker from scratch — including named providers like
-  Adyen, Mollie, Stripe, Braintree, Klarna, Worldpay, Buckaroo, Payone, Nuvei, or any custom PSP
-  partner. Trigger whenever someone says "add X as payment provider", "implement X payment
-  integration", "build a payment module for X", "set up a new payment gateway", "new PSP
-  integration", or "create a payment provider module". Uses spryker-community/payment-template as
-  scaffold, collects requirements interactively (payment methods, auth mechanism, webhooks),
-  confirms a plan, then executes full implementation. Do NOT trigger for: debugging existing
-  integrations, adding refunds to existing modules, back office payment configuration, writing
-  payment tests, or API Platform migrations.
+description: "Builds a new PSP or payment gateway integration in Spryker from the payment-template scaffold, from requirements to code. Use for 'add X as payment provider' or a new PSP module."
 user-invocable: true
 ---
 
 # Payment Template Implementation Skill
+
+Boundary: do not use this skill for debugging existing integrations, adding refunds to existing modules, back office payment configuration, writing payment tests, or API Platform migrations.
 
 Produces a complete, working PSP payment integration through four phases:
 **Collect → Plan → Confirm → Execute.**
@@ -246,12 +238,7 @@ Commit checkpoints:
   After DependencyProvider wiring:     "Wire {PspName} plugins into project"
 
 Security overrides active:
-  - Webhook controller: raw body first, always HTTP 200
-  - Signature comparison: hash_equals() only
-  - Idempotency: status check before every update
-  - Log masking: key/secret/token/password/authorization/card/cvv/pan/iban
-  [if redirect methods] - SSRF: redirect URL host validated against KernelConstants::DOMAIN_WHITELIST
-  - Secret separation: publishable keys in Yves Config only
+  - [each item of Hard Rules § Security patterns that applies — SSRF only when redirect methods exist]
 ```
 
 Present the plan to the user and ask for confirmation. Do not write any code or modify
@@ -345,17 +332,7 @@ docker/sdk cli console propel:install
 
 ### Async operations
 
-For any operation marked async in Stage 2: write the pending status on command execution;
-final status is set by the webhook processor. OMS conditions check against the **final** status,
-not the pending one. Use timeout-driven re-evaluation, not on-enter immediate check:
-
-```xml
-<state name="authorization pending">
-    <flag>exclude timeout</flag>
-</state>
-
-<event name="check authorization" onEnter="false" manual="false" timeout="5 minutes"/>
-```
+When any operation is marked async in Stage 2, read [references/conditional-steps.md](references/conditional-steps.md) § Async operations before you write the OMS states and the webhook processor.
 
 ### Commit: after persistence section complete
 
@@ -404,21 +381,14 @@ git commit -m "Wire {PspName} plugins into project and add payment method import
 
 Verify each applicable item in the code just written. Report any failing item as a blocking issue.
 
-**Always check:**
-- [ ] Publishable/frontend keys and server-side secrets in separate constants and Config classes
+Verify each rule of § Hard Rules — Never Override (Card data, Security patterns) against the code just written. The webhook rules apply to `NotificationController` and `NotificationProcessor`, only when webhooks are enabled (Stage 2). The SSRF rule applies only when redirect methods exist (Stage 3).
+
+**Also check:**
 - [ ] `ApiLogger` masks all fields with sensitive key names
-- [ ] All credentials use `$this->get(Constants::KEY)` — no literals
 - [ ] No SubForm contains visible card input fields (PAN, CVV, expiry)
 
 **Only when webhooks are enabled (Stage 2):**
-- [ ] `NotificationController` reads `$request->getContent()` before any other body access
-- [ ] `NotificationController` always returns HTTP 200 regardless of signature or processing outcome
-- [ ] `NotificationProcessor` uses `hash_equals()` for signature comparison
-- [ ] `NotificationProcessor` checks current status before updating (idempotency)
 - [ ] `saveNotification()` persists raw payload to DB only — not to application logs
-
-**Only when redirect methods exist (Stage 3):**
-- [ ] Any redirect URL received from the PSP validated against `KernelConstants::DOMAIN_WHITELIST`
 
 ---
 
@@ -437,20 +407,7 @@ $config[{PspName}Constants::API_KEY]    = getenv('SPRYKER_{PSP_SCREAMING}_API_KE
 // ... one line per credential from Stage 2
 ```
 
-If any method uses redirect flow, also output a `KernelConstants::DOMAIN_WHITELIST` merge block
-using the domains from Stage 3:
-
-```php
-use Spryker\Shared\Kernel\KernelConstants;
-
-$config[KernelConstants::DOMAIN_WHITELIST] = array_merge(
-    $config[KernelConstants::DOMAIN_WHITELIST] ?? [],
-    [
-        '{psp-hosted-page-domain}',
-        '{psp-hosted-page-sandbox-domain}',
-    ],
-);
-```
+If any method uses redirect flow, also output the `KernelConstants::DOMAIN_WHITELIST` merge block from [references/conditional-steps.md](references/conditional-steps.md) § Redirect domain whitelist, with the domains from Stage 3.
 
 ---
 

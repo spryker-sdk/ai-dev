@@ -1,0 +1,7 @@
+# Decision log — `.ai-dev/decision-log.md`
+
+Detail behind `SKILL.md` §3.
+
+## What an entry holds
+
+**Decision log (`.ai-dev/decision-log.md`) — the autonomous run's audit trail (and collaborative's answer record).** Append one terse entry per decision: the step, what was decided, why (the evidence), the alternatives rejected, and **how to reverse it** (the git path, or the specific file/rows). **Questionnaire blanks are accounted for in exactly one of two places — never both.** A blank that resolved to its **documented default** (S2 → keep all dev services) is recorded *only* as an ID in the state file's `answers_defaulted` list; it does NOT get a decision-log entry, because a mechanical default carries no rationale and listing all ~15 of them here would bury the real decisions. A blank that required a **genuine fork** — no documented default, or the default doesn't fit the answers (e.g. a region token whose literal candidate collides with a shipped one) — gets a full entry here *and* is listed in the run.log's `decided=[…]`. If you can point at the questionnaire text that names the value, it's a default; if you had to reason, it's a decision. Like the skill-improvement log it is dev scaffolding, not developer-facing status — it lets a reversible but wrong autonomous call be found and reverted instead of leaving a silently broken shop. The developer reads it to audit or override the run's choices after the fact.

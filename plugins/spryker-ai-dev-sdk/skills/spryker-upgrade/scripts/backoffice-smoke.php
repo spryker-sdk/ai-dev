@@ -16,6 +16,9 @@
  *   --baseline  write backoffice-smoke-baseline.json instead of backoffice-smoke-report.json
  *   --insecure  skip TLS certificate verification (self-signed local certificates)
  *
+ * A table endpoint that is not in the baseline and answers 404 is no failure: a new table often needs a
+ * route parameter that the page script adds. It is listed apart, to check on its page in a browser.
+ *
  * Exit 0 when every request succeeded, 1 on any problem, 2 on usage error, an unreachable login page,
  * a login page without a form or a failed login; exit 2 writes no report and no baseline.
  */
@@ -407,9 +410,10 @@ function bo_option(array $argv, string $name): ?string
 function bo_main(array $argv): int
 {
     require_once __DIR__ . '/bootstrap.php';
+    $output = spryker_upgrade_output_options($argv);
 
     if (in_array('--help', $argv, true)) {
-        fwrite(STDOUT, "Usage: SPRYKER_BACKOFFICE_USER=.. SPRYKER_BACKOFFICE_PASSWORD=.. php backoffice-smoke.php --url <zed url> [--max 200] [--timeout 30] [--baseline] [--insecure]\n");
+        fwrite(STDOUT, "Usage: SPRYKER_BACKOFFICE_USER=.. SPRYKER_BACKOFFICE_PASSWORD=.. php backoffice-smoke.php --url <zed url> [--max 200] [--timeout 30] [--baseline] [--insecure] [--limit N]\n");
 
         return 0;
     }
@@ -520,7 +524,7 @@ function bo_main(array $argv): int
         }
     }
 
-    return bo_finish($results, $reportFile, $baseUrl, $truncated, $root, $isBaseline ? null : $baselineFile);
+    return bo_finish($results, $reportFile, $baseUrl, $truncated, $root, $isBaseline ? null : $baselineFile, $output['limit']);
 }
 
 /**
@@ -528,12 +532,15 @@ function bo_main(array $argv): int
  *
  * @param list<array{url: string, status: int, kind: string, problem: ?string}> $results
  */
-function bo_finish(array $results, string $reportFile, string $baseUrl, bool $truncated, string $root, ?string $baselineFile): int
+function bo_finish(array $results, string $reportFile, string $baseUrl, bool $truncated, string $root, ?string $baselineFile, int $limit = SPRYKER_UPGRADE_DEFAULT_LIMIT): int
 {
+    $compared = $baselineFile !== null && is_file($baselineFile);
     $baselineProblems = [];
+    $baselineUrls = [];
     if ($baselineFile !== null && is_file($baselineFile)) {
         $baseline = json_decode((string)file_get_contents($baselineFile), true);
         foreach ($baseline['results'] ?? [] as $row) {
+            $baselineUrls[$row['url']] = true;
             if (($row['problem'] ?? null) !== null) {
                 $baselineProblems[$row['url']] = true;
             }
@@ -541,10 +548,12 @@ function bo_finish(array $results, string $reportFile, string $baseUrl, bool $tr
     }
     foreach ($results as &$row) {
         $row['inBaseline'] = $row['problem'] !== null && isset($baselineProblems[$row['url']]);
+        $row['newTableNotFound'] = $compared && $row['kind'] === 'table' && $row['status'] === 404 && !isset($baselineUrls[$row['url']]);
     }
     unset($row);
 
-    $problems = array_values(array_filter($results, static fn(array $r): bool => $r['problem'] !== null));
+    $problems = array_values(array_filter($results, static fn(array $r): bool => $r['problem'] !== null && !$r['newTableNotFound']));
+    $newTablesNotFound = array_values(array_column(array_filter($results, static fn(array $r): bool => $r['newTableNotFound']), 'url'));
     $pages = count(array_filter($results, static fn(array $r): bool => $r['kind'] === 'page'));
     file_put_contents($reportFile, json_encode([
         'createdAt' => date('c'),
@@ -554,29 +563,40 @@ function bo_finish(array $results, string $reportFile, string $baseUrl, bool $tr
         'tables' => count($results) - $pages,
         'truncated' => $truncated,
         'problems' => count($problems),
+        'newTableEndpointsNotFound' => $newTablesNotFound,
         'results' => $results,
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
 
-    fwrite(STDOUT, sprintf("Back Office smoke: %d page(s), %d table endpoint(s) requested on %s\n\n", $pages, count($results) - $pages, $baseUrl));
-    if ($problems === []) {
-        fwrite(STDOUT, "OK: every page and table endpoint succeeded.\n");
-    } else {
-        fwrite(STDOUT, sprintf("PROBLEMS (%d):\n", count($problems)));
-        foreach ($problems as $problem) {
-            fwrite(STDOUT, sprintf(
-                "  [%-5s %3d] %s  %s%s\n",
-                $problem['kind'],
-                $problem['status'],
-                $problem['url'],
-                $problem['problem'],
-                $problem['inBaseline'] ? '  (also in baseline)' : ''
-            ));
-        }
+    $counts = ['page' => 0, 'table' => 0];
+    foreach ($problems as $problem) {
+        $counts[$problem['kind']] = ($counts[$problem['kind']] ?? 0) + 1;
     }
-    if ($truncated) {
-        fwrite(STDOUT, "\nNOTE: stopped at --max; raise it to cover the remaining pages.\n");
-    }
-    fwrite(STDOUT, "\nFull report: " . spryker_upgrade_rel($reportFile, $root) . "\n");
+    spryker_upgrade_print_summary(
+        sprintf('backoffice-smoke (%d page(s), %d table endpoint(s) requested on %s)', $pages, count($results) - $pages, $baseUrl),
+        $problems !== [],
+        array_merge(
+            ['failing pages' => $counts['page'], 'failing table endpoints' => $counts['table']],
+            $newTablesNotFound === [] ? [] : ['new table endpoints with HTTP 404 (not counted)' => count($newTablesNotFound)]
+        ),
+        array_map(
+            static fn (array $problem): array => spryker_upgrade_finding(
+                sprintf('[%s %d]', $problem['kind'], $problem['status']),
+                $problem['url'] . '  ' . $problem['problem'],
+                $compared ? $problem : []
+            ),
+            $problems
+        ),
+        $reportFile,
+        $root,
+        $limit,
+        array_merge(
+            $truncated ? ['NOTE: stopped at --max; raise it to cover the remaining pages.'] : [],
+            $newTablesNotFound === [] ? [] : array_merge(
+                ['NOTE: table endpoints not in the baseline answered HTTP 404; a new table often needs a route parameter that the page script adds. Open each page in a browser and check that its table loads:'],
+                array_map(static fn (string $url): string => '  ' . $url, array_slice($newTablesNotFound, 0, max($limit, 1)))
+            )
+        )
+    );
 
     return $problems === [] ? 0 : 1;
 }

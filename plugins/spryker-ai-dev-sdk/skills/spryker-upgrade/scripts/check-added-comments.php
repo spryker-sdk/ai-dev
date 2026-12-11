@@ -16,9 +16,11 @@
  * Suppressions (phpcs:ignore, @phpstan-ignore, @psalm-suppress, eslint-disable, @ts-ignore, ...) are
  * reported as kind `suppression`: an upgrade fixes each finding instead of silencing it.
  *
- * Scope: tracked and untracked files under src/ (php, js, ts, twig) and config/ (php), excluding
- * src/Generated, src/Orm, vendor and node_modules. Added lines come from `git diff -U0 <base>`
- * against the working tree; comments are found by tokenising the full current file.
+ * Scope: tracked and untracked files under src/ (php, js, ts, twig), config/ (php) and tests/ (php),
+ * excluding src/Generated, src/Orm, generated test code (_generated, tests/_output), vendor and
+ * node_modules. Added lines come from `git diff -U0 <base>` against the working tree; comments are
+ * found by tokenising the full current file. A comment on an added line whose text the base version
+ * of the file already holds is not added: changing the code on its line keeps it pre-existing.
  *
  * Usage:
  *   php $UP/check-added-comments.php --record-base [--force]   # Phase 0: store HEAD as base ref
@@ -381,25 +383,94 @@ function ac_parse_added_lines(string $diff): array
  */
 function ac_in_scope(string $relPath): ?string
 {
-    if (preg_match('#(^|/)(vendor|node_modules)/#', $relPath) || preg_match('#^src/(Generated|Orm)/#', $relPath)) {
+    if (
+        preg_match('#(^|/)(vendor|node_modules|_generated)/#', $relPath)
+        || preg_match('#^src/(Generated|Orm)/#', $relPath)
+        || str_starts_with($relPath, 'tests/_output/')
+    ) {
         return null;
     }
     $extension = strtolower(pathinfo($relPath, PATHINFO_EXTENSION));
     if (str_starts_with($relPath, 'src/') && in_array($extension, ['php', 'js', 'ts', 'twig'], true)) {
         return $extension;
     }
-    if (str_starts_with($relPath, 'config/') && $extension === 'php') {
+    if ((str_starts_with($relPath, 'config/') || str_starts_with($relPath, 'tests/')) && $extension === 'php') {
         return $extension;
     }
 
     return null;
 }
 
+/**
+ * Base path per current path, from the `--- a/` and `+++ b/` headers of `git diff` output.
+ *
+ * @return array<string, string>
+ */
+function ac_parse_base_paths(string $diff): array
+{
+    $paths = [];
+    $basePath = null;
+    foreach (explode("\n", $diff) as $row) {
+        if (str_starts_with($row, '--- ')) {
+            $path = trim(substr($row, 4), '"');
+            $basePath = $path === '/dev/null' ? null : (string)preg_replace('#^a/#', '', $path);
+        } elseif (str_starts_with($row, '+++ ') && $basePath !== null) {
+            $path = trim(substr($row, 4), '"');
+            if ($path !== '/dev/null') {
+                $paths[(string)preg_replace('#^b/#', '', $path)] = $basePath;
+            }
+            $basePath = null;
+        }
+    }
+
+    return $paths;
+}
+
+/**
+ * The disallowed comment lines that the change added. A line outside $addedLines is pre-existing. A
+ * comment on an added line is pre-existing too when the base version of the file holds the same text
+ * and no unchanged line already accounts for it.
+ *
+ * @param array<int, array{text: string, kind: string}> $current disallowed lines of the current file
+ * @param list<int>|null $addedLines null for a new file
+ * @param array<int, array{text: string, kind: string}> $base disallowed lines of the base version
+ *
+ * @return array<int, array{text: string, kind: string}>
+ */
+function ac_added_comment_lines(array $current, ?array $addedLines, array $base): array
+{
+    if ($addedLines === null) {
+        return $current;
+    }
+    $wanted = array_flip($addedLines);
+    $available = array_count_values(array_column($base, 'text'));
+    foreach ($current as $lineNumber => $entry) {
+        if (!isset($wanted[$lineNumber]) && ($available[$entry['text']] ?? 0) > 0) {
+            $available[$entry['text']]--;
+        }
+    }
+    $added = [];
+    foreach ($current as $lineNumber => $entry) {
+        if (!isset($wanted[$lineNumber])) {
+            continue;
+        }
+        if (($available[$entry['text']] ?? 0) > 0) {
+            $available[$entry['text']]--;
+
+            continue;
+        }
+        $added[$lineNumber] = $entry;
+    }
+
+    return $added;
+}
+
 function ac_main(array $argv): int
 {
     require_once __DIR__ . '/bootstrap.php';
+    $output = spryker_upgrade_output_options($argv);
 
-    $options = getopt('', ['base:', 'record-base', 'force', 'help']) ?: [];
+    $options = getopt('', ['base:', 'record-base', 'force', 'help', 'limit:']) ?: [];
     if (isset($options['help'])) {
         fwrite(STDOUT, "Usage: php check-added-comments.php [--base <ref>] | --record-base [--force]\n");
 
@@ -444,7 +515,7 @@ function ac_main(array $argv): int
 
     [$code, $diff, $stderr] = spryker_upgrade_git(
         $root,
-        ['diff', '-U0', '-M', '--no-color', '--no-ext-diff', '--relative', $base, '--', 'src', 'config']
+        ['diff', '-U0', '-M', '--no-color', '--no-ext-diff', '--relative', $base, '--', 'src', 'config', 'tests']
     );
     if ($code !== 0) {
         fwrite(STDERR, 'git diff failed: ' . trim($stderr) . "\n");
@@ -452,8 +523,9 @@ function ac_main(array $argv): int
         return 2;
     }
     $addedLines = ac_parse_added_lines($diff);
+    $basePaths = ac_parse_base_paths($diff);
 
-    [, $untracked] = spryker_upgrade_git($root, ['ls-files', '--others', '--exclude-standard', '--', 'src', 'config']);
+    [, $untracked] = spryker_upgrade_git($root, ['ls-files', '--others', '--exclude-standard', '--', 'src', 'config', 'tests']);
     foreach (array_filter(explode("\n", $untracked)) as $relPath) {
         $addedLines[$relPath] = null;
     }
@@ -469,11 +541,12 @@ function ac_main(array $argv): int
         }
         $filesScanned++;
         $disallowed = ac_disallowed_comment_lines((string)file_get_contents($absolute), $extension);
-        $wanted = $lines === null ? null : array_flip($lines);
-        foreach ($disallowed as $lineNumber => $entry) {
-            if ($wanted !== null && !isset($wanted[$lineNumber])) {
-                continue;
-            }
+        $baseDisallowed = [];
+        if ($lines !== null && isset($basePaths[$relPath])) {
+            [$showCode, $baseSource] = spryker_upgrade_git($root, ['show', $base . ':./' . $basePaths[$relPath]]);
+            $baseDisallowed = $showCode === 0 ? ac_disallowed_comment_lines($baseSource, $extension) : [];
+        }
+        foreach (ac_added_comment_lines($disallowed, $lines, $baseDisallowed) as $lineNumber => $entry) {
             $findings[] = ['file' => $relPath, 'line' => $lineNumber, 'kind' => $entry['kind'], 'text' => $entry['text']];
         }
     }
@@ -485,17 +558,20 @@ function ac_main(array $argv): int
         'findings' => $findings,
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
 
-    fwrite(STDOUT, sprintf("Comments added since %s: %d file(s) with added lines scanned.\n\n", $base, $filesScanned));
-    if ($findings === []) {
-        fwrite(STDOUT, "OK: no explanatory comments added.\n");
-    } else {
-        fwrite(STDOUT, sprintf("ADDED COMMENTS (%d) — remove them; rename the method/variable instead:\n", count($findings)));
-        foreach ($findings as $finding) {
-            fwrite(STDOUT, sprintf("  %s:%d  [%s] %s\n", $finding['file'], $finding['line'], $finding['kind'], $finding['text']));
-        }
-        fwrite(STDOUT, "\n");
+    $counts = [];
+    foreach ($findings as $finding) {
+        $counts[$finding['kind']] = ($counts[$finding['kind']] ?? 0) + 1;
     }
-    fwrite(STDOUT, 'Full report: ' . spryker_upgrade_rel($reportFile, $root) . "\n");
+    spryker_upgrade_print_summary(
+        sprintf('check-added-comments (since %s, %d file(s) with added lines scanned)', $base, $filesScanned),
+        $findings !== [],
+        $counts === [] ? ['added comments' => 0] : $counts,
+        array_map(static fn (array $f): array => spryker_upgrade_finding('[' . $f['kind'] . ']', $f['file'] . ':' . $f['line'] . '  ' . $f['text']), $findings),
+        $reportFile,
+        $root,
+        $output['limit'],
+        $findings === [] ? [] : ['Remove each added comment; rename the method or variable instead.']
+    );
 
     return $findings === [] ? 0 : 1;
 }

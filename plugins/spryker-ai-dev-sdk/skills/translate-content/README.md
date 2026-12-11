@@ -118,7 +118,7 @@ names. A translation that drops a token or breaks markup is a defect.
   `navigation_node.csv`, `content_banner.csv` and `cms_page.csv` must all be consistent for the
   locale — label *and* URL columns. `project-data` localizes catalog and category nodes only, so
   the other three files stay English unless this skill names them. `content_banner`'s per-locale set
-  (`title`/`subtitle`/`click_url`/`imageUrl`/`altText`) is all-or-nothing.
+  (`title`/`subtitle`/`click_url`/`image_url`/`alt_text`) is all-or-nothing.
 - **Green import ≠ published read model.** Queues draining to zero is not evidence; one locale of
   several can silently keep boot-time KV values. The gate is a per-locale `kv:translation:<locale>:<key>`
   timestamp/value comparison *across* locales, with `publish:trigger-events -r translation` as the fix.

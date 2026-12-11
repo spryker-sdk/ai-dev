@@ -1,0 +1,10 @@
+{
+    "_readme": ["Fixture lock file (the test copies it to composer.lock): only the fields setup.php reads."],
+    "packages": [
+        {"name": "spryker/kernel", "version": "3.81.0", "type": "library"}
+    ],
+    "packages-dev": [
+        {"name": "spryker-sdk/ai-dev", "version": "0.6.6", "type": "library"},
+        {"name": "spryker/code-sniffer", "version": "0.17.37", "type": "library"}
+    ]
+}

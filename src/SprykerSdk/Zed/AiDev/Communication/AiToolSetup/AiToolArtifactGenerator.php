@@ -230,14 +230,40 @@ class AiToolArtifactGenerator implements AiToolArtifactGeneratorInterface
                 continue;
             }
 
-            if (!copy($item->getPathname(), $targetPath)) {
-                throw new RuntimeException(sprintf('Failed to copy "%s" to "%s".', $item->getPathname(), $targetPath));
+            $content = file_get_contents($item->getPathname());
+
+            if ($content === false) {
+                throw new RuntimeException(sprintf('Failed to read agent source "%s".', $item->getPathname()));
+            }
+
+            $content = $this->removeFrontmatterKeys($content, $this->config->getAgentFrontmatterKeysToRemove($tool));
+
+            if (file_put_contents($targetPath, $content) === false) {
+                throw new RuntimeException(sprintf('Failed to write agent to "%s".', $targetPath));
             }
 
             $generated[] = $targetPath;
         }
 
         return $generated;
+    }
+
+    /**
+     * Removes the given top-level keys from the frontmatter, with the indented or "- " lines of a
+     * multi-line value. The body after the frontmatter stays unchanged.
+     *
+     * @param array<string> $keys
+     */
+    protected function removeFrontmatterKeys(string $content, array $keys): string
+    {
+        if ($keys === [] || !preg_match('/\A(---\R)(.*?\R)(---(?:\R|\z))/s', $content, $matches)) {
+            return $content;
+        }
+
+        $keyPattern = implode('|', array_map(static fn (string $key): string => preg_quote($key, '/'), $keys));
+        $frontmatter = (string)preg_replace(sprintf('/^(?:%s):.*\R(?:(?:[ \t]|- ).*\R)*/m', $keyPattern), '', $matches[2]);
+
+        return $matches[1] . $frontmatter . substr($content, strlen($matches[1] . $matches[2]));
     }
 
     public function toRelativePath(string $absolutePath): string
