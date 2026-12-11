@@ -432,6 +432,8 @@ echo "the script itself\n";
 $script = (string) file_get_contents(SCRIPT_DIR . '/harvest.php');
 check('the test seam is named in the script header', str_contains($script, 'SPRYKER_HARVEST_HTTP'));
 check('no cookie or authorization header is sent', stripos($script, 'Cookie:') === false && stripos($script, 'Authorization:') === false);
+require_once SCRIPT_DIR . '/harvest.php';
+check('gap list: a name with "Å" (byte 0x85) stays one line', hv_gap_names("## Gaps\n- Århus: none\n") === ['århus']);
 
 exec('rm -rf ' . escapeshellarg($tmp));
 echo "\n{$count} checks, {$failures} failed\n";

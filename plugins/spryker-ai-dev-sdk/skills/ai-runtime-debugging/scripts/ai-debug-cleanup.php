@@ -22,11 +22,13 @@
  * containers started with `docker/sdk -x`.
  *
  * The scan uses `git grep` (tracked and untracked files, not ignored ones) and `git diff`; without
- * git it reads the files under the paths and skips the logger-trait check.
+ * git it reads the files under the paths and skips the logger-trait check. When the logger-trait
+ * check cannot run (no git, or a --base that is not a commit), the result is "incomplete" with the
+ * reason, never "clean".
  * The detail goes to .ai-dev/ai-debug-cleanup.md; the script writes nothing else.
  *
- * Exit codes: 0 clean (every file to check is named in --keep); 1 hits, or a file to check not named
- * in --keep; 2 usage, not the project root, or none of the paths exists.
+ * Exit codes: 0 clean (every check ran, every file to check is named in --keep); 1 hits, a file to
+ * check not named in --keep, or incomplete; 2 usage, not the project root, or none of the paths exists.
  */
 
 declare(strict_types=1);
@@ -67,9 +69,12 @@ Not checked: breakpoints set through an XDebug MCP bridge; containers started wi
                .ai-dev/ai-debug-cleanup.md.
 
 Uses git grep and git diff; without git it reads the files and skips the logger-trait check.
+When the logger-trait check cannot run (no git, or a --base that is not a commit), the result is
+"incomplete" with the reason, never "clean".
 
-Exit codes: 0 clean (every file to check is named in --keep); 1 hits, or a file to check that is
-not named in --keep; 2 usage, not the project root, or none of the paths exists.
+Exit codes: 0 clean (every check ran, every file to check is named in --keep); 1 hits, a file to
+check that is not named in --keep, or incomplete; 2 usage, not the project root, or none of the
+paths exists.
 
 HELP;
 
@@ -207,7 +212,7 @@ function dc_grep_files(string $root, array $paths): array
                 continue;
             }
             $rel = substr($file->getPathname(), strlen($root) + 1);
-            foreach (preg_split('/\R/', $content) ?: [] as $index => $line) {
+            foreach (preg_split('/\r\n|\r|\n/', $content) ?: [] as $index => $line) {
                 $kind = dc_kind($line);
                 if ($kind !== null) {
                     $hits[] = ['file' => $rel, 'line' => $index + 1, 'kind' => $kind, 'text' => $line];
@@ -256,7 +261,7 @@ function dc_logger_trait(string $root, array $paths, string $base): array
         if (!str_ends_with($new, '.php')) {
             continue;
         }
-        foreach (preg_split('/\R/', (string) @file_get_contents($root . '/' . $new)) ?: [] as $index => $line) {
+        foreach (preg_split('/\r\n|\r|\n/', (string) @file_get_contents($root . '/' . $new)) ?: [] as $index => $line) {
             if (preg_match('/^\s*use\s+(\\\\?Spryker\\\\Shared\\\\Log\\\\)?LoggerTrait\s*;/', $line)) {
                 $candidates[] = ['file' => $new, 'line' => $index + 1, 'kind' => 'logger-trait', 'text' => $line];
             }
@@ -290,7 +295,7 @@ function dc_logger_trait(string $root, array $paths, string $base): array
  */
 function dc_untagged_logger_calls(string $path, string $file): array
 {
-    $lines = preg_split('/\R/', (string) @file_get_contents($path)) ?: [];
+    $lines = preg_split('/\r\n|\r|\n/', (string) @file_get_contents($path)) ?: [];
     $calls = [];
     foreach ($lines as $index => $line) {
         if (!preg_match('/getLogger\s*\(/', $line)) {
@@ -317,11 +322,18 @@ function dc_untagged_logger_calls(string $path, string $file): array
  * @param list<array{file: string, line: int, kind: string, text: string}> $check files to check, not named in --keep
  * @param list<string> $kept files to check named in --keep
  * @param list<string> $notChecked
+ * @param string|null $incomplete the check that could not run and why, or null
  */
-function dc_write_detail(string $root, array $hits, array $paths, string $scan, array $check, array $kept, array $notChecked): bool
+function dc_write_detail(string $root, array $hits, array $paths, string $scan, array $check, array $kept, array $notChecked, ?string $incomplete): bool
 {
     $lines = ['# ai-debug-cleanup — ' . date('Y-m-d H:i:s'), '', 'Paths: ' . implode(', ', $paths) . '. Scan: ' . $scan . '.', ''];
-    if ($hits === [] && $check === []) {
+    if ($incomplete !== null) {
+        $lines[] = "Result: incomplete — {$incomplete}.";
+        $lines[] = '';
+    }
+    if ($hits === [] && $check === [] && $incomplete !== null) {
+        $lines[] = 'No other hit.';
+    } elseif ($hits === [] && $check === []) {
         $lines[] = 'Result: clean — no debug instrumentation found.';
     } elseif ($hits === []) {
         $lines[] = 'Result: no hit; ' . count(array_unique(array_column($check, 'file'))) . ' file(s) to check.';
@@ -431,15 +443,18 @@ function dc_main(array $argv): int
     [$gitExit] = dc_run(['git', 'rev-parse', '--is-inside-work-tree'], $root);
     $hits = $gitExit === 0 ? dc_grep_git($root, $existing) : null;
     $check = [];
+    $incomplete = null;
     if ($hits === null) {
         $scan = 'the files (no git)';
         $hits = dc_grep_files($root, $existing);
         $notChecked[] = 'LoggerTrait lines added (needs git)';
+        $incomplete = 'the LoggerTrait check could not run (needs git)';
     } else {
         $scan = "git grep, tracked and untracked files; LoggerTrait lines added since {$base}";
         $logger = dc_logger_trait($root, $existing, $base);
         if ($logger['error'] !== null) {
             $notChecked[] = "LoggerTrait lines added ({$logger['error']})";
+            $incomplete = "the LoggerTrait check could not run ({$logger['error']})";
         }
         $hits = array_merge($hits, $logger['hits']);
         $check = $logger['check'];
@@ -447,18 +462,21 @@ function dc_main(array $argv): int
     usort($hits, static fn (array $a, array $b): int => [$a['file'], $a['line']] <=> [$b['file'], $b['line']]);
     $kept = array_values(array_unique(array_filter(array_column($check, 'file'), static fn (string $f): bool => isset($keep[$f]))));
     $check = array_values(array_filter($check, static fn (array $e): bool => !isset($keep[$e['file']])));
-    $written = dc_write_detail($root, $hits, $existing, $scan, $check, $kept, $notChecked);
+    $written = dc_write_detail($root, $hits, $existing, $scan, $check, $kept, $notChecked, $incomplete);
     $where = $written ? ' — detail ' . DC_DETAIL : ' — the detail file could not be written';
     $scope = implode(', ', array_map(static fn (string $p): string => $p . '/', $existing));
     $hitFiles = count(array_unique(array_column($hits, 'file')));
     $checkFiles = count(array_unique(array_column($check, 'file')));
     $keptNote = $kept === [] ? '' : '; ' . count($kept) . ' file(s) named in --keep';
-    if ($hits === [] && $check === []) {
+    $incompleteNote = $incomplete === null ? '' : "; incomplete — {$incomplete}";
+    if ($hits === [] && $check === [] && $incomplete !== null) {
+        echo "ai-debug-cleanup: incomplete — {$incomplete}; no other hit in {$scope}{$keptNote}{$where}\n";
+    } elseif ($hits === [] && $check === []) {
         echo "ai-debug-cleanup: clean — no debug instrumentation in {$scope}{$keptNote}{$where}\n";
     } elseif ($hits === []) {
-        echo "ai-debug-cleanup: no hit, {$checkFiles} file(s) to check{$keptNote}{$where}\n";
+        echo "ai-debug-cleanup: no hit, {$checkFiles} file(s) to check{$keptNote}{$incompleteNote}{$where}\n";
     } else {
-        echo 'ai-debug-cleanup: ' . count($hits) . " hit(s) in {$hitFiles} file(s)" . ($checkFiles > 0 ? ", {$checkFiles} file(s) to check" : '') . "{$keptNote}{$where}\n";
+        echo 'ai-debug-cleanup: ' . count($hits) . " hit(s) in {$hitFiles} file(s)" . ($checkFiles > 0 ? ", {$checkFiles} file(s) to check" : '') . "{$keptNote}{$incompleteNote}{$where}\n";
     }
     $budget = $limit === 0 ? PHP_INT_MAX : $limit;
     $hidden = 0;
@@ -484,7 +502,7 @@ function dc_main(array $argv): int
     }
     echo 'not checked: ' . implode('; ', $notChecked) . "\n";
 
-    return $hits === [] && $check === [] ? 0 : 1;
+    return $hits === [] && $check === [] && $incomplete === null ? 0 : 1;
 }
 
 if (realpath($argv[0] ?? '') === __FILE__) {

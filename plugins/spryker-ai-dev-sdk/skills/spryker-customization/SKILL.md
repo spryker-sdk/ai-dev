@@ -21,12 +21,12 @@ Every run keeps a trail in `$BUILD_DIR` = `.ai-dev/spryker-customization/<featur
 
 **Locations.** `<RUN-LOG>` is `<skill-dir>/scripts/run-log.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. `<run>` is `spryker-customization/<feature-slug>`. Substitute them inline as literal paths; never set a shell variable and never `cd`. Run every script from the project root.
 
-**Write `run.log` and `decisions.md` only with `php <RUN-LOG>`**; read them with the file read tool. Each step below gives its call. In every step:
+**Write `run.log` and `decisions.md` only with `php <RUN-LOG>`**; read them with the file read tool. Put free text in single quotes; write a `'` as `'\''`. Each step below gives its call. In every step:
 
-- A fork you resolved without asking: `php <RUN-LOG> decision <run> "<choice> — <alternatives rejected> — <reason>"`.
-- A risk you proceeded past (a PoC shortcut, a BC risk, an assumption, an overruled spike or architect warning with its predicted failure): `php <RUN-LOG> decision <run> "<text>" --open`.
-- Each subagent result: `php <RUN-LOG> note <run> "<agent>: <compact verdict> — <stage>-<n>.log"`.
-- A skipped phase: `php <RUN-LOG> step <run> <n> "<phase>" skip "<reason>"`.
+- A fork you resolved without asking: `php <RUN-LOG> decision <run> '<choice> — <alternatives rejected> — <reason>'`.
+- A risk you proceeded past (a PoC shortcut, a BC risk, an assumption, an overruled spike or architect warning with its predicted failure): `php <RUN-LOG> decision <run> '<text>' --open`.
+- Each subagent result: `php <RUN-LOG> note <run> '<agent>: <compact verdict> — <stage>-<n>.log'`.
+- A skipped phase: `php <RUN-LOG> step <run> <n> '<phase>' skip '<reason>'`.
 - Re-orient after a pause or a compaction: `php <RUN-LOG> show <run>`.
 
 Exit 2 from any call means the call was refused and nothing was written: read [references/run-logging.md](references/run-logging.md), then repeat the call.
@@ -69,8 +69,8 @@ A skipped solution design is a decision: log it with its reason, and list it in 
 Once the quality bar and phases are confirmed, create `$BUILD_DIR` and record them:
 
 ```
-php <RUN-LOG> init <run> --title "<what a shopper or Back Office user sees change; no class, module or file names>"
-php <RUN-LOG> decision <run> "Quality bar: <PoC|MVP> — <reason>"
+php <RUN-LOG> init <run> --title '<what a shopper or Back Office user sees change; no class, module or file names>'
+php <RUN-LOG> decision <run> 'Quality bar: <PoC|MVP> — <reason>'
 php <RUN-LOG> phases <run> --on <names> --off <names>
 ```
 
@@ -85,7 +85,7 @@ To create or refresh a PRD, hand off to the `product-requirement-document` skill
 
 **Tech spec source (MVP only; skip for PoC and the demo preset).** Look for a named path or a `*-tech-spec.md` for this ticket (default `resources/plan/tech-spec/`). Present: ask (a) *Use it* (recommended), (b) *Update it*. Absent: ask (a) *Proceed without one* (recommended), (b) *Create one first*. To create or update, hand off to the `technical-specification` skill and resume at Step 0d after the user approves it. Step 3 and Step 3a do not silently contradict an approved tech spec.
 
-Log the result: `php <RUN-LOG> decision <run> "PRD source: <...>; tech spec: <path|none>"`.
+Log the result: `php <RUN-LOG> decision <run> 'PRD source: <...>; tech spec: <path|none>'`.
 
 ## Step 0d: Project reality intake — the scale envelope
 
@@ -95,7 +95,7 @@ Log the result: `php <RUN-LOG> decision <run> "PRD source: <...>; tech spec: <pa
 
 1. Read `architecture/10-quality-requirements.md` when it exists. Ask the user, in one round, only for what is missing: catalog size, customers / companies / business units, this feature's own entity today and at go-live, and the NFR numbers.
 2. When neither source gives numbers, read [references/baseline-volumes.md](references/baseline-volumes.md) and use its **upper bound** as the design floor. When `architecture/` or its §10 is missing, you may offer the `architecture-prep` skill (`spryker-architecture` plugin); on a decline, record it once and do not ask again on later runs.
-3. Emit this block and log it with `php <RUN-LOG> decision <run> "<the block>"`:
+3. Emit this block and log it with `php <RUN-LOG> decision <run> '<the block>'`:
 
 ```
 ## Scale envelope
@@ -110,7 +110,7 @@ Step 3 and Step 6 judge every proposed data structure against this block.
 
 ## Step 1: Intake
 
-Read the PRD / acceptance criteria. **Restate them as a numbered AC checklist**, and flag ambiguities, missing information, and conflicts with the chosen quality bar. **Wait for user confirmation** of the checklist before any branching or editing. Then log the count: `php <RUN-LOG> step <run> 1 "acceptance criteria" end "ACs=<N>"`.
+Read the PRD / acceptance criteria. **Restate them as a numbered AC checklist**, and flag ambiguities, missing information, and conflicts with the chosen quality bar. **Wait for user confirmation** of the checklist before any branching or editing. Then log the count: `php <RUN-LOG> step <run> 1 'acceptance criteria' end 'ACs=<N>'`.
 
 ### Demo-intake micro-step — short requests that name a UI symptom
 
@@ -120,7 +120,7 @@ A short ask ("hide this label") still gets a one-line intake before any edit —
 
 - Confirm `git status` is clean. If not, ask before proceeding.
 - Create `ai-customize/<slug>` from the current `HEAD` (not master — the user may be mid-prep on another branch). Keep the slug short and intent-conveying.
-- Log it: `php <RUN-LOG> step <run> 2 branch end "ai-customize/<slug> from <sha>"`.
+- Log it: `php <RUN-LOG> step <run> 2 branch end 'ai-customize/<slug> from <sha>'`.
 
 ## Step 3: Plan
 
@@ -162,7 +162,7 @@ Convention: <interfaces per business model | no single-impl interfaces (default)
 
 ### Step 3a: Solution design — independent architect pass
 
-**When the phase is on**, dispatch a **fresh general-purpose subagent** (never a fork). Tell it to read `<skill-dir>/references/solution-design.md` itself — the main session does not read it — and hand it: the PRD and its `.refs.md`, the approved tech spec if there is one, the Step 0d envelope, the Namespace-resolution block and the `Convention:` line, the expert findings, the project instructions file if there is one, and this project's actual wiring (`ApplicationServices.php` and the DependencyProviders the feature touches). It writes `architecture/04-solution-designs/sd-XXX-<feature>.md` when the project has `architecture/`, else `$BUILD_DIR/solution-design.md`. Its verdict, a rejection on scale or code volume included, goes to the user at the plan gate. Log it: `php <RUN-LOG> step <run> 3a design end "<verdict> — <document>"`.
+**When the phase is on**, dispatch a **fresh general-purpose subagent** (never a fork). Tell it to read `<skill-dir>/references/solution-design.md` itself — the main session does not read it — and hand it: the PRD and its `.refs.md`, the approved tech spec if there is one, the Step 0d envelope, the Namespace-resolution block and the `Convention:` line, the expert findings, the project instructions file if there is one, and this project's actual wiring (`ApplicationServices.php` and the DependencyProviders the feature touches). It writes `architecture/04-solution-designs/sd-XXX-<feature>.md` when the project has `architecture/`, else `$BUILD_DIR/solution-design.md`. Its verdict, a rejection on scale or code volume included, goes to the user at the plan gate. Log it: `php <RUN-LOG> step <run> 3a design end '<verdict> — <document>'`.
 
 **When the phase is off**, log the skip and read [references/solution-design-phase.md](references/solution-design-phase.md) § When the phase is off; add its items to the consolidated questions.
 
@@ -182,7 +182,7 @@ Gather **every question that will come up later**: the PRD refinement items; **c
 
 ## Step 4: Edit
 
-Log the boundaries: `php <RUN-LOG> step <run> 4 edit start`, then `step <run> 4 edit end "<outcome>"`. With a solution design, execute its Short implementation plan task by task, re-reading each task from the document; a deviation is a logged decision shown again at the gate. Log each task: `step <run> 4 T<n> start`, `step <run> 4 T<n> end "<verify result>"`.
+Log the boundaries: `php <RUN-LOG> step <run> 4 edit start`, then `step <run> 4 edit end '<outcome>'`. With a solution design, execute its Short implementation plan task by task, re-reading each task from the document; a deviation is a logged decision shown again at the gate. Log each task: `step <run> 4 T<n> start`, `step <run> 4 T<n> end '<verify result>'`.
 
 **Common rules (both bars):**
 
@@ -214,7 +214,7 @@ php <skill-dir>/../spryker-refresher/scripts/refresh.php run
 
 `run` exits 0 done, 1 a step failed, 3 decisions open; run it in the background or with a 10-minute timeout. **Never run a `docker/sdk console` command directly in Step 5** — the plan catches mandatory commands such as `cache:class-resolver:build`. Exit 1 → invoke `spryker-issue-diagnoser` with the failure before retrying.
 
-Log it: `php <RUN-LOG> step <run> 5 refresh end "exit <code>"`; on exit 0 also `php <RUN-LOG> status <run> built`.
+Log it: `php <RUN-LOG> step <run> 5 refresh end 'exit <code>'`; on exit 0 also `php <RUN-LOG> status <run> built`.
 
 ## Step 6: Per-AC verification
 
@@ -228,18 +228,18 @@ Log it: `php <RUN-LOG> step <run> 5 refresh end "exit <code>"`; on exit 0 also `
 2. Invoke `spryker-verifier` per case. **Browser cases run one at a time**; only browser-free cases (API, DB, console) may go together in one message. Group browser cases by user; tell each later verifier of a group *"the browser is already logged in as <user>"*.
 3. A case that needs missing test data → `spryker-data-seeder` first.
 4. **Write-path evidence** — read a write through another mechanism than the writer: an import AC asserts the row delta (`SELECT COUNT(*)` before and after, expected count stated first; the importer's report is not evidence); a search/KV feature gets one non-import write case (Back Office edit or facade call) that asserts the index or KV changed.
-5. After each verifier call run `php <skill-dir>/scripts/verdict.php --expect <N>` (exit 0: every AC is PASS; exit 1: a FAIL, a BLOCKED, a missing or unreadable verdict). Log each AC: `php <RUN-LOG> step <run> 6 "verify AC=<ac>" end "PASS|FAIL|BLOCKED <evidence>"`. When a verdict is FAIL or BLOCKED, read [references/delegation.md](references/delegation.md) § Weigh a verifier FAIL / BLOCKED before you act on it.
+5. After each verifier call run `php <skill-dir>/scripts/verdict.php --expect <N>` (exit 0: every AC is PASS; exit 1: a FAIL, a BLOCKED, a missing or unreadable verdict). Log each AC: `php <RUN-LOG> step <run> 6 'verify AC=<ac>' end 'PASS|FAIL|BLOCKED <evidence>'`. When a verdict is FAIL or BLOCKED, read [references/delegation.md](references/delegation.md) § Weigh a verifier FAIL / BLOCKED before you act on it.
 6. **Scale/NFR (MVP):** the query-count delta on the primary flow, the per-document index-size delta against the envelope, and the import timing statement. All ACs green with NFRs unmeasured is **incomplete**, not done.
 7. **UI sign-off.** When a UI-touching AC is green on its objective checks, show the screenshot and ask whether the visual is right; the AC is done only on the user's sign-off (demo preset: save the screenshot for the wizard's review). Never judge the look yourself.
 
-Then the tests phase runs (see "Late phases" below). Set the status: `php <RUN-LOG> status <run> checked` when every AC is PASS (exit 2: an AC has no PASS), else `php <RUN-LOG> status <run> "partly: <what is missing>"`.
+Then the tests phase runs (see "Late phases" below). Set the status: `php <RUN-LOG> status <run> checked` when every AC is PASS (exit 2: an AC has no PASS), else `php <RUN-LOG> status <run> 'partly: <what is missing>'`.
 
 ## Step 7: Self-correct red ACs (iterate until green or stuck)
 
 The default is **persistence**: the loop runs until every red AC and red test is green, OR a stuck signal fires — never a fixed retry count. **When an AC or a test is red, read [references/self-correct-loop.md](references/self-correct-loop.md) before the first iteration.** Log each iteration:
 
 ```
-php <RUN-LOG> iter <run> <ac> "<outcome>" --cause <id> --files <a,b> --edit <type> --verdict <PASS|FAIL|BLOCKED>
+php <RUN-LOG> iter <run> <ac> '<outcome>' --cause <id> --files <a,b> --edit <type> --verdict <PASS|FAIL|BLOCKED>
 ```
 
 Exit 1 means a stuck signal or iteration 10: escalate as the reference says.
@@ -266,9 +266,9 @@ RETURN  Only these lines:
 
 | Phase | When | `<skill>` | Job | Allowed files | Log call (`php <RUN-LOG> …`) |
 |---|---|---|---|---|---|
-| Tests | after the Step 6 UI cases are green (verification off: after Step 5) | `codecept-functional` | write and run functional tests for the non-trivial logic of the changed files | test files | `step <run> 6f "functional tests" end "<VERDICT> — <LOG>"` |
-| Cypress E2E | after the Step 7 loop, when the feature has a storefront, Back Office, Merchant Portal or Glue surface | `cypress-tests` | fix, improve or add the E2E spec for the green ACs; no suite or no spec needed is `skipped (<reason>)` | E2E specs, fixtures, page objects | `step <run> 7a cypress end "<VERDICT> — <LOG>"` |
-| Static validation | after the instrumentation cleanup and the P&S check of Step 7b | `static-validation` | validate the changed files with `--working-tree` (`--base <branch point>` when the branch has commits); fix blocking findings with the smallest change, at most 2 retries | the changed files | `step <run> 7b "static validation" end "<VERDICT> — <LOG>"` |
+| Tests | after the Step 6 UI cases are green (verification off: after Step 5) | `codecept-functional` | write and run functional tests for the non-trivial logic of the changed files | test files | `step <run> 6f 'functional tests' end '<VERDICT> — <LOG>'` |
+| Cypress E2E | after the Step 7 loop, when the feature has a storefront, Back Office, Merchant Portal or Glue surface | `cypress-tests` | fix, improve or add the E2E spec for the green ACs; no suite or no spec needed is `skipped (<reason>)` | E2E specs, fixtures, page objects | `step <run> 7a cypress end '<VERDICT> — <LOG>'` |
+| Static validation | after the instrumentation cleanup and the P&S check of Step 7b | `static-validation` | validate the changed files with `--working-tree` (`--base <branch point>` when the branch has commits); fix blocking findings with the smallest change, at most 2 retries | the changed files | `step <run> 7b 'static validation' end '<VERDICT> — <LOG>'` |
 
 **Check the return in the main session**; do not run the phase's checks again.
 
@@ -285,7 +285,7 @@ Run this after the Step 7 loop (and Step 7a) on the **final** set of edited file
 1. **Instrumentation cleanup** — when `ai-runtime-debugging` was used in Step 4 or Step 7, read [references/edit-rules.md](references/edit-rules.md) § Instrumentation cleanup (Step 7b) and run its check until it prints `clean`. This runs even when both quality phases are off.
 2. **P&S consistency check** — when the feature touches search or key-value storage, read [references/ps-consistency.md](references/ps-consistency.md) and run its check.
 3. **Static validation** (phase on) — the sub-agent of "Late phases".
-4. **Code review** (phase on) — invoke `spryker-code-reviewer` after static validation passes; log `php <RUN-LOG> step <run> 7b "code review" end "<verdict> — <LOG>"`. When it returns findings, read [references/code-review-findings.md](references/code-review-findings.md) before the first fix: fix root causes, never work around.
+4. **Code review** (phase on) — invoke `spryker-code-reviewer` after static validation passes; log `php <RUN-LOG> step <run> 7b 'code review' end '<verdict> — <LOG>'`. When it returns findings, read [references/code-review-findings.md](references/code-review-findings.md) before the first fix: fix root causes, never work around.
 
 ## Step 7c: Demo artifact capture (if the screenshots phase is on)
 
@@ -297,8 +297,8 @@ When the Demo artifact capture phase is on, read [references/demo-capture.md](re
 2. Run `php <RUN-LOG> report <run>`. It prints the Implementation Report and writes `$BUILD_DIR/report.md`. Fill the quality bar, each AC summary, each file's purpose and the evidence. For MVP, add `### NFR verdicts` after the AC table (`| NFR | Target | Measured | Verdict |`, measured against the Step 0d envelope; an unmeasured NFR reads `not measured` and counts as incomplete). For PoC, add the demo-scale caveat.
 3. Run `php <RUN-LOG> check-report <run> $BUILD_DIR/report.md` (exit 1: fix the report to match `run.log`).
 4. **Commit gate.** Leave the files unstaged. Check `git status` against your file list, review `git diff -- <your files>`, and read each new file. When the code-review phase is on, run `spryker-code-reviewer` on that diff plus the new files, fix its findings as in Step 7b and review again, until it is clean or the user accepts the rest; show its report at the gate. Ask *"Stage and commit these files?"*
-5. **Yes:** stage only the listed files by path (`git add <your files>` — never `git add .` or `-A`) and make one commit whose body lists the ACs. When this run created or changed a tech spec, commit it first in its own commit. Never push. **No, or an AC still red:** leave the files unstaged and say: *"Files changed, not staged: <list>. Run `git diff` to review, `git add <files>` to stage, then `git commit`."*
-6. Log the answer: `php <RUN-LOG> note <run> "commit gate: <answer>"`.
+5. **Yes:** stage only the listed files by path (`git add <your files>` — never `git add .` or `-A`) and make one commit whose body lists the ACs. When this run created or changed a tech spec, commit it first in its own commit. Do not push unless the developer asks. **No, or an AC still red:** leave the files unstaged and say: *"Files changed, not staged: <list>. Run `git diff` to review, `git add <files>` to stage, then `git commit`."*
+6. Log the answer: `php <RUN-LOG> note <run> 'commit gate: <answer>'`.
 
 ## Delegation — subagents and skills
 
@@ -310,6 +310,6 @@ When the Demo artifact capture phase is on, read [references/demo-capture.md](re
 
 - No direct database access through any shell route: reads go through `executeDatabaseQuery` (expert / verifier / diagnoser), writes through data import (data-seeder) or schema XML + propel migrations.
 - **Do not drive the browser from the main loop.** When a verification or screenshot result looks wrong, read [references/delegation.md](references/delegation.md) § Browser stays with the agents.
-- Do not push to remote.
+- Do not push to remote unless the developer asks.
 - Do not run `docker/sdk reset` or another destructive command; report the need (demo preset: the wizard runs it).
 - **Do not invoke `static-validation` before Step 7b**, nor `phpcbf` / `phpcs` / `phpstan` any other way.

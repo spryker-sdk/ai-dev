@@ -48,6 +48,9 @@ check('entry: a list item takes its bold text as the title', $sections[1]['entri
 check('entry: an indented continuation line belongs to the entry', str_contains($sections[1]['entries'][0]['text'], 'A continuation line'));
 check('entry: the line number in the catalog', $sections[1]['entries'][0]['line'] === 21);
 check('plain text: the marker is removed', !str_contains(pf_plain($sections[1]['entries'][0]['text']), 'sig:'));
+file_put_contents($tmp . '/utf8.md', "## Ström\n- **Check ✅ Århus.** Fix it. <!-- sig: Århus -->\n");
+$utf8 = pf_load($tmp . '/utf8.md');
+check('parser: "✅" and "Å" (byte 0x85) stay inside their line', count($utf8[0]['entries'] ?? []) === 1 && str_contains($utf8[0]['entries'][0]['text'], 'Check ✅ Århus.') && $utf8[0]['entries'][0]['markers'] === ['Århus']);
 
 // --- matching ---
 $lines = static fn (string $text): array => validate_clean_log($text);

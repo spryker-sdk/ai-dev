@@ -33,7 +33,8 @@
  *
  * Exit 0 aligned, 1 when anything differs or a pin is UNKNOWN, 2 on usage error. `project-only`,
  * `missing-in-project` and `not-compared` rows are informational, except a `.git.docker` the project
- * lacks. --docker-checkout: exit 0 when docker/ is at the pin (or nothing is pinned), else 1.
+ * lacks. --docker-checkout: exit 0 when docker/ is at the pin (or nothing is pinned), else 1. A pin
+ * with characters other than letters, digits, `.`, `_` and `-` is a finding without a command.
  * --moved-since: exit 1 when a package outside the tooling set crossed a major, else 0.
  */
 
@@ -44,6 +45,8 @@ error_reporting(E_ALL & ~E_DEPRECATED);
 const TA_PACKAGE_PATTERN = '#^(phpstan/.+|spryker-sdk/phpstan-.+|spryker-sdk/evaluator|spryker/code-sniffer|phpunit/phpunit|codeception/.+|behat/gherkin|spryker/testify)$#';
 const TA_SERVICES = ['search', 'broker', 'database', 'key_value_store', 'session', 'scheduler'];
 const TA_DOCKER_SDK_URL = 'https://github.com/spryker/docker-sdk.git';
+/** A pin that may go into a printed command: a tag or commit name, nothing a shell reads. */
+const TA_PIN_PATTERN = '/^[0-9A-Za-z][0-9A-Za-z._-]*$/';
 
 /**
  * Run git without a shell and without prompts.
@@ -510,6 +513,11 @@ function ta_check_docker_checkout(string $root): int
         fwrite(STDOUT, "check-tooling-alignment --docker-checkout: OK no .git.docker and no docker submodule: nothing is pinned.\n");
 
         return 0;
+    }
+    if (preg_match(TA_PIN_PATTERN, $pin['pin']) !== 1) {
+        fwrite(STDOUT, "check-tooling-alignment --docker-checkout: FOUND the {$pin['source']} pin is not a tag or commit name (allowed: letters, digits, `.`, `_`, `-`, starting with a letter or digit). No command printed: write the Docker SDK tag or commit into .git.docker.\n");
+
+        return 1;
     }
     $checkout = $pin['source'] === 'submodule'
         ? 'git submodule update --init docker'

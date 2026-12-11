@@ -1311,7 +1311,7 @@ function hv_needs_items(string $markdown): array
     $items = [];
     $in = false;
     $beat = '';
-    foreach (preg_split('/\R/', $markdown) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $markdown) ?: [] as $line) {
         if (preg_match('/^## (.+)$/', $line, $m)) {
             $in = strcasecmp(trim($m[1]), 'Needs') === 0;
             $beat = '';
@@ -1511,7 +1511,7 @@ function hv_gap_names(string $readme): array
         return [];
     }
     $names = [];
-    foreach (preg_split('/\R/', $m[1]) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $m[1]) ?: [] as $line) {
         $line = trim((string) preg_replace('/^\s*[-*+]\s+/', '', $line));
         if ($line === '' || str_starts_with($line, '<!--')) {
             continue;

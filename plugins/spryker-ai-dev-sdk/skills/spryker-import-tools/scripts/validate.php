@@ -3799,6 +3799,8 @@ function validate_boot_log_signatures(): array
             'Aborted' => '/\baborted\b/i',
             'SQLSTATE' => '/sqlstate\[/i',
             'Fatal error' => '/\bfatal error\b/i',
+            'Parse error' => '/\bparse error\b/i',
+            'non-zero exit code' => '/\bexit code:?\s*[1-9]/i',
             'Could not find' => '/could not find/i',
             'Product with SKU … not found' => '/product with sku .* not found/i',
             'not found in permanent storage' => '/not found in permanent storage/i',
@@ -3935,6 +3937,9 @@ function validate_cli(array $argv): int
     }
     $opts = validate_parse_opts(array_slice($argv, 2));
     validate_quiet(isset($opts['quiet']));
+    if ($opts['_unknown'] !== []) {
+        return validate_report(2, $check, [], ['unknown option ' . implode(', ', $opts['_unknown']), "Run `validate.php --help {$check}` for the options of the check."]);
+    }
 
     try {
         switch ($check) {
@@ -4582,7 +4587,8 @@ function validate_ref_from_file(array $opts): ?array
 
 /**
  * Parse opts: repeatable flags (--column, --string) collect into lists; other
- * --key value pairs are scalars; bare args collect into $opts['_pos'].
+ * --key value pairs are scalars; bare args collect into $opts['_pos']. An option
+ * that no check reads goes into $opts['_unknown'] (the CLI rejects it as a usage error).
  *
  * @param list<string> $args
  * @return array<string,mixed>
@@ -4591,7 +4597,8 @@ function validate_parse_opts(array $args): array
 {
     $repeatable = ['column' => true, 'string' => true, 'ref-column' => true, 'keep-from' => true, 'exclude' => true, 'exclude-column' => true, 'root' => true];
     $flags = ['quiet' => true, 'composite' => true, 'emit-map' => true, 'strict' => true, 'plain' => true, 'demodata-loaded' => true, 'referents' => true, 'all' => true]; // valueless boolean flags
-    $opts = ['_pos' => []];
+    $scalars = array_fill_keys(['base', 'baseline', 'classify', 'from', 'in', 'keep-in', 'limit', 'list-suffix', 'locale', 'locales', 'manifest', 'map', 'needs', 'out', 'pattern', 'preserve', 'ref', 'ref-file', 'save', 'skills', 'split', 'store', 'stores', 'to'], true);
+    $opts = ['_pos' => [], '_unknown' => []];
     for ($i = 0; $i < count($args); $i++) {
         $arg = $args[$i];
         if (str_starts_with($arg, '--')) {
@@ -4600,8 +4607,10 @@ function validate_parse_opts(array $args): array
                 $opts[$key] = true;
             } elseif (isset($repeatable[$key])) {
                 $opts[$key][] = $args[++$i] ?? '';
-            } else {
+            } elseif (isset($scalars[$key])) {
                 $opts[$key] = $args[++$i] ?? '';
+            } else {
+                $opts['_unknown'][] = $arg;
             }
         } else {
             $opts['_pos'][] = $arg;
@@ -5073,10 +5082,11 @@ One verdict:
   no importer lines, the `Command import-demodata […] (<duration>)` line and `Install … finished in` —
   and no failure or environment signature.
 - `project failure` (exit 2): `Overall Import status: Failed`, an importer's `Import status: Failed`,
-  `Aborted`, `SQLSTATE[`, `Fatal error`, `Could not find`, `Product with SKU … not found`, `not found in
-  permanent storage`, the timeout signature (`exceeded the timeout`, `In Process.php` — a `script`-wrapped
-  run exits 0 even then), `Cannot find module`; or the demo data section skipped as `[LOADED]` (after a
-  partial or aborted boot the database holds no complete import).
+  `Aborted`, `SQLSTATE[`, `Fatal error`, `Parse error`, a non-zero `exit code` (also after a success line),
+  `Could not find`, `Product with SKU … not found`, `not found in permanent storage`, the timeout signature
+  (`exceeded the timeout`, `In Process.php` — a `script`-wrapped run exits 0 even then), `Cannot find
+  module`; or the demo data section skipped as `[LOADED]` (after a partial or aborted boot the database
+  holds no complete import).
 - `environment limit` (exit 2): an empty log; a port already allocated, composer authentication or the GitHub
   rate limit, no space left on device, exit 137 / OOM, no TTY (`tcgetattr/ioctl`, `failed to get console`),
   no Docker daemon; or a log that ends before an import result (the run stopped, or still runs). An
@@ -5152,7 +5162,8 @@ TXT,
         '_general' => <<<'TXT'
 Output: JSON `{status, check, findingCount, findings, errors}`, exit `0` clean, `1` warnings only (a
 warning-only check such as `sku-coverage`, or `gate` with warnings and no gating finding), `2` on a gating
-finding. Add `--quiet` to branch on the exit code alone. Run `php <path>/validate.php` with no arguments first
+finding. An unknown option is a usage error: exit `2` with the option in `errors`. Add `--quiet` to branch
+on the exit code alone. Run `php <path>/validate.php` with no arguments first
 — it lists every check; the prose names only a subset of them.
 TXT,
     ];

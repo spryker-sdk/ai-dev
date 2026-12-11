@@ -229,7 +229,7 @@ function pf_scan_code(string $root, array $namespaces): array
             $rel = spryker_upgrade_rel($file, $root);
             $loopLines = pf_loop_body_lines($code);
             $requestLayer = preg_match('#/(Yves|Glue|Client)/#', $rel) === 1;
-            foreach (preg_split('/\R/', $code) ?: [] as $index => $text) {
+            foreach (preg_split('/\r\n|\r|\n/', $code) ?: [] as $index => $text) {
                 $lineNumber = $index + 1;
                 $patterns = PF_SCAN_ANYWHERE + (isset($loopLines[$lineNumber]) ? PF_SCAN_IN_LOOP : []) + ($requestLayer ? PF_SCAN_REQUEST_LAYERS : []);
                 foreach ($patterns as $id => $pattern) {
@@ -371,7 +371,7 @@ function pf_product_group_widget(string $root, string $stateDir, array $namespac
  */
 function pf_front_matter_title(string $markdown): ?string
 {
-    if (preg_match('/\A---\R(.*?)\R---/s', $markdown, $m) !== 1 || preg_match('/^title:\s*(.+?)\s*$/m', $m[1], $t) !== 1) {
+    if (preg_match('/\A---(?:\r\n|\r|\n)(.*?)(?:\r\n|\r|\n)---/s', $markdown, $m) !== 1 || preg_match('/^title:\s*(.+?)\s*$/m', $m[1], $t) !== 1) {
         return null;
     }
     $title = trim($t[1], " \t\"'");

@@ -72,7 +72,9 @@ install       Steps 1-2. The package version from composer.lock, and the compose
               ConsoleDependencyProvider, or src/Pyz/... when every override above it calls
               parent::getConsoleCommands(); otherwise no target (pass --file after you ask).
               --wire   add the missing `use` lines and the class_exists()-guarded registrations of
-                       McpServerConsole and AiToolSetupConsole. Never adds or removes
+                       McpServerConsole and AiToolSetupConsole, before the `return $<list>;` that is
+                       the last statement of getConsoleCommands(). Another method end is refused:
+                       the line names the file for a hand edit. Never adds or removes
                        GeneratePromptsConsole (it is reported).
               --outdated  run `composer outdated spryker-sdk/ai-dev` (network) and print the latest.
 mcp           Step 3. The MCP server name (default: the project folder name) and its state: the
@@ -82,9 +84,12 @@ mcp           Step 3. The MCP server name (default: the project folder name) and
               --write project  add the entry to .mcp.json (mcpServers key, both CLIs read it)
               --write vscode   add the entry to .vscode/mcp.json (servers key, VS Code only)
               Other entries of the file are kept; a different entry under the same name is refused.
+              A file that a rewrite would change (another indent, a number such as 1.0) is not
+              written: the line prints the entry to add by hand.
               --absolute  use <project>/docker/sdk as the command instead of docker/sdk.
 verify        Step 4. `docker/sdk cli console`: exactly ai-dev:mcp-server and ai-dev:setup; the
-              MCP entry connected (claude) or configured (copilot); the project files parse and name
+              MCP entry connected (claude; the status text of `claude mcp list` goes to the detail
+              file) or configured (copilot, not health-checked); the project files parse and name
               the server.
 instructions  Step 5, Artifact 1. The bundled template (vendor/spryker-sdk/ai-dev/data/agents/
               AGENTS.example.md) against the instructions file of the harness: absent, same as
@@ -377,7 +382,7 @@ function as_providers(string $root): array
 /**
  * The user-level MCP entries of a harness.
  *
- * @return array{checked: bool, reason: string, entries: array<string, array{command: string, status: string}>}
+ * @return array{checked: bool, reason: string, entries: array<string, array{command: string, status: string, raw: string}>}
  */
 function as_user_mcp(string $root, string $harness): array
 {
@@ -387,13 +392,13 @@ function as_user_mcp(string $root, string $harness): array
             return ['checked' => false, 'reason' => $list['out'], 'entries' => []];
         }
         $entries = [];
-        foreach (preg_split('/\R/', $list['out']) ?: [] as $line) {
+        foreach (preg_split('/\r\n|\r|\n/', $list['out']) ?: [] as $line) {
             if (!preg_match('/^(.+?): (.*) - (\S.*)$/u', trim($line), $m)) {
                 continue;
             }
             $status = $m[3];
             $state = preg_match('/connected/i', $status) === 1 ? 'connected' : (preg_match('/fail|error|✘|✗/iu', $status) === 1 ? 'failing' : 'other: ' . $status);
-            $entries[$m[1]] = ['command' => $m[2], 'status' => $state];
+            $entries[$m[1]] = ['command' => $m[2], 'status' => $state, 'raw' => $status];
         }
 
         return ['checked' => true, 'reason' => '', 'entries' => $entries];
@@ -407,13 +412,29 @@ function as_user_mcp(string $root, string $harness): array
         $data = json_decode($content, true);
         $entries = [];
         foreach ((array) ($data['mcpServers'] ?? []) as $name => $server) {
-            $entries[(string) $name] = ['command' => trim((string) ($server['command'] ?? '') . ' ' . implode(' ', array_map('strval', (array) ($server['args'] ?? [])))), 'status' => 'configured'];
+            $entries[(string) $name] = ['command' => trim((string) ($server['command'] ?? '') . ' ' . implode(' ', array_map('strval', (array) ($server['args'] ?? [])))), 'status' => 'configured', 'raw' => ''];
         }
 
         return ['checked' => true, 'reason' => '', 'entries' => $entries];
     }
 
     return ['checked' => false, 'reason' => 'VS Code has no user-level MCP command', 'entries' => []];
+}
+
+/** The state of a user-level entry as printed. The Copilot CLI user config has no health check. */
+function as_status_text(string $status): string
+{
+    return $status === 'configured' ? 'configured (not health-checked)' : $status;
+}
+
+/**
+ * The detail line of a user-level entry, with the raw status text of `claude mcp list` (the error).
+ *
+ * @param array{command: string, status: string, raw: string} $entry
+ */
+function as_entry_detail(string $name, array $entry): string
+{
+    return "- user-level entry {$name}: {$entry['command']} — " . as_status_text($entry['status']) . ($entry['raw'] !== '' ? "; status text from claude mcp list: {$entry['raw']}" : '');
 }
 
 /**
@@ -537,7 +558,8 @@ function as_mode_detect(string $root, ?string $harnessOption): int
             $mcpText[] = 'user level not checked (' . $user['reason'] . ')';
         } elseif (isset($user['entries'][$name])) {
             $mcpRegistered = true;
-            $mcpText[] = "user level: {$name} ({$user['entries'][$name]['status']})";
+            $mcpText[] = "user level: {$name} (" . as_status_text($user['entries'][$name]['status']) . ')';
+            $detail[] = as_entry_detail($name, $user['entries'][$name]);
         } else {
             $mcpText[] = "user level: no entry {$name}";
         }
@@ -667,6 +689,82 @@ function as_use_key(string $name): string
 }
 
 /**
+ * The `return $<list>;` that is the last statement of getConsoleCommands(), on a line of its own:
+ * the offset of that line, its indent and the variable. The search uses PHP tokens, so a brace or a
+ * `return` in a string or a comment does not count. Any other method end gives the reason as text.
+ *
+ * @return array{at: int, indent: string, var: string}|string
+ */
+function as_final_return(string $source): array|string
+{
+    $tokens = PhpToken::tokenize($source);
+    $skip = [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT];
+    $next = static function (int $i, int $step) use ($tokens, $skip): int {
+        for ($i += $step; isset($tokens[$i]) && $tokens[$i]->is($skip); $i += $step) {
+        }
+
+        return $i;
+    };
+    $open = null;
+    foreach ($tokens as $i => $token) {
+        if (!$token->is(T_FUNCTION)) {
+            continue;
+        }
+        $name = $next($i, 1);
+        $name = isset($tokens[$name]) && $tokens[$name]->text === '&' ? $next($name, 1) : $name;
+        if (!isset($tokens[$name]) || !$tokens[$name]->is(T_STRING) || strcasecmp($tokens[$name]->text, 'getConsoleCommands') !== 0) {
+            continue;
+        }
+        for ($k = $name + 1; isset($tokens[$k]) && $tokens[$k]->text !== ';'; $k++) {
+            if ($tokens[$k]->text === '{') {
+                $open = $k;
+                break;
+            }
+        }
+        break;
+    }
+    if ($open === null) {
+        return 'no getConsoleCommands() method: ask the person where to wire the consoles';
+    }
+    $depth = 0;
+    $close = null;
+    for ($k = $open, $n = count($tokens); $k < $n; $k++) {
+        if ($tokens[$k]->text === '{' || $tokens[$k]->is([T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES])) {
+            $depth++;
+        } elseif ($tokens[$k]->text === '}' && --$depth === 0) {
+            $close = $k;
+            break;
+        }
+    }
+    $refused = 'getConsoleCommands() does not end with "return $<list>;": add the registrations by hand';
+    if ($close === null) {
+        return $refused;
+    }
+    $semicolon = $next($close, -1);
+    $var = $next($semicolon, -1);
+    $return = $next($var, -1);
+    $before = $next($return, -1);
+    if (
+        ($tokens[$semicolon]->text ?? '') !== ';'
+        || !isset($tokens[$var], $tokens[$return], $tokens[$before])
+        || !$tokens[$var]->is(T_VARIABLE)
+        || !$tokens[$return]->is(T_RETURN)
+        || !in_array($tokens[$before]->text, ['{', '}', ';'], true)
+    ) {
+        return $refused;
+    }
+    $pos = $tokens[$return]->pos;
+    $newline = strrpos(substr($source, 0, $pos), "\n");
+    $lineStart = $newline === false ? 0 : $newline + 1;
+    $indent = substr($source, $lineStart, $pos - $lineStart);
+    if (preg_match('/^[ \t]*$/', $indent) !== 1) {
+        return $refused;
+    }
+
+    return ['at' => $lineStart, 'indent' => $indent, 'var' => $tokens[$var]->text];
+}
+
+/**
  * Add the missing imports and registrations. Returns the new source, or an error text.
  *
  * @param array<string, array{imported: bool, registered: bool}> $status
@@ -682,7 +780,7 @@ function as_wire(string $source, array $status): array
         }
         $new = 'use ' . AS_CONSOLE_NS . $console . ';';
         $classPos = preg_match('/^(?:final\s+|abstract\s+)?class\s/m', $source, $cm, PREG_OFFSET_CAPTURE) ? (int) $cm[0][1] : strlen($source);
-        preg_match_all('/^use\s+([^;\s]+)[^;]*;\R/m', substr($source, 0, $classPos), $uses, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+        preg_match_all('/^use\s+([^;\s]+)[^;]*;(?:\r\n|\r|\n)/m', substr($source, 0, $classPos), $uses, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
         if ($uses === []) {
             return ['source' => null, 'error' => 'no use statement block before the class: add the imports by hand', 'added' => []];
         }
@@ -702,34 +800,18 @@ function as_wire(string $source, array $status): array
     }
     $register = array_keys(array_filter($status, static fn (array $s): bool => !$s['registered']));
     if ($register !== []) {
-        if (!preg_match('/function\s+getConsoleCommands\s*\([^)]*\)[^{]*\{/', $source, $fm, PREG_OFFSET_CAPTURE)) {
-            return ['source' => null, 'error' => 'no getConsoleCommands() method: ask the person where to wire the consoles', 'added' => []];
+        $return = as_final_return($source);
+        if (is_string($return)) {
+            return ['source' => null, 'error' => $return, 'added' => []];
         }
-        $open = (int) $fm[0][1] + strlen($fm[0][0]);
-        $depth = 1;
-        $end = null;
-        for ($i = $open, $n = strlen($source); $i < $n; $i++) {
-            if ($source[$i] === '{') {
-                $depth++;
-            } elseif ($source[$i] === '}' && --$depth === 0) {
-                $end = $i;
-                break;
-            }
-        }
-        $body = $end === null ? '' : substr($source, $open, $end - $open);
-        if ($end === null || !preg_match_all('/^([ \t]*)return\s+(\$\w+)\s*;/m', $body, $returns, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
-            return ['source' => null, 'error' => 'getConsoleCommands() does not end with "return $<list>;": add the registrations by hand', 'added' => []];
-        }
-        $return = end($returns);
-        $indent = $return[1][0];
-        $var = $return[2][0];
+        $indent = $return['indent'];
+        $var = $return['var'];
         $block = '';
         foreach ($register as $console) {
             $block .= "{$indent}if (class_exists({$console}::class)) {{$eol}{$indent}    {$var}[] = new {$console}();{$eol}{$indent}}{$eol}{$eol}";
             $added[] = "{$var}[] = new {$console}() (class_exists guard)";
         }
-        $at = $open + (int) $return[0][1];
-        $source = substr($source, 0, $at) . $block . substr($source, $at);
+        $source = substr($source, 0, $return['at']) . $block . substr($source, $return['at']);
     }
     try {
         PhpToken::tokenize($source, TOKEN_PARSE);
@@ -892,7 +974,7 @@ function as_mode_mcp(string $root, string $harness, array $options): int
         } elseif (isset($user['entries'][$name])) {
             $entry = $user['entries'][$name];
             $noQuiet = preg_match('/(^|\s)-q(\s|$)/', $entry['command']) !== 1;
-            $lines[] = "user level: {$name} {$entry['status']}" . match (true) {
+            $lines[] = "user level: {$name} " . as_status_text($entry['status']) . match (true) {
                 $entry['status'] === 'connected' => ' — registered and reachable, nothing to add',
                 $entry['status'] === 'failing' => ' — do not re-register now; verify decides after Step 4',
                 default => '',
@@ -901,7 +983,7 @@ function as_mode_mcp(string $root, string $harness, array $options): int
                 $todo++;
                 $lines[] = "user level: the entry has no -q, so the console banner breaks the MCP handshake — ask, then: {$cli} mcp remove " . as_shell_quote($name) . " and: {$command}";
             }
-            $detail[] = "- user-level entry {$name}: " . $entry['command'] . ' — ' . $entry['status'];
+            $detail[] = as_entry_detail($name, $entry);
         } else {
             $todo++;
             $lines[] = "user level: no entry — to register for this developer only, run: {$command}";
@@ -942,12 +1024,14 @@ function as_mode_mcp(string $root, string $harness, array $options): int
             return as_finish_mcp($root, $lines, $detail, 1);
         }
         $path = $root . '/' . $file;
-        $data = $state['exists'] ? json_decode((string) file_get_contents($path), false) : new stdClass();
+        $original = $state['exists'] ? (string) file_get_contents($path) : '';
+        $data = $state['exists'] ? json_decode($original, false) : new stdClass();
         if (!$data instanceof stdClass) {
             $lines[] = "{$file}: not a JSON object — nothing written";
 
             return as_finish_mcp($root, $lines, $detail, 1);
         }
+        $sameBytes = !$state['exists'] || as_encode_json($data) === $original;
         $key = $state['key'];
         if (!isset($data->{$key}) || !$data->{$key} instanceof stdClass) {
             $data->{$key} = new stdClass();
@@ -958,6 +1042,13 @@ function as_mode_mcp(string $root, string $harness, array $options): int
             $lines[] = $sameEntry ? "{$file}: {$name} already present — nothing written" : "{$file}: {$name} exists with another definition — nothing written; show the person both and ask";
 
             return as_finish_mcp($root, $lines, $detail, $sameEntry ? $todo : 1);
+        }
+        if (!$sameBytes) {
+            $lines[] = "{$file}: a rewrite would change its format (indent, number forms such as 1.0) — nothing written. Add this entry under \"{$key}\" by hand:";
+            $lines[] = '  "' . $name . '": ' . json_encode($wanted, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $detail[] = "- entry to add by hand to {$file}, under \"{$key}\":\n\n```json\n" . trim(as_encode_json([$name => $wanted])) . "\n```";
+
+            return as_finish_mcp($root, $lines, $detail, 1);
         }
         $data->{$key}->{$name} = $wanted;
         @mkdir(dirname($path), 0777, true);
@@ -1032,8 +1123,8 @@ function as_mode_verify(string $root, string $harness, array $options): int
             $status = $user['entries'][$name]['status'];
             $ok = in_array($status, ['connected', 'configured'], true);
             $problems += $ok ? 0 : 1;
-            $lines[] = "mcp: user-level {$name} {$status}" . ($ok ? '' : ' — ask whether to remove and register again; the error is in the detail file');
-            $detail[] = "- user-level entry: {$user['entries'][$name]['command']} — {$status}";
+            $lines[] = "mcp: user-level {$name} " . as_status_text($status) . ($ok ? '' : ' — ask whether to remove and register again; the error is in the detail file');
+            $detail[] = as_entry_detail($name, $user['entries'][$name]);
         } elseif (!$user['checked']) {
             $lines[] = "mcp: user level not checked ({$user['reason']})";
         }
@@ -1127,7 +1218,7 @@ function as_mode_instructions(string $root, string $harness, array $options): in
     $detail = ["- source: {$template}", "- target: {$file}"];
     $exists = is_file($path);
     $current = $exists ? (string) file_get_contents($path) : '';
-    $head = static fn (string $t): string => implode("\n", array_slice(preg_split('/\R/', $t) ?: [], 0, AS_COMPARE_LINES));
+    $head = static fn (string $t): string => implode("\n", array_slice(preg_split('/\r\n|\r|\n/', $t) ?: [], 0, AS_COMPARE_LINES));
     $missing = [];
     if (!$exists) {
         $case = 'absent';

@@ -503,6 +503,20 @@ foreach (['bold' => '**VERDICT 2: FAIL**', 'list item' => '- VERDICT 2: FAIL car
     check("done build with a verdict line in another form ({$case}): in-progress, named", $code === 1 && str_contains($out, 'verdict line of 2 is not readable'));
 }
 
+$x = project('next-before');
+[$code, $out] = step($x, ['done', 'project-data']);
+check('done on a later row: next names the first open row, also one before it', $code === 0 && str_contains($out, 'next: define-stores (pending)'));
+
+$x = project('utf8-note');
+file_put_contents($x . '/.ai-dev/project-setup.md', str_replace('| define-stores | pending | (skipped if data.mode = leave) |', '| define-stores | pending | ✅ Århus |', (string) file_get_contents($x . '/.ai-dev/project-setup.md')));
+[$code] = step($x, ['note', 'project-data', 'mapping']);
+check('note: a row with "✅" or "Å" (byte 0x85) is written back unchanged', $code === 0 && row($x, 'define-stores') === '| define-stores | pending | ✅ Århus |' && str_contains(row($x, 'project-data'), 'mapping'));
+
+$x = project('notes-header');
+file_put_contents($x . '/.ai-dev/project-setup.md', str_replace('| step | status | note |', '| step | status | notes |', (string) file_get_contents($x . '/.ai-dev/project-setup.md')));
+[$code] = step($x, ['note', 'project-data', 'half mapped']);
+check('note: a `notes` column gets the note', $code === 0 && row($x, 'project-data') === '| project-data | in-progress | half mapped |');
+
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {
     $entry->isDir() && !$entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());

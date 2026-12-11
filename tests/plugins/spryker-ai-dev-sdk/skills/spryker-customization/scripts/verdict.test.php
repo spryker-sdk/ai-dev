@@ -30,6 +30,9 @@ check('fewer verdicts than expected: exit 1', $code === 1);
 check('free text without a VERDICT line: exit 1', $code === 1 && str_contains($out, 'no `VERDICT'));
 [$code] = vd_check($dir . '/missing.md', null);
 check('no report file: exit 2', $code === 2);
+file_put_contents($dir . '/utf8.md', "VERDICT 1: PASS ok\nNote ÅVERDICT 9: FAIL x\n");
+[$code] = vd_check($dir . '/utf8.md', 1);
+check('a line with "Å" (byte 0x85) stays one line: no verdict starts inside it', $code === 0);
 
 foreach (['ac-prefix' => "VERDICT 1: PASS\nVERDICT AC1: PASS\n", 'letter' => "VERDICT 1: PASS\nVERDICT 1a: PASS\n"] as $case => $text) {
     file_put_contents($dir . "/$case.md", $text);

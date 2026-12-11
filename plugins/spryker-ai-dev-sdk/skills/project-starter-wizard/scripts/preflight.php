@@ -14,7 +14,8 @@
  * composer (GitHub token, rate limit), disk, platform, remote, sdk (docker/sdk at the .git.docker
  * pin), hosts (/etc/hosts), inventory (regions, stores, manifests, CI jobs), evidence (is the
  * clone already a customized project — the facts, not the decision), baseline (.ai-dev/
- * gate-baseline.json is sound).
+ * gate-baseline.json is sound; without it, .ai-dev/preflight-baseline.json). A pin or host name
+ * with characters other than letters, digits, `.`, `_` and `-` never goes into a printed command.
  *
  * Each finding goes to one bucket: stop, fix-myself, developer (before boot-and-verify, with the
  * exact command). Facts go to info, checks that cannot run (no Docker CLI, no network) to "not
@@ -39,6 +40,10 @@ require_once __DIR__ . '/local-time.php';
 
 const PC_REPORT = '.ai-dev/preflight-report.md';
 const PC_BASELINE = '.ai-dev/gate-baseline.json';
+/** The older baseline form (a validate.php preflight report); the gate reads it when no gate baseline exists. */
+const PC_PREFLIGHT_BASELINE = '.ai-dev/preflight-baseline.json';
+/** A value that may go into a printed command: a tag, commit or host name, nothing a shell reads. */
+const PC_SAFE_NAME = '/^[0-9A-Za-z][0-9A-Za-z._-]*$/';
 const PC_STATE_FILES = ['.ai-dev/project-setup.md', '.ai-dev/demo-prep.md'];
 const PC_PROBE_ENV = 'SPRYKER_PREFLIGHT_PROBES';
 const PC_CHECKS = ['flavor', 'state', 'docker', 'php', 'composer', 'disk', 'platform', 'remote', 'sdk', 'hosts', 'inventory', 'evidence', 'baseline'];
@@ -79,6 +84,10 @@ remote, sdk, hosts, inventory, evidence, baseline.
              config/ beyond the SDK delta, PROJECT_NAMESPACES against HEAD, src/ namespaces, stores,
              untracked data files, recent commits. The decision stays with you.
   baseline   .ai-dev/gate-baseline.json: present, baselineSafe true, no errors, findings in a group.
+             Without it, a .ai-dev/preflight-baseline.json (a validate.php preflight report): no
+             errors, findings in a group. With a state file, a missing or unsound baseline is INFO.
+  sdk, hosts A .git.docker pin or a host name with characters other than letters, digits, `.`, `_`
+             and `-` is a DEVELOPER finding without a command.
 
 Output: one line per finding in its bucket — STOP, FIX MYSELF, DEVELOPER (before boot-and-verify, with
 the exact command), INFO, NOT CHECKED (with the reason), EVIDENCE. At most 10 lines per bucket; the full
@@ -266,7 +275,7 @@ function pc_check_docker(string $root, ?array $deploy, ?string $namespaceOption,
     $namespace = $namespaceOption ?? (is_array($deploy) ? (string) ($deploy['namespace'] ?? '') : '');
     $own = [];
     $foreignOnPorts = [];
-    foreach (preg_split('/\R/', trim($ps['out'])) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', trim($ps['out'])) ?: [] as $line) {
         if ($line === '') {
             continue;
         }
@@ -300,7 +309,7 @@ function pc_check_docker(string $root, ?array $deploy, ?string $namespaceOption,
 
         return;
     }
-    $hits = array_values(array_filter(preg_split('/\R/', trim($volumes['out'])) ?: [], static fn (string $v): bool => str_starts_with($v, $namespace . '_')));
+    $hits = array_values(array_filter(preg_split('/\r\n|\r|\n/', trim($volumes['out'])) ?: [], static fn (string $v): bool => str_starts_with($v, $namespace . '_')));
     if ($hits === []) {
         pc_add($f, 'docker', 'info', "volumes: none for namespace {$namespace}");
     } elseif ($own !== []) {
@@ -375,7 +384,7 @@ function pc_check_composer(string $root, array &$f): void
 function pc_check_disk(string $root, array &$f): void
 {
     $df = pc_probe('df', ['df', '-Pk', '/'], $root);
-    $lines = preg_split('/\R/', trim($df['out'])) ?: [];
+    $lines = preg_split('/\r\n|\r|\n/', trim($df['out'])) ?: [];
     $cols = preg_split('/\s+/', trim($lines[1] ?? '')) ?: [];
     if ($df['exit'] !== 0 || !isset($cols[3]) || !ctype_digit($cols[3])) {
         pc_add($f, 'disk', 'not-checked', 'disk: df -Pk / gave no free space (' . mb_strimwidth(trim($df['out']), 0, 80, '…') . ')');
@@ -425,7 +434,7 @@ function pc_check_remote(string $root, array &$f): void
         return;
     }
     $origin = null;
-    foreach (preg_split('/\R/', $remote['out']) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $remote['out']) ?: [] as $line) {
         if (preg_match('/^origin\s+(\S+)/', $line, $m)) {
             $origin = $m[1];
             break;
@@ -459,6 +468,11 @@ function pc_check_sdk(string $root, array &$f): void
 
         return;
     }
+    if (preg_match(PC_SAFE_NAME, $pin) !== 1) {
+        pc_add($f, 'sdk', 'developer', 'docker sdk: the .git.docker pin is not a tag or commit name (allowed: letters, digits, `.`, `_`, `-`, starting with a letter or digit); no command printed — ask the developer which Docker SDK version the project targets.');
+
+        return;
+    }
     $isSha = preg_match('/^[0-9a-f]{40}$/', $pin) === 1;
     $fetch = ["git -C docker fetch --depth 1 origin {$pin}", "git -C docker checkout {$pin}"];
     if (!$hasSdk) {
@@ -477,7 +491,7 @@ function pc_check_sdk(string $root, array &$f): void
         $match = str_starts_with($headSha, $pin) || str_starts_with($pin, $headSha);
     } else {
         $tags = pc_probe('sdk-tags', ['git', '-C', 'docker', 'tag', '--points-at', 'HEAD'], $root);
-        $match = in_array($pin, preg_split('/\R/', trim($tags['out'])) ?: [], true);
+        $match = in_array($pin, preg_split('/\r\n|\r|\n/', trim($tags['out'])) ?: [], true);
     }
     if ($match) {
         pc_add($f, 'sdk', 'info', "docker sdk: docker/ is at the pin {$pin}");
@@ -524,7 +538,7 @@ function pc_check_hosts(array|string|null $deploy, string $deployFile, array &$f
         return;
     }
     $present = [];
-    foreach (preg_split('/\R/', $content) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $content) ?: [] as $line) {
         $line = trim((string) preg_replace('/#.*$/', '', $line));
         $parts = preg_split('/\s+/', $line) ?: [];
         foreach (array_slice($parts, 1) as $name) {
@@ -532,8 +546,15 @@ function pc_check_hosts(array|string|null $deploy, string $deployFile, array &$f
         }
     }
     $missing = array_values(array_filter($needed, static fn (string $h): bool => !isset($present[strtolower($h)])));
+    $unsafe = array_values(array_filter($missing, static fn (string $h): bool => preg_match(PC_SAFE_NAME, $h) !== 1));
+    if ($unsafe !== []) {
+        pc_add($f, 'hosts', 'developer', 'hosts: ' . count($unsafe) . " host name(s) of {$deployFile} are not plain host names (allowed: letters, digits, `.`, `_`, `-`); no command printed for them — fix the deploy file first.", [], implode("\n", array_map('json_encode', $unsafe)));
+        $missing = array_values(array_diff($missing, $unsafe));
+    }
     if ($missing === []) {
-        pc_add($f, 'hosts', 'info', 'hosts: all ' . count($needed) . " host names of {$deployFile} are in /etc/hosts");
+        if ($unsafe === []) {
+            pc_add($f, 'hosts', 'info', 'hosts: all ' . count($needed) . " host names of {$deployFile} are in /etc/hosts");
+        }
 
         return;
     }
@@ -635,7 +656,7 @@ function pc_check_evidence(string $root, array &$f): void
     }
     $tracked = [];
     $untracked = [];
-    foreach (preg_split('/\R/', $status['out']) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $status['out']) ?: [] as $line) {
         if (strlen($line) < 4) {
             continue;
         }
@@ -679,17 +700,30 @@ function pc_baseline_problem(string $path): ?string
     if (!is_array($json)) {
         return 'not a JSON gate report';
     }
-    if (($json['baselineSafe'] ?? null) !== true) {
+    $preflight = ($json['check'] ?? '') === 'preflight';
+    if (!$preflight && ($json['baselineSafe'] ?? null) !== true) {
         return 'baselineSafe is not true (the gate could not run its checks)';
     }
     if (($json['errors'] ?? []) !== []) {
         return 'errors: ' . mb_strimwidth((string) json_encode($json['errors']), 0, 120, '…');
     }
-    if ((int) ($json['gatingCount'] ?? 0) + (int) ($json['warningCount'] ?? 0) === 0) {
+    if (pc_baseline_count($json) === 0) {
         return '0 findings in every group — always wrong on an unmodified demoshop (a poisoned baseline)';
     }
 
     return null;
+}
+
+/**
+ * The findings a baseline records: gating and warning findings of a gate report, problems and warnings of a preflight report.
+ *
+ * @param array<string, mixed> $json
+ */
+function pc_baseline_count(array $json): int
+{
+    $found = ($json['check'] ?? '') === 'preflight' ? $json['problemCount'] ?? 0 : $json['gatingCount'] ?? 0;
+
+    return (int) $found + (int) ($json['warningCount'] ?? 0);
 }
 
 function pc_has_state(string $root): bool
@@ -705,8 +739,15 @@ function pc_has_state(string $root): bool
 
 function pc_check_baseline(string $root, array &$f): void
 {
-    $problem = pc_baseline_problem($root . '/' . PC_BASELINE);
-    if ($problem === null) {
+    $older = !is_file($root . '/' . PC_BASELINE) && is_file($root . '/' . PC_PREFLIGHT_BASELINE);
+    $problem = pc_baseline_problem($root . '/' . ($older ? PC_PREFLIGHT_BASELINE : PC_BASELINE));
+    if ($problem !== null && $older) {
+        $problem = PC_PREFLIGHT_BASELINE . ': ' . $problem;
+    }
+    if ($problem === null && $older) {
+        $json = json_decode((string) file_get_contents($root . '/' . PC_PREFLIGHT_BASELINE), true);
+        pc_add($f, 'baseline', 'info', 'gate baseline: sound — ' . PC_PREFLIGHT_BASELINE . ' (' . pc_baseline_count($json) . ' preflight findings recorded; it covers the preflight groups only)');
+    } elseif ($problem === null) {
         $json = json_decode((string) file_get_contents($root . '/' . PC_BASELINE), true);
         pc_add($f, 'baseline', 'info', 'gate baseline: sound (' . (int) $json['gatingCount'] . ' gating, ' . (int) $json['warningCount'] . ' warning findings recorded)');
     } elseif (pc_has_state($root)) {

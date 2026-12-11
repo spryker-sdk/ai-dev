@@ -164,13 +164,13 @@ function relative(string $path): string
  */
 function frontmatter(string $contents): array
 {
-    if (!preg_match('/\A---\R(.*?)\R---\R/s', $contents, $matches)) {
+    if (!preg_match('/\A---(?:\r\n|\r|\n)(.*?)(?:\r\n|\r|\n)---(?:\r\n|\r|\n)/s', $contents, $matches)) {
         return [];
     }
 
     $fields = [];
 
-    foreach (preg_split('/\R/', $matches[1]) as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $matches[1]) as $line) {
         if (!preg_match('/^([A-Za-z0-9_-]+):\s*(.*)$/', $line, $field)) {
             continue;
         }
@@ -190,7 +190,7 @@ function frontmatter(string $contents): array
 
 function hasFrontmatter(string $contents): bool
 {
-    return (bool)preg_match('/\A---\R/', $contents);
+    return (bool)preg_match('/\A---(?:\r\n|\r|\n)/', $contents);
 }
 
 /**
@@ -207,7 +207,7 @@ function loadAllowlist(): array
 
     $allowed = [];
 
-    foreach (file(ALLOWLIST, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $number => $line) {
+    foreach (file(ALLOWLIST, FILE_IGNORE_NEW_LINES) ?: [] as $number => $line) {
         $line = trim($line);
 
         if ($line === '' || str_starts_with($line, '#')) {
@@ -243,7 +243,7 @@ function loadLimitAllowances(): array
 
     $allowed = [];
 
-    foreach (file(LIMITS_ALLOWLIST, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $number => $line) {
+    foreach (file(LIMITS_ALLOWLIST, FILE_IGNORE_NEW_LINES) ?: [] as $number => $line) {
         $line = trim($line);
 
         if ($line === '' || str_starts_with($line, '#')) {
@@ -327,7 +327,7 @@ function countHeadings(string $contents): int
     $headings = 0;
     $inFence = false;
 
-    foreach (preg_split('/\R/', $contents) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $contents) ?: [] as $line) {
         if (preg_match('/^\s*(```|~~~)/', $line)) {
             $inFence = !$inFence;
 
@@ -489,7 +489,7 @@ foreach ($pluginDirs as $pluginDir) {
         $contents = (string)file_get_contents($skillPath);
         $path = relative($skillPath);
 
-        // The whole SKILL.md loads when the skill is used; the specification asks for about 20 KB.
+        // The whole SKILL.md loads when the skill is used. The 20 KB warning and the 30 KB limit are budgets of this repository.
         $skillBytes = strlen($contents);
         checkLimit($path, 'skill-size', $skillBytes, SKILL_MAX_BYTES, 'SKILL.md');
 
@@ -548,12 +548,12 @@ foreach ($pluginDirs as $pluginDir) {
 
         if ($description === '') {
             error($path, 'missing "description"');
-        } elseif (strlen($description) > 1536) {
+        } elseif (chars($description) > 1536) {
             // Claude Code truncates the description in its skill listing at 1536 characters,
             // so anything past that is invisible when the harness decides to load the skill.
-            error($path, sprintf('description is %d characters; Claude Code truncates at 1536', strlen($description)));
-        } elseif (strlen($description) > 1024) {
-            warn($path, sprintf('description is %d characters; every listing pays that context cost', strlen($description)));
+            error($path, sprintf('description is %d characters; Claude Code truncates at 1536', chars($description)));
+        } elseif (chars($description) > 1024) {
+            warn($path, sprintf('description is %d characters; every listing pays that context cost', chars($description)));
         }
 
         if ($description !== '') {
@@ -622,7 +622,7 @@ foreach ($pluginDirs as $pluginDir) {
         }
 
         // GitHub Copilot accepts an agent prompt of at most 30,000 characters.
-        $body = (string)preg_replace('/\A---\R.*?\R---\R/s', '', $contents);
+        $body = (string)preg_replace('/\A---(?:\r\n|\r|\n).*?(?:\r\n|\r|\n)---(?:\r\n|\r|\n)/s', '', $contents);
         checkLimit($path, 'agent-body', chars($body), AGENT_BODY_MAX_CHARS, 'agent body');
 
         foreach (array_keys($fields) as $key) {

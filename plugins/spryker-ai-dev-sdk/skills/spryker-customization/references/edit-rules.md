@@ -30,8 +30,9 @@ Strip every trace of debug instrumentation **before** static validation starts �
 php <skill-dir>/../ai-runtime-debugging/scripts/ai-debug-cleanup.php
 ```
 
-Add `--base <the branch point>` when the branch has commits. It prints each `[AI-DEBUG]` line, `@group AITestCase` tag, `ai-debug.log` fallback write and debug-only `LoggerTrait` line in `src/` and `tests/` with `file:line`, then under TO CHECK each file with an added `LoggerTrait` that also logs without the tag, or `clean`. Exit 0 clean; exit 1 hits or a file to check. It deletes nothing.
+Add `--base <the branch point>` when the branch has commits. It prints each `[AI-DEBUG]` line, `@group AITestCase` tag, `ai-debug.log` fallback write and debug-only `LoggerTrait` line in `src/` and `tests/` with `file:line`, then under TO CHECK each file with an added `LoggerTrait` that also logs without the tag, or `clean`. Exit 0 clean; exit 1 hits, a file to check, or `incomplete` (the `LoggerTrait` check could not run: no git, or a `--base` that is not a commit). It deletes nothing.
 
 - A hit → remove that line (or `git checkout --` the file when every change in it was instrumentation), then run the check again until it prints `clean`.
 - A file under TO CHECK → when the trait and its log lines were added for debugging, remove them and run the check again; when they are part of the feature, run it again with `--keep <file>`.
+- `incomplete` → fix the `--base` (or run in the git checkout) and run the check again.
 - Removed code that affects autoload or DI → run Step 5 again.

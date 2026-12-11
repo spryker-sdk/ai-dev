@@ -80,7 +80,7 @@ function stop_unfinished_steps(string $cwd): array
         if (preg_match('~^\s*run_mode\s*:\s*autonomous~mi', $body) !== 1) {
             continue;
         }
-        foreach (preg_split('/\R/', $body) ?: [] as $line) {
+        foreach (preg_split('/\r\n|\r|\n/', $body) ?: [] as $line) {
             if (!str_starts_with(ltrim($line), '|')) {
                 continue;
             }

@@ -227,7 +227,7 @@ function hc_beats_with_ids(string $rehearsal): array
     $beats = [];
     $in = false;
     $seenHeader = false;
-    foreach (preg_split('/\R/', $rehearsal) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $rehearsal) ?: [] as $line) {
         if (preg_match('/^## (.+)$/', $line, $m)) {
             $in = strcasecmp(trim($m[1]), 'Beats') === 0;
             $seenHeader = false;
@@ -388,7 +388,7 @@ function hc_needs(string $text): ?array
 {
     $needs = null;
     $in = false;
-    foreach (preg_split('/\R/', $text) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $text) ?: [] as $line) {
         if (preg_match('/^## (.+)$/', $line, $m)) {
             $in = strcasecmp(trim($m[1]), 'Needs') === 0;
             $needs = $in ? ($needs ?? []) : $needs;

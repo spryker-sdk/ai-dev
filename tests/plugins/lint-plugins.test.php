@@ -117,6 +117,15 @@ check('description of 201 characters fails', $exit === 1 && str_contains($out, '
 [$exit, $out] = lint(fixture([$skillPath => skill('alpha', str_repeat('é', 200))]));
 check('description length counts characters, not bytes', $exit === 0, $out);
 
+[$exit, $out] = lint(fixture([$skillPath => skill('alpha', 'Use ✅ ' . str_repeat('d', 200))]));
+check('a frontmatter line with "✅" (byte 0x85) is read whole', $exit === 1 && str_contains($out, 'description is 206 characters; the limit is 200'), $out);
+
+[$exit, $out] = lint(fixture([$skillPath => skill('alpha', str_repeat('é', 800)), $limits => "$skillPath|description|800\n"]));
+check('the 1024 and 1536 description checks count characters, not bytes', $exit === 0 && str_contains($out, '(0 warnings)'), $out);
+
+[$exit, $out] = lint(fixture([$skillPath => skill('alpha', str_repeat('é', 1100)), $limits => "$skillPath|description|1100\n"]));
+check('a description of 1100 multi-byte characters warns with its character count', $exit === 0 && str_contains($out, 'description is 1100 characters; every listing'), $out);
+
 // --- 2. total of all descriptions -----------------------------------------------
 $skills = static function (int $number): array {
     $files = [];
@@ -237,6 +246,12 @@ check('allowance: entry for a missing file fails with "remove the entry"', $exit
 
 [$exit, $out] = lint(fixture([$limits => "$skillPath|size|31000\n"]));
 check('allowance: entry with an unknown limit fails', $exit === 1 && str_contains($out, 'line 1 is not "path|limit|size"'), $out);
+
+[$exit, $out] = lint(fixture([$limits => "# comment\n\n$skillPath|size|31000\n"]));
+check('allowance: a bad line after an empty line reports its own line number', $exit === 1 && str_contains($out, 'line 3 is not "path|limit|size"'), $out);
+
+[$exit, $out] = lint(fixture(['bin/lint-plugins-allow.txt' => "# comment\n\n$skillPath|run_in_background\n"]));
+check('allowlist: a bad line after an empty line reports its own line number', $exit === 1 && str_contains($out, 'line 3 is not "path|token|count"'), $out);
 
 [$exit, $out] = lint(fixture([$skillPath => skill('alpha', str_repeat('d', 250)), $limits => "$skillPath|description|250\n"]));
 check('allowance: description at its entry passes', $exit === 0, $out);

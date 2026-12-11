@@ -244,6 +244,35 @@ $probes['commands']['git-remote'] = ['out' => "origin\thttps://deploy:" . SECRET
 $remoteReport = (string) @file_get_contents($o . '/.ai-dev/preflight-report.md');
 check('remote: the credentials of the origin URL are not printed or written to the report', str_contains($out, 'git remote: origin https://git.example.com/acme/shop.git') && !str_contains($out . $remoteReport, SECRET) && !str_contains($out . $remoteReport, 'deploy:') && str_contains($remoteReport, 'https://git.example.com/acme/shop.git'));
 
+// --- values from .git.docker and the deploy file reach a printed command only as plain names ---
+$e = project('unsafe-values');
+file_put_contents($e . '/.git.docker', "1.76.0; touch pwned\n");
+file_put_contents($e . '/deploy.dev.yml', str_replace('yves.eu.shop.local:', 'yves.eu.shop.local$(touch pwned):', (string) file_get_contents($e . '/deploy.dev.yml')));
+$probes = good_probes($e);
+$probes['files']['/etc/hosts'] = "127.0.0.1 localhost\n";
+[$code, $out] = preflight($e, $probes, ['--only', 'sdk,hosts']);
+$developer = bucket($out, 'DEVELOPER');
+check('sdk: a pin with other characters is a finding without a command', $code === 1 && str_contains($developer, 'docker sdk: the .git.docker pin is not a tag or commit name') && !str_contains($out, 'git clone') && !str_contains($out, 'checkout'));
+check('hosts: a host name with other characters is a finding; the command holds only the plain names', str_contains($developer, '1 host name(s) of deploy.dev.yml are not plain host names') && str_contains($developer, 'echo "127.0.0.1 backoffice.eu.shop.local mail.shop.local queue.shop.local" | sudo tee') && !str_contains($out, 'pwned'));
+
+// --- a line break inside a UTF-8 character (byte 0x85) is not a line break ---
+$h = project('utf8-hosts');
+$probes = good_probes($h);
+$probes['files']['/etc/hosts'] = "127.0.0.1 localhost yves.eu.shop.local backoffice.eu.shop.local queue.shop.local\n# Å 127.0.0.1 mail.shop.local\n";
+[$code, $out] = preflight($h, $probes, ['--only', 'hosts']);
+check('hosts: a comment with "Å" stays one comment line', $code === 1 && str_contains(bucket($out, 'DEVELOPER'), 'echo "127.0.0.1 mail.shop.local" | sudo tee'));
+
+// --- --only baseline: the check of the saved file, without reading it into the conversation ---
+$g = project('preflight-baseline');
+mkdir($g . '/.ai-dev');
+file_put_contents($g . '/.ai-dev/project-setup.md', "---\nrun_mode: autonomous\n---\n");
+file_put_contents($g . '/.ai-dev/preflight-baseline.json', json_encode(['check' => 'preflight', 'problemCount' => 4, 'warningCount' => 1, 'urlDuplicates' => [], 'errors' => []]));
+[$code, $out] = preflight($g, good_probes($g), ['--only', 'baseline']);
+check('--only baseline: a sound preflight-baseline.json is accepted', $code === 0 && str_contains($out, 'gate baseline: sound — .ai-dev/preflight-baseline.json (5 preflight findings recorded'));
+file_put_contents($g . '/.ai-dev/preflight-baseline.json', json_encode(['check' => 'preflight', 'problemCount' => 0, 'warningCount' => 0, 'errors' => []]));
+[$code, $out] = preflight($g, good_probes($g), ['--only', 'baseline']);
+check('--only baseline: an all-empty preflight-baseline.json is unsound, named', $code === 0 && str_contains($out, 'gate baseline: .ai-dev/preflight-baseline.json: 0 findings in every group') && str_contains($out, 'do not capture one now'));
+
 // --- usage ---
 [$code] = preflight($tmp, good_probes($tmp));
 check('no composer.json: exit 2', $code === 2);

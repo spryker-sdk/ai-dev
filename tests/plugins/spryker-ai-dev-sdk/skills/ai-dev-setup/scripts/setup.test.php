@@ -79,6 +79,14 @@ function run(string $project, array $args, ?array $probes = null): array
     return [proc_close($process), (string) $output];
 }
 
+/** JSON with a two-space indent and a final newline: the form setup.php writes, so it may add to the file. */
+function pretty(array $data): string
+{
+    $json = (string) json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+    return (string) preg_replace_callback('/^( +)/m', static fn (array $m): string => str_repeat(' ', intdiv(strlen($m[1]), 2)), $json) . "\n";
+}
+
 function line_count(string $output): int
 {
     return count(array_filter(explode("\n", $output), static fn (string $l): bool => $l !== ''));
@@ -152,6 +160,9 @@ file_put_contents($p . '/.claude/rules/facade.md', "# Facade\n");
 copy(FIXTURES . '/AGENTS.example.md', $p . '/CLAUDE.md');
 [$exit, $out] = run($p, ['detect'], probes($p, ['env' => ['CLAUDECODE' => '1']]));
 check('fully set up: package, instructions, rules, MCP; exit 0', $exit === 0 && str_contains($out, 'state: fully set up') && str_contains($out, 'rules: 1 file(s) in .claude/rules'));
+$p = project('detect-utf8-status');
+[$exit, $out] = run($p, ['detect'], probes($p, ['env' => ['CLAUDECODE' => '1'], 'commands' => ['claude-mcp-list' => ['out' => "project: {$p}/docker/sdk console ai-dev:mcp-server -q - ✅ Connected\n"]]]));
+check('a status with byte 0x85 inside a character (✅) keeps its line whole', str_contains($out, 'user level: project (connected)'));
 $p = project('detect-missing');
 unlink($p . '/docker/sdk');
 [$exit, $out] = run($p, ['detect'], probes($p, ['env' => ['CLAUDECODE' => '1'], 'commands' => ['composer-version' => ['exit' => 127, 'out' => '']]]));
@@ -235,6 +246,27 @@ file_put_contents($p . '/src/Acme/Zed/Console/ConsoleDependencyProvider.php', $l
 [$exit, $out] = run($p, ['install', '--wire', '--file', 'src/Acme/Zed/Console/ConsoleDependencyProvider.php']);
 check('--file: a method that returns a literal is refused, nothing written', $exit === 1 && str_contains($out, 'does not end with "return $<list>;"') && file_get_contents($p . '/src/Acme/Zed/Console/ConsoleDependencyProvider.php') === $literal);
 
+$p = project('install-early-return');
+$early = str_replace(
+    "        return \$commands;\n    }\n}",
+    "        if (\$this->getConfig()->isDevelopmentConsoleCommandsEnabled() === false) {\n            return \$commands;\n        }\n\n        return array_merge(\$commands, []);\n    }\n}",
+    (string) file_get_contents($p . '/' . PROVIDER),
+);
+file_put_contents($p . '/' . PROVIDER, $early);
+[$exit, $out] = run($p, ['install', '--wire']);
+check('an early return inside an if is not the method end: refused, the file named, nothing written', $exit === 1 && str_contains($out, PROVIDER . ' — getConsoleCommands() does not end with') && file_get_contents($p . '/' . PROVIDER) === $early);
+
+$p = project('install-brace-in-string');
+$braces = str_replace(
+    ["        ];\n\n", "        return \$commands;\n    }\n}"],
+    ["        ];\n        \$note = 'a { in a string';\n\n", "        return \$commands;\n    }\n\n    protected function getPlugins(): array\n    {\n        \$plugins = [];\n\n        return \$plugins;\n    }\n}"],
+    (string) file_get_contents($p . '/' . PROVIDER),
+);
+file_put_contents($p . '/' . PROVIDER, $braces);
+[$exit, $out] = run($p, ['install', '--wire']);
+$after = (string) file_get_contents($p . '/' . PROVIDER);
+check('a { in a string: the registration lands before the return of getConsoleCommands()', str_contains($after, "            \$commands[] = new AiToolSetupConsole();\n        }\n\n        return \$commands;") && !str_contains($after, '$plugins[] = new'));
+
 // --- mcp ---
 $p = project('mcp-claude');
 [$exit, $out] = run($p, ['mcp', '--harness', 'claude']);
@@ -254,7 +286,7 @@ $mcp = json_decode((string) file_get_contents($p . '/.mcp.json'), true);
 check('--write project: .mcp.json with mcpServers, docker/sdk and -q', $exit === 0 && ($mcp['mcpServers']['project']['command'] ?? '') === 'docker/sdk' && ($mcp['mcpServers']['project']['args'] ?? []) === ['console', 'ai-dev:mcp-server', '-q']);
 check('--write project: two-space JSON', str_contains((string) file_get_contents($p . '/.mcp.json'), "\n  \"mcpServers\": {"));
 @mkdir($p . '/.vscode');
-file_put_contents($p . '/.vscode/mcp.json', "{\n  \"servers\": {\n    \"playwright\": {\"type\": \"stdio\", \"command\": \"npx\", \"args\": [\"@playwright/mcp\"]}\n  }\n}\n");
+file_put_contents($p . '/.vscode/mcp.json', pretty(['servers' => ['playwright' => ['type' => 'stdio', 'command' => 'npx', 'args' => ['@playwright/mcp']]]]));
 [$exit, $out] = run($p, ['mcp', '--harness', 'vscode', '--write', 'vscode', '--absolute']);
 $vs = json_decode((string) file_get_contents($p . '/.vscode/mcp.json'), true);
 check('--write vscode: servers key, other entries kept, absolute command', isset($vs['servers']['playwright']) && ($vs['servers']['project']['command'] ?? '') === $p . '/docker/sdk');
@@ -265,6 +297,11 @@ check('a different entry under the same name is refused', $exit === 1 && str_con
 check('a second name for the same server in .mcp.json is flagged', str_contains($out, '.mcp.json: project — another name for this server'));
 [$exit] = run($p, ['mcp', '--harness', 'claude', '--write', 'somewhere']);
 check('--write with an unknown target exits 2', $exit === 2);
+$p = project('mcp-foreign-format');
+$foreign = "{\n    \"mcpServers\": {\n        \"other\": {\"command\": \"npx\", \"args\": [\"x\"], \"timeout\": 1.0}\n    }\n}\n";
+file_put_contents($p . '/.mcp.json', $foreign);
+[$exit, $out] = run($p, ['mcp', '--harness', 'claude', '--write', 'project']);
+check('a file that a rewrite would change: nothing written, the entry printed for a hand edit', $exit === 1 && file_get_contents($p . '/.mcp.json') === $foreign && str_contains($out, 'by hand') && str_contains($out, '"project": {"type":"stdio","command":"docker/sdk","args":["console","ai-dev:mcp-server","-q"]}'));
 
 // --- write targets stay inside the project ---
 $p = project('outside-file');
@@ -280,12 +317,12 @@ check('--file as an absolute path outside: exit 2', $exit === 2 && file_get_cont
 
 // --- no secret of another MCP server reaches a detail file ---
 $p = project('mcp-secrets');
-file_put_contents($p . '/.mcp.json', json_encode(['mcpServers' => [
+file_put_contents($p . '/.mcp.json', pretty(['mcpServers' => [
     'other' => ['command' => 'npx', 'args' => ['x', '--api-key', 'ARG_SECRET_1'], 'env' => ['TOKEN' => 'ENV_SECRET_1']],
     'remote' => ['type' => 'http', 'url' => 'https://mcp.example.com/sse?key=QUERY_SECRET_1', 'headers' => ['Authorization' => 'Bearer HEADER_SECRET_1']],
-]], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+]]));
 @mkdir($p . '/.vscode');
-file_put_contents($p . '/.vscode/mcp.json', json_encode(['servers' => ['other' => ['command' => 'npx', 'args' => ['y'], 'env' => ['API_KEY' => 'ENV_SECRET_2']]]], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+file_put_contents($p . '/.vscode/mcp.json', pretty(['servers' => ['other' => ['command' => 'npx', 'args' => ['y'], 'env' => ['API_KEY' => 'ENV_SECRET_2']]]]));
 $secrets = ['ARG_SECRET_1', 'ENV_SECRET_1', 'QUERY_SECRET_1', 'HEADER_SECRET_1', 'ENV_SECRET_2'];
 $leaks = static function (string $text) use ($secrets): array {
     return array_values(array_filter($secrets, static fn (string $s): bool => str_contains($text, $s)));
@@ -314,6 +351,10 @@ check('both consoles and a connected entry: exit 0', $exit === 0 && str_contains
 $p = project('verify-bad');
 [$exit, $out] = run($p, ['verify', '--harness', 'claude', '--name', 'spryker-project'], probes($p, ['commands' => ['sdk-console' => ['out' => "  ai-dev:mcp-server\n  ai-dev:generate-prompts\n"]]]));
 check('missing setup, outdated generate-prompts, failing entry: exit 1', $exit === 1 && str_contains($out, 'missing ai-dev:setup') && str_contains($out, 'generate-prompts is wired') && str_contains($out, 'spryker-project failing'));
+check('a failing entry: the status text of claude mcp list is in the detail file', str_contains((string) file_get_contents($p . '/.ai-dev/ai-dev-setup/verify.md'), '✘ Failed to connect'));
+$p = project('verify-copilot');
+[$exit, $out] = run($p, ['verify', '--harness', 'copilot'], probes($p, ['paths' => ['copilot-mcp-config' => str_replace('__ROOT__', $p, (string) file_get_contents(FIXTURES . '/host/copilot-mcp-config.json'))]]));
+check('copilot: the entry is configured, not health-checked', str_contains($out, 'mcp: user-level project configured (not health-checked)'));
 $p = project('verify-down');
 [$exit, $out] = run($p, ['verify', '--harness', 'copilot'], probes($p, ['commands' => ['sdk-console' => ['exit' => 1, 'out' => 'containers are not running']]]));
 check('docker/sdk cli console fails: environment named, exit 1', $exit === 1 && str_contains($out, 'is the environment up?'));

@@ -66,7 +66,7 @@ HELP;
  */
 function pf_load(string $file): array
 {
-    $lines = preg_split('/\R/', (string) file_get_contents($file)) ?: [];
+    $lines = preg_split('/\r\n|\r|\n/', (string) file_get_contents($file)) ?: [];
     $sections = [];
     $current = null;
     $entry = null;

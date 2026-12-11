@@ -23,7 +23,7 @@ A test the tests sub-agent (SKILL.md "Late phases") returned as `feature defect 
 
 The loop exits to the user (does not silently give up) when **any** of these fire:
 
-Log each iteration with `php <RUN-LOG> iter <run> <ac> "<outcome>" --cause <id> --files <a,b> --edit <type> --verdict <PASS|FAIL|BLOCKED>` (`--cause insufficient-signal` when the diagnoser found none). Exit 1 means a stuck signal below fired, or the failsafe: escalate.
+Log each iteration with `php <RUN-LOG> iter <run> <ac> '<outcome>' --cause <id> --files <a,b> --edit <type> --verdict <PASS|FAIL|BLOCKED>` (`--cause insufficient-signal` when the diagnoser found none). Exit 1 means a stuck signal below fired, or the failsafe: escalate.
 
 - **Repeat root cause + repeat fix failure.** The diagnoser reported the same root cause as the previous iteration, the same fix shape was applied, and verification stayed red. (One iteration's progress is normal; two identical = stuck.)
 - **Repeat-file-same-edit no-progress.** Two consecutive iterations touched the same file with the same edit type and the verifier verdict didn't change.

@@ -89,7 +89,7 @@ per-bugfix folder with its run log, and write every step's start/end and key out
 
 ```bash
 php <RUN-LOG> init spryker-bugfix/<bugfix-id>
-php <RUN-LOG> step spryker-bugfix/<bugfix-id> 0 "mode=<mode> base=<base> env=<env-freshness>" start
+php <RUN-LOG> step spryker-bugfix/<bugfix-id> 0 'mode=<mode> base=<base> env=<env-freshness>' start
 ```
 
 `init` creates `$BUGFIX_DIR` = `.ai-dev/spryker-bugfix/<bugfix-id>/` with `run.log` and `decisions.md`
@@ -101,9 +101,11 @@ clean-tree gate. It touches no tracked file.
   `repro-notes.md`, the per-gate `<stage>-attempt<N>.log`, and `watch-state.md`. Do **not** write run
   files anywhere else. Write `run.log` and `decisions.md` only with `<RUN-LOG>`.
 - Log **one line per step boundary** (`<run>` = `spryker-bugfix/<bugfix-id>`):
-  `php <RUN-LOG> step <run> <n> "<name>" start` and `… end "<one-line outcome>"`.
-- Also log every loopback with `php <RUN-LOG> attempt <run> <from-step> "<reason>"` (it counts
-  `attempt`), every CRITICAL DECISION with `php <RUN-LOG> decision <run> "<one-liner>"` (it goes to
+  `php <RUN-LOG> step <run> <n> '<name>' start` and `… end '<one-line outcome>'`. Put free text
+  in single quotes, so the shell expands no `$` and no backtick; write a `'` inside as `'\''`
+  (for example `'it'\''s'`).
+- Also log every loopback with `php <RUN-LOG> attempt <run> <from-step> '<reason>'` (it counts
+  `attempt`), every CRITICAL DECISION with `php <RUN-LOG> decision <run> '<one-liner>'` (it goes to
   `decisions.md` and into the log; `--open` for an OPEN QUESTION / RISK), and any gate verdict
   (review/QA/Cypress/verification pass-fail) as the `end` text of its step.
 - Keep the human-readable decision log (`decisions.md`) separate from this terse step log; the step log
@@ -204,7 +206,7 @@ Then drive it as you go:
 - **On a loopback** (Step 8 review fail / Step 9 QA reject / Step 10 verify fail / Step 11 red CI) →
   reopen the affected gate task (`in_progress` again) and add a short attempt task
   (e.g. `"S4 re-investigate — attempt <N>"`) so each pass through the loop is auditable. Record the
-  same loopback with `php <RUN-LOG> attempt <run> <from-step> "<reason>"`; it prints the new `attempt`.
+  same loopback with `php <RUN-LOG> attempt <run> <from-step> '<reason>'`; it prints the new `attempt`.
 - **At any terminal state** (success, stop-before-push, or `attempt > 3`) → mark the reached task
   completed and leave the rest as-is; Step 12's report reflects the final task states.
 
@@ -678,7 +680,7 @@ with no ticket, omit the trailing key.
 
 This step runs at the very end **no matter how the run terminated** — full success, a Collaborative
 stop-before-push, or a hard stop (`attempt > 3`). Append the Step 12 line with
-`php <RUN-LOG> step <run> 12 "final report" end "<outcome>"`, then present a concise report to the user containing, in this order:
+`php <RUN-LOG> step <run> 12 'final report' end '<outcome>'`, then present a concise report to the user containing, in this order:
 
 1. **Outcome** — one line, reflecting the `PR_CHANNEL` that was available: shipped (PR URL) / pushed —
    PR handoff line provided (`git-only`) / committed locally — not pushed, no remote (`none`) / awaiting

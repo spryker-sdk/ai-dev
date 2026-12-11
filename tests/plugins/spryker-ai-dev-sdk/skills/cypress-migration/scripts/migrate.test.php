@@ -113,6 +113,9 @@ check('residue: the robot config file and the banner, the kept jobs not', str_co
 check('.gitignore: the two suite lines are candidates, the boilerplate line is not', str_contains($out, '.gitignore:3 /tests/cypress-tests') && str_contains($out, '.gitignore:4 /.robot') && !str_contains($out, 'node_modules'));
 check('locators: data-qa in use is the choice', str_contains($out, 'data-qa 1, ') && str_contains($out, '— use data-qa'));
 check('scope output stays within the line limit', lines($out) <= 12);
+file_put_contents($p . '/.gitignore', "# ✅ Å build output\n" . (string) file_get_contents($p . '/.gitignore'));
+[$exit, $out] = run($p, ['scope']);
+check('a UTF-8 character with byte 0x85 (✅, Å) does not split a line: the .gitignore line numbers stay right', str_contains($out, '.gitignore:4 /tests/cypress-tests') && str_contains($out, '.gitignore:5 /.robot'));
 unlink($p . '/src/Pyz/Yves/CartPage/Theme/default/views/cart/cart.twig');
 [$exit, $out] = run($p, ['scope']);
 check('no locator in use: data-qa default, confirm with the person', str_contains($out, 'none in use: data-qa is the default; confirm it with the person'));
@@ -152,8 +155,13 @@ check("composer.json in another format: refused, the changes listed", $exit === 
 // --- vendor ---
 $p = project('vendor');
 $clone = source('vendor');
+file_put_contents($clone . '/tests/cypress-boilerplate/run.sh', "#!/bin/sh\n");
+chmod($clone . '/tests/cypress-boilerplate/run.sh', 0755);
+chmod($clone . '/tests/cypress-boilerplate/package.json', 0640);
 [$exit, $out] = run($p, ['vendor', '--from', $clone]);
 $dest = $p . '/tests/cypress-boilerplate';
+clearstatcache();
+check('vendor keeps the file mode: 0755 stays executable, 0640 stays 0640', (@fileperms($dest . '/run.sh') & 0777) === 0755 && (@fileperms($dest . '/package.json') & 0777) === 0640);
 check('vendor copies the boilerplate', $exit === 0 && is_file($dest . '/package.json') && is_file($dest . '/.envs/.env.ci') && is_file($dest . '/cypress/e2e/storefront/cart/storefront-cart.cy.ts'));
 check('vendor skips .git and node_modules', !is_dir($dest . '/.git') && !is_dir($dest . '/node_modules'));
 check('vendor names the next step', str_contains($out, 'php migrate.php check'));

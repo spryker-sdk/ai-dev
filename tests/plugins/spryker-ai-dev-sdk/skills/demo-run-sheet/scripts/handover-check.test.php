@@ -229,5 +229,6 @@ check('skeleton: a beat only in the first walk keeps its verdict', str_contains(
 check('skeleton: --rewalk names another file; a missing one is not read', $code === 0 && str_contains((string) file_get_contents($sk . '/.ai-dev/rewalk2.md'), 'verifier FAIL: order not placed'));
 [$code, $out] = $cli($sk, ['structure', '--out', 'x.md']);
 check('--out outside the skeleton mode is an unknown option', $code === 2 && str_contains($out, 'Unknown option'));
+check('needs: a title with "Å" (byte 0x85) stays one line', hc_needs("## Needs\n### B1 — Århus\n") === ['B1' => 'Århus']);
 
 exit($failures === 0 ? 0 : 1);

@@ -174,7 +174,7 @@ function ws_load_state(string $root, string $rel): array|string
     if (!is_file($path)) {
         return "no state file {$rel}";
     }
-    $lines = preg_split('/\R/', (string) file_get_contents($path)) ?: [];
+    $lines = preg_split('/\r\n|\r|\n/', (string) file_get_contents($path)) ?: [];
     $frontmatter = [];
     if (($lines[0] ?? '') === '---') {
         for ($i = 1; $i < count($lines) && $lines[$i] !== '---'; $i++) {
@@ -205,6 +205,7 @@ function ws_load_state(string $root, string $rel): array|string
             $names = array_map(static fn (string $c): string => strtolower($c), $cells);
             if (in_array('step', $names, true) && in_array('status', $names, true)) {
                 $cols = array_flip($names);
+                isset($cols['notes']) && !isset($cols['note']) && $cols['note'] = $cols['notes'];
                 $inSteps = true;
             }
             continue;
@@ -479,7 +480,7 @@ function ws_changed_files(string $root, string $pattern): ?array
         return null;
     }
     $files = [];
-    foreach (preg_split('/\R/', $output) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $output) ?: [] as $line) {
         if (strlen($line) < 4 || str_starts_with($line, ' D') || str_starts_with($line, 'D ')) {
             continue;
         }
@@ -671,7 +672,7 @@ function ws_rehearsal_verdicts(string $root): array
     $fixed = [];
     if (is_file($root . '/' . WS_FIX_LOG)) {
         $fixTime = (int) filemtime($root . '/' . WS_FIX_LOG);
-        foreach (preg_split('/\R/', (string) file_get_contents($root . '/' . WS_FIX_LOG)) ?: [] as $line) {
+        foreach (preg_split('/\r\n|\r|\n/', (string) file_get_contents($root . '/' . WS_FIX_LOG)) ?: [] as $line) {
             if (!preg_match('/^\W*FIX\b/', $line)) {
                 continue;
             }
@@ -731,7 +732,7 @@ function ws_verdicts(string $text, string $file): array
     $words = [];
     $reasons = [];
     $problems = [];
-    foreach (preg_split('/\R/', $text) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $text) ?: [] as $line) {
         $parsed = vd_parse($line);
         if ($parsed === []) {
             $id = vd_unreadable($line);
@@ -795,7 +796,7 @@ function ws_needs_ids(string $root): ?array
     $ids = [];
     $in = false;
     $found = false;
-    foreach (preg_split('/\R/', (string) file_get_contents($path)) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', (string) file_get_contents($path)) ?: [] as $line) {
         if (preg_match('/^## (.+)$/', $line, $m)) {
             $in = strcasecmp(trim($m[1]), 'Needs') === 0;
             $found = $found || $in;
@@ -910,7 +911,7 @@ function ws_gap_problems(string $root): array
  */
 function ws_gaps_accepted(string $text): array
 {
-    $lines = preg_split('/\R/', $text) ?: [];
+    $lines = preg_split('/\r\n|\r|\n/', $text) ?: [];
     $items = [];
     foreach ($lines as $i => $line) {
         if (!preg_match('/^gaps_accepted:[ \t]*(.*)$/', $line, $m)) {
@@ -952,7 +953,7 @@ function ws_rehearsal_beats(string $markdown): array
     $beats = [];
     $in = false;
     $resultCol = null;
-    foreach (preg_split('/\R/', $markdown) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $markdown) ?: [] as $line) {
         if (preg_match('/^## (.+)$/', $line, $m)) {
             $in = strcasecmp(trim($m[1]), 'Beats') === 0;
             $resultCol = null;
@@ -1064,7 +1065,7 @@ function ws_done(string $root, string $step, array $options): int
     echo "evidence: {$evidenceRel}\n";
     echo "state: {$state['rel']} row `{$row['step']}` = {$status}" . ($done ? '; run.log END appended' : '') . "\n";
     if ($done) {
-        $next = ws_next_open($state, $number);
+        $next = ws_next_open($state, -1);
         echo $next === null
             ? "next: none — every row is done or skipped\n"
             : "next: {$next['step']} ({$next['status']}) — run_mode {$state['runMode']}\n";

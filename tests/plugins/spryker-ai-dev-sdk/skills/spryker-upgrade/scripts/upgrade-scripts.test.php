@@ -404,6 +404,9 @@ write_file($noDocker . '/.git.docker', "1.66.0\n");
 mkdir($noDocker . '/src/Pyz', 0777, true);
 [$noDockerCode, $noDockerOut] = run_script('check-tooling-alignment.php', ['--docker-checkout'], $noDocker, $noDocker . '/.state');
 check('tooling --docker-checkout: no docker/ checkout -> FOUND with the clone command, exit 1', $noDockerCode === 1 && str_contains($noDockerOut, 'docker/ is not checked out') && str_contains($noDockerOut, 'git clone '));
+write_file($noDocker . '/.git.docker', "1.66.0; touch pwned\n");
+[$badPinCode, $badPinOut] = run_script('check-tooling-alignment.php', ['--docker-checkout'], $noDocker, $noDocker . '/.state');
+check('tooling --docker-checkout: a pin with other characters -> FOUND, no command, exit 1', $badPinCode === 1 && str_contains($badPinOut, 'not a tag or commit name') && !str_contains($badPinOut, 'touch pwned') && !str_contains($badPinOut, 'git '));
 
 $deployRef = $tmp . '/deploy-reference';
 write_file($deployRef . '/composer.json', "{}\n");
@@ -969,6 +972,7 @@ proc_terminate($brokerServer);
 proc_close($brokerServer);
 
 // --- check-performance: ProductGroupWidget after shop-ui 1.103.0 ---
+check('performance: front matter with "Å---" (byte 0x85) does not end early', pf_front_matter_title("---\nsummary: Å---\ntitle: Real\n---\n") === 'Real');
 $perf = $tmp . '/perf';
 $perfState = $perf . '/.state';
 $lock = static fn(array $versions): string => json_encode(['packages' => array_map(static fn(string $n, string $v): array => ['name' => $n, 'version' => $v], array_keys($versions), $versions)]);

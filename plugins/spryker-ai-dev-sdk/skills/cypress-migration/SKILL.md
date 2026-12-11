@@ -110,7 +110,7 @@ php <MIGRATE> vendor --clone                  # git clone --depth 1 into .ai-dev
 php <MIGRATE> vendor --from <clone-dir>       # or copy from a clone you already have
 ```
 
-It copies `<clone>/tests/cypress-boilerplate/` without `.git` and `node_modules`. When the clone has no
+It copies `<clone>/tests/cypress-boilerplate/` without `.git` and `node_modules`, and keeps the file modes. When the clone has no
 `tests/cypress-boilerplate/package.json`, the folder is not on that branch yet (it was developed on
 `add-cypress-boilerplate`): the script prints the `git ls-remote` command to find the branch and the
 `--clone --branch <branch>` call. Delete the clone folder after the copy.

@@ -147,6 +147,10 @@ check('after a commit: the markers stay, the added LoggerTrait lines leave the d
 check('--base HEAD~1: the LoggerTrait lines of the branch are hits again', $code === 1 && hits($out) === $expected);
 [$code, $out] = cleanup($q, ['--base', 'no-such-ref']);
 check('a base that is not a commit: the logger check is reported not checked', $code === 1 && str_contains($out, 'LoggerTrait lines added (base `no-such-ref` is not a commit)'));
+[$code, $out] = cleanup($p, ['--base', 'no-such-ref']);
+check('no hit and a base that is not a commit: exit 1, "incomplete" with the check and the reason, never "clean"', $code === 1 && !str_contains($out, 'ai-debug-cleanup: clean')
+    && str_contains($out, 'ai-debug-cleanup: incomplete — the LoggerTrait check could not run (base `no-such-ref` is not a commit); no other hit in src/, tests/')
+    && str_contains((string) file_get_contents($p . '/.ai-dev/ai-debug-cleanup.md'), 'Result: incomplete — the LoggerTrait check could not run (base `no-such-ref` is not a commit)'));
 
 // --- LoggerTrait added in a file that also logs without the tag: to check ---
 $u = project('untagged');
@@ -199,7 +203,14 @@ check('a file git ignores is not scanned', $code === 0);
 $n = project('no-git', false);
 copyTree(FIXTURES . '/instrumented', $n);
 [$code, $out] = cleanup($n);
-check('without git: the markers are found, the logger check is not checked', $code === 1 && count(hits($out)) === 5 && str_contains($out, 'LoggerTrait lines added (needs git)'));
+check('without git: the markers are found, the logger check is not checked', $code === 1 && count(hits($out)) === 5 && str_contains($out, 'LoggerTrait lines added (needs git)')
+    && str_contains($out, '; incomplete — the LoggerTrait check could not run (needs git)'));
+$n2 = project('no-git-clean', false);
+[$code, $out] = cleanup($n2);
+check('without git and no hit: exit 1, "incomplete", never "clean"', $code === 1 && str_contains($out, 'ai-debug-cleanup: incomplete — the LoggerTrait check could not run (needs git)') && !str_contains($out, 'ai-debug-cleanup: clean'));
+file_put_contents($n2 . '/src/Utf8.php', "<?php\n// ✅ Å checked\n// [AI-DEBUG] here\n");
+[$code, $out] = cleanup($n2);
+check('a UTF-8 character with byte 0x85 (✅, Å) does not split a line: the tag is on line 3', in_array('src/Utf8.php:3 tag', hits($out), true));
 
 // --- errors and help ---
 [$code, $out] = cleanup($tmp);

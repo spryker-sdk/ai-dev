@@ -64,7 +64,8 @@ composer      Step 2. The composer.json entries of the two packages: the require
               composer.json is in Composer's own format) and prints the sync commands; it never runs
               Composer.
 vendor        Step 7. Copies <clone>/tests/cypress-boilerplate/ to --dest (default
-              tests/cypress-boilerplate), without .git and node_modules. The destination must be absent
+              tests/cypress-boilerplate), without .git and node_modules; each file keeps its mode
+              (an executable script stays executable). The destination must be absent
               or empty, must not be an installer path of the removed packages, and must not be
               git-ignored. --clone runs `git clone --depth 1` of spryker-shop/b2b-demo-marketplace into
               .ai-dev/cypress-migration/ (network). A clone without the folder prints the commands to
@@ -370,7 +371,7 @@ function cm_mode_scope(string $root): int
         }
     }
     foreach (cm_files($root, '.github/workflows', '/\.ya?ml$/') as $file) {
-        foreach (preg_split('/\R/', (string) file_get_contents($root . '/' . $file)) ?: [] as $n => $line) {
+        foreach (preg_split('/\r\n|\r|\n/', (string) file_get_contents($root . '/' . $file)) ?: [] as $n => $line) {
             if (preg_match('/cypress-tests|robotframework|REMOVE FOR PROJECT|\brobot\b/i', $line)) {
                 $residue[] = $file . ':' . ($n + 1) . ' ' . trim($line);
             }
@@ -386,7 +387,7 @@ function cm_mode_scope(string $root): int
         $lines[] = 'old-suite residue: none in .github/workflows, config/install, .github/deploy';
     }
     // Step 5 candidates.
-    $ignore = is_file($root . '/.gitignore') ? (preg_split('/\R/', (string) file_get_contents($root . '/.gitignore')) ?: []) : [];
+    $ignore = is_file($root . '/.gitignore') ? (preg_split('/\r\n|\r|\n/', (string) file_get_contents($root . '/.gitignore')) ?: []) : [];
     $candidates = [];
     foreach ($ignore as $n => $line) {
         foreach (array_merge(['cypress-tests', 'robot'], array_map(static fn (string $p): string => rtrim($p, '/'), array_keys($inv['paths']))) as $needle) {
@@ -634,6 +635,7 @@ function cm_mode_vendor(string $root, array $options): int
             @mkdir($target, 0777, true);
         } else {
             copy($item->getPathname(), $target);
+            @chmod($target, fileperms($item->getPathname()) & 0777);
             $copied++;
         }
     }
@@ -651,7 +653,7 @@ function cm_mode_vendor(string $root, array $options): int
 function cm_env(string $path): array
 {
     $values = [];
-    foreach (preg_split('/\R/', (string) file_get_contents($path)) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', (string) file_get_contents($path)) ?: [] as $line) {
         if (preg_match('/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/', $line, $m)) {
             $values[$m[1]] = trim($m[2], "\"'");
         }
@@ -715,7 +717,7 @@ function cm_mode_check(string $root, string $dir): int
         $text = (string) file_get_contents($root . '/' . $file);
         $at = strpos($text, 'formatDisplayPrice');
         if ($at !== false && !str_ends_with($file, '.d.ts')) {
-            $price = [$file, implode("\n", array_slice(preg_split('/\R/', substr($text, $at)) ?: [], 0, 40))];
+            $price = [$file, implode("\n", array_slice(preg_split('/\r\n|\r|\n/', substr($text, $at)) ?: [], 0, 40))];
             break;
         }
     }
@@ -762,7 +764,7 @@ function cm_job_ids(string $workflow): array
     $ids = [];
     $indent = null;
     $inJobs = false;
-    foreach (preg_split('/\R/', $workflow) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', $workflow) ?: [] as $line) {
         if (trim($line) === '' || str_starts_with(ltrim($line), '#')) {
             continue;
         }

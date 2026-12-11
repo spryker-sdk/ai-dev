@@ -105,7 +105,7 @@ function vd_check(string $file, ?int $expect): array
     // One AC per normalised id (`1`, `AC1`, `01`); the last line of an AC counts.
     $verdicts = [];
     $unreadable = [];
-    foreach (preg_split('/\R/', (string) file_get_contents($file)) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', (string) file_get_contents($file)) ?: [] as $line) {
         foreach (vd_parse($line) as $raw => [$verdict, $reason]) {
             $id = vd_ac_number((string) $raw);
             unset($verdicts[$id]);

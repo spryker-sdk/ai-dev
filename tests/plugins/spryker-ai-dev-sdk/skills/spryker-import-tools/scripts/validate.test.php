@@ -1259,6 +1259,23 @@ check('CLI boot-log green: exit 0, status ok', $bootGreenCode === 0 && ($bootGre
 check('CLI boot-log missing log: exit 2 with an error', $bootMissingCode === 2 && str_contains((string) ($bootMissing['errors'][0] ?? ''), 'cannot read'));
 [, $bootHelpCode, $bootHelp] = $bootCli('--help boot-log');
 check('CLI --help boot-log: exit 0, names the three verdicts', $bootHelpCode === 0 && str_contains($bootHelp, '`green`') && str_contains($bootHelp, '`project failure`') && str_contains($bootHelp, '`environment limit`'));
+$bootSuccessThenExit = $tmp . '/success-then-exit.log';
+file_put_contents($bootSuccessThenExit, "Section demodata\nOverall Import status: Successful\nERROR: the post-install step broke\nexit code 1\n");
+$successThenExit = validate_boot_log($bootSuccessThenExit, false);
+check('boot-log success line, then an error, then exit code 1: project failure', $successThenExit['verdict'] === 'project failure' && in_array('non-zero exit code', array_column($successThenExit['findings'], 'signature'), true));
+$bootParseError = $tmp . '/parse-error.log';
+file_put_contents($bootParseError, "Section demodata\nOverall Import status: Successful\nPHP Parse error: syntax error, unexpected token \"}\" in /data/src/Pyz/Zed/Foo.php on line 3\n");
+check('boot-log PHP parse error after a success line: project failure', validate_boot_log($bootParseError, false)['verdict'] === 'project failure');
+$bootExitZero = $tmp . '/exit-zero.log';
+file_put_contents($bootExitZero, "Section demodata\nOverall Import status: Successful\nexit code 0\nexit code: 0\n");
+check('boot-log exit code 0 is no failure: green', validate_boot_log($bootExitZero, false)['verdict'] === 'green');
+$bootExit137 = $tmp . '/exit-137.log';
+file_put_contents($bootExit137, "Section demodata\nexit code 137\n");
+check('boot-log exit code 137 stays an environment limit (OOM)', validate_boot_log($bootExit137, false)['verdict'] === 'environment limit');
+[$bootBogus, $bootBogusCode] = $bootCli('boot-log ' . escapeshellarg($bootFixtures . '/green.log') . ' --bogus');
+check('CLI boot-log unknown option --bogus: exit 2, usage error', $bootBogusCode === 2 && ($bootBogus['verdict'] ?? null) === null && str_contains((string) ($bootBogus['errors'][0] ?? ''), 'unknown option --bogus'));
+[$uniqueBogus, $uniqueBogusCode] = $bootCli('unique ' . escapeshellarg($bootFixtures . '/green.log') . ' --column a --bogus x');
+check('CLI unknown option in another check (unique): exit 2, usage error', $uniqueBogusCode === 2 && str_contains((string) ($uniqueBogus['errors'][0] ?? ''), 'unknown option --bogus'));
 
 
 // --- predictability batch 3: translate-content, match-reference-design and import-tools checks ---

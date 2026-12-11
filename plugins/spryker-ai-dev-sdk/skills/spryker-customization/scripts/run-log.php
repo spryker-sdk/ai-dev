@@ -5,25 +5,27 @@
  * formatted lines to its run.log and decisions.md.
  *
  * Usage (from the project root):
- *   php run-log.php init <run> [--title "<one sentence>"]
- *   php run-log.php step <run> <n> "<name>" start|end|<event> ["<text>"]
- *   php run-log.php iter <run> <ac> "<outcome>" [--cause <id> --files <a,b> --edit <type> --verdict <v>]
+ *   php run-log.php init <run> [--title '<one sentence>']
+ *   php run-log.php step <run> <n> '<name>' start|end|<event> ['<text>']
+ *   php run-log.php iter <run> <ac> '<outcome>' [--cause <id> --files <a,b> --edit <type> --verdict <v>]
  *   php run-log.php phases <run> --on <list> --off <list>
  *   php run-log.php check-phases <run>
- *   php run-log.php attempt <run> <from-step> "<reason>"
- *   php run-log.php decision <run> "<text>" [--open]
+ *   php run-log.php attempt <run> <from-step> '<reason>'
+ *   php run-log.php decision <run> '<text>' [--open]
  *   php run-log.php status <run> <status>
- *   php run-log.php note <run> "<text>"
+ *   php run-log.php note <run> '<text>'
  *   php run-log.php rename <run> <new-id>
  *   php run-log.php show <run> [--lines <n>]
  *   php run-log.php report <run>
  *   php run-log.php check-report <run> <report-file>
  *
  * Lines the report modes read (the skill text says when to write them):
- *   step <run> 1 "acceptance criteria" end "ACs=<N>"         the AC count
- *   step <run> 6 "verify AC=<ac>" end "PASS|FAIL|BLOCKED <evidence>"   a verdict; the last one of an AC counts
- *   step <run> <n> "<phase>" skip "<reason>"                  a skipped phase
- *   step <run> 5 "refresh" end "exit 0"                       the refresh that `status built` needs
+ *   step <run> 1 'acceptance criteria' end 'ACs=<N>'         the AC count
+ *   step <run> 6 'verify AC=<ac>' end 'PASS|FAIL|BLOCKED <evidence>'   a verdict; the last one of an AC counts
+ *   step <run> <n> '<phase>' skip '<reason>'                  a skipped phase
+ *   step <run> 5 'refresh' end 'exit 0'                       the refresh that `status built` needs
+ *
+ * Put free text in single quotes, so the shell expands no `$` and no backtick; write a `'` as `'\''`.
  *
  * <run> is spryker-customization/<feature-slug> or spryker-bugfix/<bugfix-id>; the folder is
  * .ai-dev/<run>/ under the project root. The script writes only inside .ai-dev/; a run folder that
@@ -78,8 +80,8 @@
  *           Exit 0 no finding, 1 findings, 2 cannot run.
  * note      Appends `NOTE <text>`.
  * rename    Renames the folder to <new-id> (same skill) and appends a NOTE line.
- * show      Prints the folder, the status, the steps with a START and no END, the iterations per AC,
- *           the attempt, and the last lines of run.log (--lines, default 10).
+ * show      Prints the folder, the status, the steps with a START and no END (an END closes the START
+ *           with the same number and name), the iterations per AC, the attempt, and the last lines of run.log (--lines, default 10).
  *
  * Values that look like a password, a token, a cookie or URL credentials are written as ***:
  * `NAME_PASSWORD=x`, `*_TOKEN=x`, `*_KEY=x`, `password: x`, `password x`, `Authorization: <scheme> x`
@@ -429,7 +431,7 @@ function rl_step(array $run, string $number, string $name, string $event, string
     };
     [$text, $redacted] = rl_clean($text);
     if ($word === 'END' && $text === '') {
-        return rl_error('end needs the one-line outcome: php run-log.php step <run> <n> "<name>" end "<outcome>"');
+        return rl_error('end needs the one-line outcome: php run-log.php step <run> <n> \'<name>\' end \'<outcome>\'');
     }
     $lines = rl_with_detail("STEP {$number} — {$name} | {$word}", $text);
     if (!rl_append($run['dir'] . '/run.log', $lines)) {
@@ -972,10 +974,12 @@ function rl_show(array $run, int $limit): int
     $open = [];
     foreach ($lines as $line) {
         if (preg_match('/' . RL_TS . 'STEP (\S+) — (.+?) \| (START|END)\b/u', $line, $m)) {
+            // The key is the step number and the name: steps with one number (STEP 6 per AC) stay apart.
+            $step = 'STEP ' . $m[1] . ' — ' . $m[2];
             if ($m[3] === 'START') {
-                $open[$m[1]] = 'STEP ' . $m[1] . ' — ' . $m[2];
+                $open[$step] = $step;
             } else {
-                unset($open[$m[1]]);
+                unset($open[$step]);
             }
         }
     }

@@ -2,61 +2,7 @@
 
 /**
  * The runtime environment of a Spryker project, its seeded accounts, and a login that leaves a
- * session or a token in a file.
- *
- * Usage (from the project root):
- *   php runtime.php env [--deploy-file <file>] [--app <application>] [--region <region or store>]
- *   php runtime.php accounts [--role <role>] [--user <text>] [--limit N]
- *   php runtime.php login <app> <user> [--deploy-file <file>] [--region <region or store>] [--host <host>]
- *                         [--path <login or token path>] [--insecure]
- *   php runtime.php fetch <app> <path> --as <user> [--find <text>] [--deploy-file <file>] [--region <region or store>]
- *                         [--host <host>] [--insecure]
- *   php runtime.php smoke [--app backoffice,backend-gateway] [--region <region or store>] [--deploy-file <file>] [--insecure]
- *
- * fetch: one GET of <path> on the <app> host with the cookie jar of `login <app> <user>` (yves, agent,
- *   backoffice, merchant-portal). Read-only: no form, no POST. Redirects are followed as GET requests
- *   to hosts of the deploy file only, at most 5. Prints one line: the status, the final path, the page
- *   title, and with --find how often the text occurs in the page. The browser tools cannot load the
- *   cookie jar, so this is the check of a server-rendered page behind a login. Exit 0 HTTP 200 (and
- *   the --find text present), 1 the login page (the session is not valid), another status, or no
- *   --find text, 2 usage, no session file, a path or a host outside the deploy file, 3 no answer.
- *
- * smoke: one GET to a route that needs no login on each named application (default backoffice,
- *   backend-gateway; routes: backoffice /security-gui/login, backend-gateway /health-check, yves /,
- *   merchant-portal /security-merchant-portal-gui/login, glue-backend /health-check). Redirects are
- *   not followed. A DI or wiring error answers HTTP 500. Prints one line per application, writes
- *   .ai-dev/runtime/smoke.json. Exit 0 every status is 200, 1 another status or no answer, 2 usage,
- *   an empty --app list, not the project root (no composer.json), no deploy file, an application the
- *   deploy file does not name, or .ai-dev resolves outside the project root.
- *
- * env: one line per application endpoint of the deploy file (deploy.dev.yml by default): application,
- *   store or region, URL with scheme and port, session cookie name, container; then the services
- *   (broker, database, search, key-value store, …) with their container and endpoints. Credentials
- *   of the deploy file are not printed.
- * accounts: the accounts the repository seeds — Back Office users and agents (src/<Ns>/Zed/User/
- *   UserConfig.php, else the vendor UserConfig.php), merchant users (data/import/**\/merchant_user.csv),
- *   customers (data/import/**\/customer.csv, data/import/common first) — one line per user name with
- *   the line in its file and where a usable password is (a line, a hash only, or none), under one
- *   header line per file. No password is printed. --user filters by a part of the user name. --limit
- *   per role: default 20, 0 or more than 200 = 200.
- * login: <app> is yves, agent, backoffice, merchant-portal (a session: the cookie jar), glue (a token
- *   from /access-tokens), glue-storefront or glue-backend (a token from /token); --path changes the
- *   login or token path on the same host: it starts with exactly one /, without a host, a scheme or
- *   a space; another --path is a usage error. Only hosts the deploy file names (host and port): the
- *   script checks the login URL before the first request, and when the login page, its form action
- *   or a redirect leads to another host, the script stops there. Redirects after the
- *   login form are followed as GET requests only, at most 5. The password comes from
- *   SPRYKER_RUNTIME_PASSWORD, else from the project's files: a plain password of the account, or,
- *   for a hashed one, a plain password from the project's files that verifies against the hash.
- *   --insecure accepts a self-signed certificate.
- *   Writes .ai-dev/runtime/sessions/<app>-<user>.cookies or .token and prints one line; never the
- *   password, the cookie value or the token.
- *
- * Exit codes. env, accounts: 0, 2 usage, no deploy file / application, or a deploy file the reader
- * cannot parse. login: 0 logged in, 1 the application refused the login, 2 usage, a --path that is
- * not a path on the host, a deploy file the reader cannot parse, a host outside the deploy file
- * (given, or reached by a redirect or a form action), or no password, 3 the host did not answer, showed no login form, or answered HTTP 4xx/5xx
- * on a page that is not the login page.
+ * session or a token in a file. Usage, output and exit codes: `php runtime.php --help` (SR_HELP).
  */
 
 declare(strict_types=1);
@@ -73,26 +19,26 @@ Usage (from the project root; env, login, fetch, smoke take --deploy-file <file>
   php runtime.php login <app> <user> [--region <region or store>] [--host <host>] [--path <path>] [--insecure]
   php runtime.php fetch <app> <path> --as <user> [--find <text>] [--region <region or store>] [--host <host>] [--insecure]
   php runtime.php smoke [--app backoffice,backend-gateway] [--region <region or store>] [--insecure]
-
-env       One line per application endpoint: store or region, URL, session cookie, container; then the services.
-accounts  The seeded Back Office users, agents, merchant users and customers, with the file line and where the
-          password is. --role: one role. --user: the names that contain the text. --limit: lines per role (default 20, at most 200).
-login     <app>: yves, agent, backoffice, merchant-portal (cookie jar); glue, glue-storefront, glue-backend (token).
-          --region or --host: a host of the deploy file. --path: another login or token path on that host (one leading /).
-          --insecure: accept a self-signed certificate. The password: SPRYKER_RUNTIME_PASSWORD, else the project's files.
-fetch     One GET of <path> with the cookie jar of `login <app> <user>` (yves, agent, backoffice, merchant-portal);
-          redirects to hosts of the deploy file only. Prints the status and the page title; --find: how often the text occurs.
-smoke     One GET without login per application; no redirects. Writes .ai-dev/runtime/smoke.json.
-No call prints a password, a cookie value, a token or a credential of the deploy file.
-
-Exit codes:
-  env, accounts  0; 2 usage, no deploy file or application, a deploy file the reader cannot parse.
-  login          0 logged in; 1 the application refused the login (a credentials question); 2 usage,
-                 no password, a host outside the deploy file; 3 no answer, no login form, HTTP 4xx/5xx.
+Hosts: only those of the deploy file. --region or --host picks one; else the primal endpoint, then one without an entry-point.
+Redirects: GET only, at most 5. --insecure: accept a self-signed certificate. No call prints a password, cookie value or token.
+env       One line per application endpoint: store or region, URL, session cookie, container; then the services, no credentials.
+accounts  The seeded Back Office users and agents (UserConfig.php), merchant users and customers (merchant_user.csv,
+          customer.csv; data/import/common first), one header line per file: the file line and where the password is (a line, a
+          hash only, none). --role: one role. --user: the names that contain the text. --limit: lines per role (20; 0 or >200: 200).
+login     <app>: yves, agent, backoffice, merchant-portal (cookie jar); glue, glue-storefront, glue-backend (token), written to
+          .ai-dev/runtime/sessions/<app>-<user>.cookies or .token. --path: another login or token path on that host (one
+          leading /, no host, scheme or space). The password: SPRYKER_RUNTIME_PASSWORD, else the project's files. Prints one line.
+fetch     One GET of <path> with the cookie jar of `login <app> <user>`, no POST. One line: status, final path, title, --find count.
+smoke     One GET without login per application, no redirects (backoffice and merchant-portal: the login page; backend-gateway
+          and glue-backend: /health-check; yves: /). HTTP 500: a DI or wiring error. One line each, and .ai-dev/runtime/smoke.json.
+Exit codes: 2 is also usage, and for env, login, fetch, smoke, no deploy file or one the reader cannot parse.
+  env, accounts  0; 2 env: an application the deploy file does not name; accounts: no seeded account matches.
+  login          0 logged in; 1 the application refused the login (a credentials question); 2 no password, a bad --path, a
+                 host outside the deploy file (given, a redirect or a form action); 3 no answer, no login form, HTTP 4xx/5xx.
   fetch          0 HTTP 200 (and the --find text); 1 the login page (log in again), another status, no --find text;
-                 2 usage, no session file, a host outside the deploy file; 3 no answer.
-  smoke          0 every status is 200; 1 another status or no answer; 2 usage, not the project
-                 root, no deploy file, an application the deploy file does not name.
+                 2 no session file, a path or a host outside the deploy file; 3 no answer.
+  smoke          0 every status is 200; 1 another status or no answer; 2 an empty --app list, no composer.json (not the
+                 project root), an application the deploy file does not name, .ai-dev outside the project root.
 HELP;
 const SR_PASSWORD_ENV = 'SPRYKER_RUNTIME_PASSWORD';
 const SR_DEFAULT_LIMIT = 20;
@@ -157,7 +103,7 @@ function sr_smoke(array $deploy, array $apps, ?string $region, bool $insecure, ?
         if ($endpoints === []) {
             return "the deploy file has no {$app} application" . ($region === null ? '' : ' in ' . $region);
         }
-        usort($endpoints, static fn (array $a, array $b): int => $b['primal'] <=> $a['primal']);
+        usort($endpoints, 'sr_endpoint_order');
         $url = $endpoints[0]['url'] . SR_SMOKE_ROUTES[$app]['path'];
         $response = $request($url, null, null, ['timeout' => 30, 'insecure' => $insecure]);
         $rows[] = ['app' => $app, 'url' => $url, 'status' => (int)$response['status'], 'ok' => (int)$response['status'] === 200];
@@ -727,7 +673,7 @@ function sr_is_host_path(string $path): bool
 }
 
 /**
- * The endpoint of $application (the primal one first), or why there is none.
+ * The endpoint of $application (in the order of sr_endpoint_order), or why there is none.
  *
  * @return array<string, mixed>|string
  */
@@ -747,9 +693,19 @@ function sr_endpoint(array $deploy, string $deployFile, string $application, ?st
     if ($endpoints === []) {
         return sprintf('%s has no %s application%s', $deployFile, $application, $region === null ? '' : ' in ' . $region);
     }
-    usort($endpoints, static fn (array $a, array $b): int => $b['primal'] <=> $a['primal']);
+    usort($endpoints, 'sr_endpoint_order');
 
     return $endpoints[0];
+}
+
+/**
+ * The order of the endpoints of one application: a primal endpoint first, then an endpoint without
+ * an entry point. An endpoint with its own `entry-point` (for example a Yves `Configurator`) is not
+ * the shop.
+ */
+function sr_endpoint_order(array $a, array $b): int
+{
+    return [$b['primal'], $a['entryPoint'] !== null] <=> [$a['primal'], $b['entryPoint'] !== null];
 }
 
 /**

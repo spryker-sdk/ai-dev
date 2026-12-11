@@ -235,6 +235,9 @@ unlink($project . '/vendor/autoload.php');
 check('--help: exit 0, the output, flags and exit codes of each call', $helpCode === 0 && str_contains($helpOut, 'env       One line per application endpoint') && str_contains($helpOut, '--limit: lines per role') && str_contains($helpOut, '--insecure: accept a self-signed certificate') && str_contains($helpOut, 'Exit codes:') && runtime($project, ['login', '--help'])[0] === 0);
 check('--help: the fetch call and its exit codes', str_contains($helpOut, 'php runtime.php fetch <app> <path> --as <user>') && str_contains($helpOut, 'fetch     One GET') && str_contains($helpOut, "  fetch          0 HTTP 200"));
 check('--help: at most 25 lines', substr_count($helpOut, "\n") <= 25);
+$fileHead = strstr((string)file_get_contents(SCRIPT_DIR . '/runtime.php'), 'const SR_HELP', true);
+check('--help is the only usage text: the file docblock points to it', str_contains($fileHead, '`php runtime.php --help`') && !str_contains($fileHead, 'Exit codes') && !str_contains($fileHead, 'php runtime.php login'));
+check('--help: the endpoint order (primal, then without an entry-point)', str_contains($helpOut, 'else the primal endpoint, then one without an entry-point'));
 
 // --- login against a local test server ---
 $freePort = static function (): int {
@@ -347,8 +350,14 @@ for ($i = 0; $i < 50 && (@fsockopen('127.0.0.1', $port) === false || @fsockopen(
     usleep(100000);
 }
 $local = '127.0.0.1:' . $port;
+// The first yves endpoint is a configurator with its own entry point, on a port where nothing listens:
+// login, fetch and smoke must use the shop endpoint after it.
+do {
+    $configuratorPort = $freePort();
+} while (in_array($configuratorPort, [$port, $port2], true));
+$configurator = '127.0.0.1:' . $configuratorPort;
 write_file($project . '/deploy.local.yml', "namespace: local_dev\ngroups:\n    EU:\n        region: EU\n        applications:\n"
-    . "            yves:\n                application: yves\n                endpoints:\n                    $local:\n                        store: DE\n"
+    . "            yves:\n                application: yves\n                endpoints:\n                    $configurator:\n                        entry-point: Configurator\n                    $local:\n                        store: DE\n"
     . "            boffice:\n                application: backoffice\n                endpoints:\n                    $local:\n                        region: EU\n"
     . "            glue:\n                application: glue\n                endpoints:\n                    $local:\n                        store: DE\n"
     . "            gluebackend:\n                application: glue-backend\n                endpoints:\n                    $local:\n                        region: EU\n"
@@ -365,6 +374,17 @@ check('login: .ai-dev/runtime is ignored by git', trim((string)@file_get_content
 [$yvesCode, $yvesOut] = runtime($project, ['login', 'yves', 'sonia@shop.local', '--deploy-file', 'deploy.local.yml']);
 $outputs[] = $yvesOut;
 check('login yves: the plain password of customer.csv', $yvesCode === 0 && str_contains($yvesOut, 'password from data/import/common/common/customer.csv:2'));
+check('login yves: the shop endpoint, not the configurator endpoint before it', str_contains($yvesOut, "sonia@shop.local at http://$local:") && !str_contains($yvesOut, $configurator));
+$localDeploy = df_parse_yaml((string)file_get_contents($project . '/deploy.local.yml'));
+$agentEndpoint = sr_endpoint($localDeploy, 'deploy.local.yml', SR_LOGINS['agent']['application'], null, null);
+check('login agent: the shop endpoint, not the configurator endpoint', is_array($agentEndpoint) && $agentEndpoint['url'] === "http://$local");
+$smokeUrls = [];
+$smokeYves = sr_smoke($localDeploy, ['yves'], null, false, static function (string $url) use (&$smokeUrls): array {
+    $smokeUrls[] = $url;
+
+    return ['status' => 200, 'url' => $url, 'location' => null, 'body' => '', 'error' => null];
+});
+check('smoke yves: the shop endpoint, not the configurator endpoint', is_array($smokeYves) && $smokeUrls === ["http://$local/"]);
 [$failCode, $failOut] = runtime($project, ['login', 'backoffice', 'admin@shop.local', '--deploy-file', 'deploy.local.yml'], [SR_PASSWORD_ENV => 'wrong-password-123']);
 $outputs[] = $failOut;
 check('login: a refused login -> exit 1, still on the login page, password source named', $failCode === 1 && str_contains($failOut, 'login failed (HTTP 200, landed on /security-gui/login) with the password from the environment variable SPRYKER_RUNTIME_PASSWORD'));
