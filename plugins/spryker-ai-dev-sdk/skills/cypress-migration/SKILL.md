@@ -9,7 +9,7 @@ Boundary: this is a one-time migration. For writing or running tests after the m
 
 Failure-signature triage for the E2E steps: `../project-starter-wizard/scripts/pitfalls.php` (from this skill's base directory), run with the error text from the project root, prints the matching Known-traps entries; `--section "E2E / Cypress"` prints the area.
 
-**Locations.** `<MIGRATE>` is `<skill-dir>/scripts/migrate.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the project root. Its modes do the fixed discovery, edits and checks of Steps 1–3, 5–7 and 10 (`scope`, `composer`, `vendor`, `check`, `render-skill`); `php <MIGRATE> --help` gives the flags, output and exit codes (0 good, 1 findings or work left, 2 could not run). It writes only inside the project, each mode's detail to `.ai-dev/cypress-migration/<mode>.md`, and never runs Composer or npm: it prints those commands.
+**Locations.** `<MIGRATE>` is `<skill-dir>/scripts/migrate.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the project root. Its modes do the fixed discovery, edits and checks of Steps 1–3, 5–7 and 10 (`scope`, `composer`, `remove-dir`, `vendor`, `check`, `render-skill`); `php <MIGRATE> --help` gives the flags, output and exit codes (0 good, 1 findings or work left, 2 could not run). It writes only inside the project, each mode's detail to `.ai-dev/cypress-migration/<mode>.md`, and never runs Composer or npm: it prints those commands.
 
 Every step below discovers facts about the **target project** before acting. Do not assume
 file names, job names, hostnames, or conventions from any other project — grep and verify in
@@ -53,9 +53,10 @@ lists the changes to make by hand.
 > **Under the project-starter wizard this is pre-boot, where there is no `vendor/` yet.** So Step 2 there **edits `composer.json` only**; the lock-file + `vendor/` sync happens at the first boot's in-container `composer install`. On a **standalone, already-installed** project the script prints the sync: `composer update --lock` rewrites only `composer.lock`, and `composer install` removes the packages from `vendor/`. (`composer remove --dev spryker/cypress-tests spryker/robotframework-suite-tests` does the edit, the lock and `vendor/` in one step instead.) Don't run them pre-boot when `composer`/`vendor/` isn't there. If `composer`/PHP isn't available in your environment, tell the user this step still needs to be run and why (the lock file must reflect the require-dev removal).
 
 A leftover install directory from a custom installer path (e.g. `tests/cypress-tests/`, checked out
-by Composer via `installer-paths`) is on the `installer dir:` line of `scope`: **untracked** (also when
-ignored) is a stale local build artifact — safe to delete. **Tracked** — investigate before touching
-it; it may be legitimate project content.
+by Composer via `installer-paths`) is on the `installer dir:` line of `scope`. **Tracked** — investigate
+before touching it; it may be legitimate project content. **Untracked** (also when ignored) is a stale
+local build artifact. Do not `rm` it. `php <MIGRATE> remove-dir --path <dir>` lists its files and
+deletes nothing. Show the list to the developer and ask. Only after a yes, add `--confirmed`.
 
 ## Step 3 — CI + deploy/install-pipeline removal is owned by `project-ci-generator`
 

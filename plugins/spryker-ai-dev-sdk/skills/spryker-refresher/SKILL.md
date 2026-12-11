@@ -17,7 +17,7 @@ This skill doesn't edit code. It doesn't decide whether changes are *correct*. I
 - *"I added a new plugin registration — refresh."*
 - *"After this build, run the full post-change chain for everything we touched."*
 
-**Locations.** `$RF` is `<skill-dir>/scripts`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run the script from the project root: it writes only under `.ai-dev/refresher/` in the project.
+**Locations.** `$RF` is `<skill-dir>/scripts`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run the script from the project root: it writes only under `.ai-dev/refresher/` in the project. It refuses a file there that is a symlink or resolves outside the project root (exit 2): remove the link, then call again.
 
 **References.** Read a reference only when its case occurs, one at a time, with the built-in file read tool. Never read several references at the start.
 
@@ -29,6 +29,7 @@ This skill doesn't edit code. It doesn't decide whether changes are *correct*. I
    - It prints the commands in run order, each with the file and the mapping row that caused it, and writes `.ai-dev/refresher/plan.json`. `php $RF/refresh.php table` prints the mapping.
 2. **Run.** `php $RF/refresh.php run` runs the written plan one time. Exit 0: every step exited 0 and no decision is open. Exit 1: a step failed, or the data gate stopped the run. Exit 3: the steps exited 0, but decisions are open, so the refresh is not complete.
    - Data gate: when the project has `.ai-dev/gate-baseline.json`, `run` runs `validate.php gate` of `spryker-import-tools` before the first data import or `docker/sdk up --assets` step. A gating finding stops the run before that step. A gate that does not run (no `validate.php`, no report) also stops the run. Fix the cause, run the gate again, then resume with the `--from <n>` that the run prints.
+   - Assets fallback: when `/data/node_modules` is absent in the cli container, `run` runs `docker/sdk up --assets` in place of `frontend:yves:build`. The plan and the run announce it on their own line before it runs. Pass the announcement on to the caller.
    - `propel:install` and the frontend builds can run longer than the default timeout of a shell call. Run `run` in the background, or with a long timeout (10 minutes), or step by step with `--only <n>`.
 
 Follow the decision lines of the plan and the error and closing lines of the run: each names its flag or next command.
@@ -61,7 +62,8 @@ Follow the decision lines of the plan and the error and closing lines of the run
 - **DMS queue drain.** In DMS, `queue:worker:start`, `queue:task:start` and `publish:trigger-events` take the store as a prefix: `docker/sdk cli "APPLICATION_STORE=<STORE> vendor/bin/console <command>"`, once per store. A worker that exits at once with only the env banner while the queues stay full is a missing `APPLICATION_STORE`, not a broken publisher. Assert the drain, don't infer it: find the broker container with `docker ps --format '{{.Names}}'` (filter for `broker`; it is `<namespace>_broker_1` — never hardcode `spryker_broker_1`) and confirm `docker exec <broker> rabbitmqctl list_queues -p /<project vhost> name messages` fell to 0.
 - **Data import manual items.** A removed row, or a changed value on `product-price`, `product-price-schedule`, `discount-amount` or `cms-block`, is not re-imported: those importers look rows up by value, so a re-import duplicates the row or fails on a unique key, and no importer deletes. They follow `project-data`'s reset ladder (`boot-and-verify` §3b) — out of scope here, since this skill runs no `reset`; report the file and hand it over.
 - **`propel:install` after a `composer.lock` change** changes the database schema: say so in the report.
-- **A deleted `*.schema.xml`** gives a decision line and no `propel:install`: the command drops the tables and columns that left the schema. Ask the developer: restore the file, or run `propel:install` by hand.
+- **A deleted `*.schema.xml`**, or a schema diff against the base that removes a table or a column, gives a decision line and no `propel:install`: the command drops the tables and columns that left the schema. A diff that cannot be read gives the same decision. Ask the developer: restore what left the schema, or run `propel:install` by hand.
+- **A `composer.lock` package name that is not `vendor/name`** gives a decision line: the plan does not read `vendor/` for it. Check `composer.lock`.
 - **A failed step:** the caller decides retry vs hand-off to `spryker-issue-diagnoser`.
 
 ## Constraints

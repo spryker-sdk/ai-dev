@@ -101,9 +101,8 @@ reference names the row. Before the Phase 7 report, read all sections; a new fai
 1. `git status` must be clean; create branch `upgrade/<target-release>`.
 2. Before any edit, record the diff base: `php $UP/check-added-comments.php --record-base`.
 3. **Boot the pre-upgrade environment** with `docker/sdk up -t --build --assets --data`, after § Before
-   the Phase 0 boot of [references/environment.md](references/environment.md); every baseline below and the Phase 0.5
-   tests run in it. The boot runs `composer install` in the container when `vendor/` is absent;
-   otherwise run `script -q /dev/null docker/sdk cli composer install`.
+   the Phase 0 boot of [references/environment.md](references/environment.md): ask before `--data`, then
+   `composer install`. Every baseline below and the Phase 0.5 tests run in it.
 4. `php $UP/check-platform-alignment.php --vendor` exits 0 (else `composer install` in the container):
    snapshots taken against a stale `vendor/` are wrong. Then the detector baselines:
    ```bash
@@ -315,7 +314,7 @@ unilaterally. The analysis and the drop procedure are in [references/lanes.md](r
 
 Before the boot, do [references/lanes.md](references/lanes.md) § Application containers and the install recipe.
 Boot the upgraded code as in [references/environment.md](references/environment.md)
-(`docker/sdk boot deploy.dev.yml`, then `docker/sdk up -t --build --assets --data`), with the Docker SDK
+(`docker/sdk boot deploy.dev.yml`, then `docker/sdk up -t --build --assets`, `--data` as in Phase 0), with the Docker SDK
 on the Phase 1.2 version and the same topology as the Phase 0 baseline. As soon as the stack is up,
 run the Back Office crawl (Phase 6.5 command): a vendor-to-vendor conflict breaks many pages at once,
 and this is the cheapest point to find it. Then a new route list and `php $UP/api-smoke.php`

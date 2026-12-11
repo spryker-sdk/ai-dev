@@ -41,6 +41,14 @@ on the version the project already pins.
    developer. Delete the generated state, and delete or move aside each leftover, only with the
    developer's yes. The boot creates the generated state again. On a mutagen project delete in the
    container too (§ Running commands).
+3. **Ask before `--data`.** `--data` drops every table and imports the demo data again. Run
+   `docker volume ls` and look for volumes of the deploy `namespace:`. When they exist, the database
+   can hold data the developer needs (local test data, a copy of a shared database). Ask the developer
+   before the boot: boot with `--data`, or boot without `--data` and keep the data. Use the same
+   answer for the Phase 4.9 boot. Without `--data`, run the same `data:import` configuration before
+   each storage/search counts snapshot ([verification.md](verification.md)).
+4. **`composer install`.** The boot runs `composer install` in the container when `vendor/` is
+   absent. Otherwise run `script -q /dev/null docker/sdk cli composer install` after the boot.
 
 ## Running commands
 
@@ -62,7 +70,7 @@ what an upgrade specifically needs from the boot.
 ```bash
 php $UP/check-tooling-alignment.php --docker-checkout   # exit 0: docker/ is at the pin
 script -q /dev/null docker/sdk boot deploy.dev.yml  # generation only, cheap, validates the deploy file
-script -q /dev/null docker/sdk up -t --build --assets --data
+script -q /dev/null docker/sdk up -t --build --assets --data   # --data only as the developer answered (§ Before the Phase 0 boot)
 ```
 
 `-t` starts the testing container. Without it `docker/sdk testing …` runs nothing and exits 0, so every

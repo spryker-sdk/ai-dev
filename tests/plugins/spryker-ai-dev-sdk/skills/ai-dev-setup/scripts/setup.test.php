@@ -70,7 +70,7 @@ function run(string $project, array $args, ?array $probes = null): array
 {
     $file = dirname($project) . '/probes.json';
     file_put_contents($file, json_encode($probes ?? probes($project)));
-    $env = ['PATH' => (string) getenv('PATH'), 'SPRYKER_AI_DEV_SETUP_PROBES' => $file];
+    $env = ['PATH' => (string) getenv('PATH'), 'AIDEV_HOOK_TEST' => '1', 'SPRYKER_AI_DEV_SETUP_PROBES' => $file];
     $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/setup.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -114,6 +114,20 @@ foreach ($calls as $call) {
 }
 check('every host probe is a reading command (no mcp add, no require): ' . implode('; ', $unexpected), $unexpected === [] && count($calls) === 5);
 check('the script never runs an mcp add command', preg_match("/\\['(claude|copilot)', 'mcp', 'add'/", $source) === 0);
+
+// --- the probe seam counts only with AIDEV_HOOK_TEST=1 (as_fixture() in a child process; no probe runs) ---
+file_put_contents($tmp . '/seam-probes.json', json_encode(['env' => ['HOME' => '/seam']]));
+$seam = static function (array $env) use ($tmp): string {
+    $process = proc_open([PHP_BINARY, '-r', 'require $argv[1]; echo json_encode(as_fixture());', SCRIPT_DIR . '/setup.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, ['PATH' => (string) getenv('PATH'), 'SPRYKER_AI_DEV_SETUP_PROBES' => $tmp . '/seam-probes.json'] + $env);
+    $output = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($process);
+
+    return $output;
+};
+check('SPRYKER_AI_DEV_SETUP_PROBES without AIDEV_HOOK_TEST=1: ignored', $seam([]) === 'null');
+check('SPRYKER_AI_DEV_SETUP_PROBES with AIDEV_HOOK_TEST=1: used', $seam(['AIDEV_HOOK_TEST' => '1']) === '{"env":{"HOME":"\/seam"}}');
 
 // --- usage ---
 $p = project('usage');

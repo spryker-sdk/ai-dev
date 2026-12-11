@@ -25,13 +25,16 @@
  * git it reads the files under the paths and skips the logger-trait check. When the logger-trait
  * check cannot run (no git, or a --base that is not a commit), the result is "incomplete" with the
  * reason, never "clean".
- * The detail goes to .ai-dev/ai-debug-cleanup.md; the script writes nothing else.
+ * The detail goes to .ai-dev/ai-debug-cleanup.md; the script writes nothing else. Values that look
+ * like a secret in a hit line are printed as *** (rl_clean() of spryker-customization/scripts/run-log.php).
  *
  * Exit codes: 0 clean (every check ran, every file to check is named in --keep); 1 hits, a file to
  * check not named in --keep, or incomplete; 2 usage, not the project root, or none of the paths exists.
  */
 
 declare(strict_types=1);
+
+require_once __DIR__ . '/../../spryker-customization/scripts/run-log.php';
 
 const DC_DETAIL = '.ai-dev/ai-debug-cleanup.md';
 const DC_DEFAULT_PATHS = ['src', 'tests'];
@@ -114,22 +117,12 @@ function dc_run(array $command, string $cwd): array
 }
 
 /**
- * Hides values that look like a password, a token or a cookie in a printed line.
+ * Hides values that look like a password, a token, a key or a cookie in a printed line: rl_clean()
+ * of run-log.php, the one redaction of the plugin scripts.
  */
 function dc_redact(string $text): string
 {
-    $patterns = [
-        '#\b([a-z][a-z0-9+.-]*://)[^/\s@]+@#i' => '$1***@',
-        '/\b(gh[pousr]_|github_pat_|glpat-|xox[abprs]-|sk-)[A-Za-z0-9_-]{16,}/' => '***',
-        '/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/i' => '$1 ***',
-        '/\b(password|passwd|pwd|token|secret|api[_-]?key|cookie|phpsessid|session[_-]?id|authorization)(\s*=\s*)("[^"]*"|\'[^\']*\'|[^\s"\',;&)]+)/i' => '$1$2***',
-        '/([\'"])(password|passwd|token|secret|api[_-]?key|cookie|authorization)\1(\s*(=>|:)\s*)([\'"])[^\'"]*\5/i' => '$1$2$1$3$5***$5',
-    ];
-    foreach ($patterns as $pattern => $replacement) {
-        $text = (string) preg_replace($pattern, $replacement, $text);
-    }
-
-    return $text;
+    return rl_clean($text)[0];
 }
 
 function dc_cut(string $text, int $width = 120): string

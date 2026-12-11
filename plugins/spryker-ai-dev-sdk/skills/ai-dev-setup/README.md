@@ -234,7 +234,7 @@ and `instructions` (Step 5, Artifact 1). It writes only inside the project, prin
 writes the detail to `.ai-dev/ai-dev-setup/<mode>.md`. The choices stay with the person: the script
 prints the user-level `mcp add` command and the Composer commands, and writes a project file only on an
 explicit flag. `tests/plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/scripts/setup.test.php` covers it with fixtures, every host probe replaced
-(`SPRYKER_AI_DEV_SETUP_PROBES`).
+(`SPRYKER_AI_DEV_SETUP_PROBES`, read only when `AIDEV_HOOK_TEST=1` is set too).
 
 ## Run artifacts
 

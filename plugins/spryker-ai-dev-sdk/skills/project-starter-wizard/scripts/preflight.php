@@ -3,8 +3,9 @@
 /**
  * The mechanical pre-flight of a project start: what the clone is, what the machine can do, and what
  * the developer must do before the boot. It only reads the host: it never changes Docker, never
- * uses sudo, never clones, never deletes. It writes only .ai-dev/preflight-report.md (and, in the
- * `baseline` mode, the gate baseline through validate.php).
+ * uses sudo, never clones, never deletes. It writes only .ai-dev/preflight-report.md, .ai-dev/.gitignore
+ * (`*`, when absent; the project's own .gitignore is not changed) and, in the `baseline` mode, the
+ * gate baseline through validate.php.
  *
  * Usage (from the project root):
  *   php preflight.php [--only <check,...>] [--namespace <ns>] [--deploy-file <file>]
@@ -26,7 +27,7 @@
  * overwritten; with a state file present nothing is captured.
  *
  * Test seam: SPRYKER_PREFLIGHT_PROBES names a JSON file that replaces every host probe
- * (commands, host files, environment, platform); see
+ * (commands, host files, environment, platform). It counts only when AIDEV_HOOK_TEST=1 is set too; see
  * tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/preflight.test.php.
  *
  * Exit codes: 0 nothing in stop, fix-myself or developer (baseline: sound); 1 findings (baseline:
@@ -112,7 +113,7 @@ function pc_fixture(): ?array
     static $fixture = false;
     if ($fixture === false) {
         $path = getenv(PC_PROBE_ENV);
-        $fixture = is_string($path) && $path !== '' && is_file($path) ? (array) json_decode((string) file_get_contents($path), true) : null;
+        $fixture = getenv('AIDEV_HOOK_TEST') === '1' && is_string($path) && $path !== '' && is_file($path) ? (array) json_decode((string) file_get_contents($path), true) : null;
     }
 
     return $fixture;
@@ -803,11 +804,24 @@ function pc_report(array $findings, string $root, string $reportRel): string
     if (!is_dir($root . '/.ai-dev')) {
         @mkdir($root . '/.ai-dev', 0777, true);
     }
+    pc_ignore_ai_dev($root);
     if (@file_put_contents($root . '/' . $reportRel, $file) === false) {
         $out .= "(could not write {$reportRel})\n";
     }
 
     return $out;
+}
+
+/**
+ * Writes .ai-dev/.gitignore (`*`) when absent, so git does not track the run files. The project's
+ * own .gitignore is not changed; an existing file or a symlink is kept.
+ */
+function pc_ignore_ai_dev(string $root): void
+{
+    $file = $root . '/.ai-dev/.gitignore';
+    if (is_dir($root . '/.ai-dev') && !is_link($root . '/.ai-dev') && !file_exists($file) && !is_link($file)) {
+        @file_put_contents($file, "*\n");
+    }
 }
 
 function pc_baseline_mode(string $root): int

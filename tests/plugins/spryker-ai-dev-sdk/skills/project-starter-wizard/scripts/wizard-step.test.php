@@ -28,7 +28,7 @@ const FIXTURES = __DIR__ . '/fixtures/wizard-step';
  */
 function step(string $project, array $args, string $gate = 'ok', array $extraEnv = []): array
 {
-    $env = ['PATH' => (string) getenv('PATH'), WS_VALIDATE_ENV => FIXTURES . '/fake-validate.php', 'FAKE_GATE' => $gate, 'HOME' => $project] + $extraEnv;
+    $env = ['PATH' => (string) getenv('PATH'), 'AIDEV_HOOK_TEST' => '1', WS_VALIDATE_ENV => FIXTURES . '/fake-validate.php', 'FAKE_GATE' => $gate, 'HOME' => $project] + $extraEnv;
     $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/wizard-step.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -90,6 +90,16 @@ $state = ws_load_state($p, '.ai-dev/project-setup.md');
 check('state: run_mode without its comment, the confirmation, the follow-ups', is_array($state) && $state['runMode'] === 'autonomous' && $state['confirmed'] && $state['followUps'] === 1);
 check('state: the rows of the Steps table with their position', is_array($state) && count($state['rows']) === 10 && $state['rows'][5]['step'] === 'define-stores' && $state['rows'][5]['number'] === 5);
 check('status word: done/skipped with a reason are closed, in-progress with one is open', ws_is_closed('skipped (no brand)') && ws_is_closed('done (browser ACs BLOCKED — /etc/hosts declined)') && !ws_is_closed('in-progress (gate red)') && ws_status_word('in-progress: locales done') === 'in-progress');
+
+// --- the validate.php seam counts only with AIDEV_HOOK_TEST=1 ---
+$real = realpath(SCRIPT_DIR . '/../../spryker-import-tools/scripts/validate.php');
+putenv(WS_VALIDATE_ENV . '=' . FIXTURES . '/fake-validate.php');
+putenv('AIDEV_HOOK_TEST');
+check('SPRYKER_WIZARD_STEP_VALIDATE without AIDEV_HOOK_TEST=1: ignored, the plugin validate.php is used', realpath(ws_validate_path()) === $real);
+putenv('AIDEV_HOOK_TEST=1');
+check('SPRYKER_WIZARD_STEP_VALIDATE with AIDEV_HOOK_TEST=1: used', ws_validate_path() === FIXTURES . '/fake-validate.php');
+putenv('AIDEV_HOOK_TEST');
+putenv(WS_VALIDATE_ENV);
 
 // --- done with a gate ---
 [$code, $out] = step($p, ['done', 'define-stores', '--outcome', 'stores DE, AT', '--deviations', 'none']);

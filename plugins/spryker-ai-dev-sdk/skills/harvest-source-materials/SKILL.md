@@ -174,8 +174,12 @@ the project's `frontend/static/`, and its detail to `.ai-dev/harvest-source-mate
   colour, each on its own page, with sizes, prices and every image role; a supporting master comes on its
   default colour, and extra colours carry imagery only with the default colour's sizes and prices. The run
   records this asymmetry in `coverage.json`: it is a limit of the fetch, of the kind §5 writes down.
-  Fetches are parallel but polite (a small pool, a fixed delay, retries with backoff, a realistic user
-  agent, the source's language). Images keep the largest variant, land in
+  Fetches are parallel but polite (a small pool, a fixed delay, retries with backoff, the source's
+  language, a user agent that names the tool: `fetch.user_agent`). The script reads robots.txt of each
+  host and refuses a disallowed path. Only the person sets `fetch.ignore_robots: true`; `report.md`
+  records the choice. The script refuses a host with a loopback, private or link-local address at every
+  redirect, stops a download at `fetch.max_file_mb` and `fetch.timeout_s`, and refuses an image of more
+  than 40 million pixels. Images keep the largest variant, land in
   `out/images/<master>/<variant>/<role>-<n>.<ext>` with the source's label next to the role (a flat
   `images/` directory loses the one fact §6 needs), and an existing file is not fetched again.
 - **Anomalies land in `out/report.md`** (exit 1): a hero not found in any configured listing, a product page

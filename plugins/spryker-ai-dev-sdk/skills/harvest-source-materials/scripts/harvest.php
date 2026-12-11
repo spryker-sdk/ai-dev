@@ -18,11 +18,18 @@
  * writes only inside the harvest root (harvest.log, out/), never into the project, and runs no import.
  *
  * Test seam: SPRYKER_HARVEST_HTTP names a JSON file that maps each URL to {"status", "file" (relative to
- * the JSON file) or "body", "type", "fail" (the first n requests answer 503)}. When it is set the script
- * never uses the network; an unmapped URL answers 404.
+ * the JSON file) or "body", "type", "fail" (the first n requests answer 503)}. It counts only when
+ * AIDEV_HOOK_TEST=1 is set too. Then the script never uses the network; an unmapped URL answers 404.
+ * A second test seam: with AIDEV_HOOK_TEST=1 and
+ * SPRYKER_HARVEST_ALLOW_LOOPBACK=1 a loopback address (127.0.0.0/8, ::1) is fetched, for a local test
+ * server. Both variables are needed; private, link-local and reserved addresses stay refused.
  *
- * Only http and https URLs are fetched (also on a redirect), and a fetched file is written only after a
- * check: a readable image (brand files: also a plain SVG or a font) at most fetch.max_file_mb in size.
+ * Only http and https URLs are fetched. The script follows redirects itself and checks each hop before
+ * its request: the scheme, the addresses of the host (a loopback, private, link-local or reserved IPv4 or
+ * IPv6 address is refused; the connection goes to the checked address) and robots.txt of the host. A body
+ * stops at fetch.max_file_mb while it downloads, and all hops of a URL share the total timeout
+ * fetch.timeout_s. A fetched file is written only after a check: a readable image of at most
+ * 40 million pixels (brand files: also a plain SVG or a font) at most fetch.max_file_mb in size.
  *
  * Exit codes: 0 good; 1 anomalies (a failed fetch, a refused URL or file, a hero not found, a cap hit,
  * an adapter error) or a refused select; 2 the script could not run (usage, the root inside the project,
@@ -45,6 +52,10 @@ const HV_IMAGE_TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp
 const HV_SCHEMES = ['http', 'https'];
 const HV_MAX_REDIRECTS = 5;
 const HV_DEFAULT_MAX_FILE_MB = 20;
+const HV_MAX_PIXELS = 40000000;
+const HV_USER_AGENT = 'spryker-ai-dev-harvest/1.0 (+https://github.com/spryker-sdk/ai-dev)';
+const HV_ROBOTS_MAX_BYTES = 512000;
+const HV_LOOPBACK_ENV = 'SPRYKER_HARVEST_ALLOW_LOOPBACK';
 const HV_FONT_SIGNATURES = ['wOFF', 'wOF2', "\x00\x01\x00\x00", 'OTTO', 'true'];
 const HV_PRODUCT_COLUMNS = ['key', 'master', 'variant', 'name', 'colourCode', 'colourName', 'categoryPath', 'priceGross', 'priceNet', 'currency', 'sizeCount', 'imageCount', 'imageMain', 'hero', 'why', 'inherited', 'url'];
 const HV_SIZE_COLUMNS = ['key', 'master', 'variant', 'size', 'variantKey', 'available', 'priceGross'];
@@ -97,11 +108,23 @@ URLs in harvest.json: a full http(s) URL is used as it is; listing slugs, hero_u
 are paths below source.base_url + source.storefront, brand URLs paths below source.base_url.
 
 Only http and https URLs are fetched, also on a redirect; a URL with another scheme (from harvest.json or
-from a fetched page) costs no request and is an anomaly. A fetched file is written only when it is at
-most fetch.max_file_mb (default 20) and, for product and editorial images, a raster image that PHP reads
-(JPEG, PNG, GIF, WebP and the other getimagesize() formats); a brand file may also be an SVG without a
-script, an event attribute or embedded HTML, or a WOFF, WOFF2, TrueType or OpenType font. A refused file
-is an anomaly with the URL and the reason.
+from a fetched page) costs no request and is an anomaly. The script follows redirects itself (at most 5)
+and checks each hop before its request: a host that resolves to a loopback, private, link-local or
+reserved IPv4 or IPv6 address is refused. A download stops at fetch.max_file_mb (default 20), and all
+hops of a URL share the total timeout fetch.timeout_s (default 20).
+
+robots.txt: the script reads it once for each host and refuses a path that it disallows for the user
+agent (fetch.user_agent, default "spryker-ai-dev-harvest/1.0 (+https://github.com/spryker-sdk/ai-dev)";
+its first word is the robots.txt name) or for "*". A robots.txt that answers 4xx allows every path; one
+that cannot be read (5xx, no answer) refuses every path of the host. fetch.ignore_robots: true skips
+robots.txt. report.md and coverage.json record the choice. A refused URL is an anomaly.
+
+A fetched file is written only when it is at most fetch.max_file_mb and, for product and editorial
+images, a raster image that PHP reads (JPEG, PNG, GIF, WebP and the other getimagesize() formats) of at
+most 40 million pixels; a brand file may also be an SVG or a WOFF, WOFF2, TrueType or OpenType font. An
+SVG is checked after its entities are decoded: no script, event attribute, embedded HTML or script URL,
+and every href and xlink:href is a fragment link (#…). A refused file is an anomaly with the URL and the
+reason.
 
 The root must be outside the project clone (the working folder, when it has composer.json) and not under
 a public/ folder. The script writes only inside the root.
@@ -212,7 +235,8 @@ function hv_fixture(): ?array
     if ($fixture === false) {
         $file = getenv(HV_HTTP_ENV);
         $fixture = null;
-        if (is_string($file) && $file !== '' && is_file($file)) {
+        // A test seam: it counts only when AIDEV_HOOK_TEST=1 is set too.
+        if (getenv('AIDEV_HOOK_TEST') === '1' && is_string($file) && $file !== '' && is_file($file)) {
             $map = json_decode((string) file_get_contents($file), true);
             $fixture = ['map' => is_array($map) ? $map : [], 'dir' => dirname($file)];
         }
@@ -232,15 +256,25 @@ function hv_fetch(array $urls, array $fetch, array &$state): array
     $results = [];
     $queue = [];
     foreach (array_values(array_unique($urls)) as $url) {
-        if (hv_scheme_allowed($url)) {
-            $queue[] = $url;
+        if (!hv_scheme_allowed($url)) {
+            $results[$url] = ['status' => 0, 'body' => '', 'type' => '', 'error' => 'refused: only http and https are fetched', 'attempts' => 0, 'refused' => true];
+            $state['failed'][] = ['url' => $url, 'status' => 0, 'error' => 'refused scheme'];
+            $state['anomalies'][] = "URL refused, only http and https are fetched: {$url}";
+            hv_log($state, "REFUSED {$url}");
             continue;
         }
-        $results[$url] = ['status' => 0, 'body' => '', 'type' => '', 'error' => 'refused: only http and https are fetched', 'attempts' => 0, 'refused' => true];
-        $state['failed'][] = ['url' => $url, 'status' => 0, 'error' => 'refused scheme'];
-        $state['anomalies'][] = "URL refused, only http and https are fetched: {$url}";
-        hv_log($state, "REFUSED {$url}");
+        $robots = hv_robots_refusal($url, $fetch, $state);
+        if ($robots !== null) {
+            $results[$url] = hv_refused_answer($robots) + ['attempts' => 0];
+            hv_refused_url($state, $url, $robots);
+            continue;
+        }
+        $queue[] = $url;
     }
+    // A redirect hop is checked against robots.txt of its host, as the first URL is above.
+    $robotsCheck = static function (string $url) use ($fetch, &$state): ?string {
+        return hv_robots_refusal($url, $fetch, $state);
+    };
     $attempts = [];
     $workers = max(1, (int) ($fetch['workers'] ?? 4));
     $delay = max(0, (int) ($fetch['delay_ms'] ?? 400));
@@ -260,11 +294,16 @@ function hv_fetch(array $urls, array $fetch, array &$state): array
             $batch = array_slice($batch, 0, $budgetLeft);
         }
         $state['requests'] += count($batch);
-        $answers = hv_fixture() !== null ? hv_fetch_fixture($batch) : hv_fetch_network($batch, $fetch);
+        $answers = hv_fixture() !== null ? hv_fetch_fixture($batch) : hv_fetch_network($batch, $fetch, $robotsCheck);
         $retry = false;
         foreach ($answers as $url => $answer) {
             $attempts[$url] = ($attempts[$url] ?? 0) + 1;
             $answer['attempts'] = $attempts[$url];
+            if ($answer['refused'] ?? false) {
+                $results[$url] = $answer;
+                hv_refused_url($state, $url, substr((string) $answer['error'], strlen('refused: ')));
+                continue;
+            }
             $transient = $answer['status'] === 0 || $answer['status'] === 429 || $answer['status'] >= 500;
             if ($transient && $attempts[$url] <= $retries) {
                 $queue[] = $url;
@@ -307,88 +346,278 @@ function hv_fetch_fixture(array $urls): array
     return $answers;
 }
 
-/** @param list<string> $urls */
-function hv_fetch_network(array $urls, array $fetch): array
+function hv_user_agent(array $fetch): string
 {
-    $headers = ['Accept-Language: ' . ($fetch['language'] ?? 'en'), 'Accept: text/html,application/xhtml+xml,application/json,image/*;q=0.9,*/*;q=0.8'];
-    $agent = (string) ($fetch['user_agent'] ?? 'Mozilla/5.0');
-    $timeout = max(1, (int) ($fetch['timeout_s'] ?? 20));
+    $agent = trim((string) ($fetch['user_agent'] ?? ''));
+
+    return $agent !== '' ? $agent : HV_USER_AGENT;
+}
+
+/** @return list<string> */
+function hv_request_headers(array $fetch): array
+{
+    return ['Accept-Language: ' . ($fetch['language'] ?? 'en'), 'Accept: text/html,application/xhtml+xml,application/json,image/*;q=0.9,*/*;q=0.8'];
+}
+
+function hv_max_bytes(array $fetch): int
+{
+    $max = (int) ($fetch['max_bytes'] ?? 0);
+
+    return $max > 0 ? $max : HV_DEFAULT_MAX_FILE_MB * 1048576;
+}
+
+function hv_mb(int $bytes): string
+{
+    return rtrim(rtrim(number_format($bytes / 1048576, 3, '.', ''), '0'), '.');
+}
+
+/** @return array{status: int, body: string, type: string, error: string, refused: true} */
+function hv_refused_answer(string $reason): array
+{
+    return ['status' => 0, 'body' => '', 'type' => '', 'error' => "refused: {$reason}", 'refused' => true];
+}
+
+/** Record a URL that is not fetched, with the reason. */
+function hv_refused_url(array &$state, string $url, string $reason): void
+{
+    $state['failed'][] = ['url' => $url, 'status' => 0, 'error' => "refused: {$reason}"];
+    $state['anomalies'][] = "URL refused ({$reason}): {$url}";
+    hv_log($state, "REFUSED {$url} ({$reason})");
+}
+
+/**
+ * The fetch with the curl extension: the URLs in parallel, redirects followed by hand (at most
+ * HV_MAX_REDIRECTS). Before each request the hop is checked: the scheme and the addresses of the host
+ * (hv_address_refusal(); the connection goes to the checked address) and, for a redirect, $robots. A body
+ * stops at max_bytes while it downloads, and all hops share one total timeout of timeout_s.
+ *
+ * @param list<string> $urls
+ * @param (callable(string): ?string)|null $robots
+ */
+function hv_fetch_network(array $urls, array $fetch, ?callable $robots = null): array
+{
     if (!function_exists('curl_multi_init')) {
-        return hv_fetch_stream($urls, $fetch);
+        return hv_fetch_stream($urls, $fetch, $robots);
     }
-    $answers = [];
-    // HTTP and HTTPS only, for the request and for every redirect.
+    $headers = hv_request_headers($fetch);
+    $agent = hv_user_agent($fetch);
+    $timeout = max(1, (int) ($fetch['timeout_s'] ?? 20));
+    $max = hv_max_bytes($fetch);
+    $deadline = microtime(true) + $timeout;
+    // HTTP and HTTPS only.
     $protocols = defined('CURLOPT_PROTOCOLS_STR')
-        ? [CURLOPT_PROTOCOLS_STR => 'http,https', CURLOPT_REDIR_PROTOCOLS_STR => 'http,https']
-        : [CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS, CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS];
-    $multi = curl_multi_init();
-    $handles = [];
+        ? [CURLOPT_PROTOCOLS_STR => 'http,https']
+        : [CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS];
+    $answers = [];
+    $pending = [];
     foreach ($urls as $url) {
-        if (!hv_scheme_allowed($url)) {
-            $answers[$url] = ['status' => 0, 'body' => '', 'type' => '', 'error' => 'refused: only http and https are fetched'];
-            continue;
-        }
-        $h = curl_init($url);
-        curl_setopt_array($h, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => HV_MAX_REDIRECTS, CURLOPT_TIMEOUT => $timeout, CURLOPT_USERAGENT => $agent, CURLOPT_HTTPHEADER => $headers, CURLOPT_ENCODING => ''] + $protocols);
-        curl_multi_add_handle($multi, $h);
-        $handles[$url] = $h;
+        $pending[$url] = $url;
     }
-    do {
-        $status = curl_multi_exec($multi, $running);
-        if ($running) {
-            curl_multi_select($multi, 1.0);
+    for ($hop = 0; $pending !== []; $hop++) {
+        $multi = curl_multi_init();
+        $handles = [];
+        $bodies = [];
+        $over = [];
+        $locations = [];
+        foreach ($pending as $url => $current) {
+            $refusal = hv_address_refusal($current, $addresses);
+            if ($refusal === null && $hop > 0 && $robots !== null) {
+                $refusal = $robots($current);
+            }
+            if ($refusal !== null) {
+                $answers[$url] = hv_refused_answer($hop > 0 ? "a redirect to {$current}: {$refusal}" : $refusal);
+                continue;
+            }
+            $left = (int) floor(($deadline - microtime(true)) * 1000);
+            if ($left <= 0) {
+                $answers[$url] = ['status' => 0, 'body' => '', 'type' => '', 'error' => "total timeout of {$timeout} s reached"];
+                continue;
+            }
+            $connect = str_contains($addresses[0], ':') ? "[{$addresses[0]}]" : $addresses[0];
+            $bodies[$url] = '';
+            $over[$url] = false;
+            $locations[$url] = null;
+            $h = curl_init($current);
+            curl_setopt_array($h, [
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_TIMEOUT_MS => $left,
+                CURLOPT_USERAGENT => $agent,
+                CURLOPT_HTTPHEADER => $headers,
+                CURLOPT_ENCODING => '',
+                CURLOPT_MAXFILESIZE => $max,
+                // Any host of this request connects to the checked address, whatever curl reads from the URL.
+                CURLOPT_CONNECT_TO => ["::{$connect}:"],
+                CURLOPT_HEADERFUNCTION => static function ($handle, string $line) use (&$locations, $url): int {
+                    if (preg_match('#^HTTP/\S+\s#', $line) === 1) {
+                        $locations[$url] = null;
+                    } elseif (stripos($line, 'location:') === 0) {
+                        $locations[$url] = trim(substr($line, 9));
+                    }
+
+                    return strlen($line);
+                },
+                // The body stops at the limit: the decoded bytes are counted, not the bytes on the wire.
+                CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$bodies, &$over, $url, $max): int {
+                    if (strlen($bodies[$url]) + strlen($chunk) > $max) {
+                        $over[$url] = true;
+
+                        return 0;
+                    }
+                    $bodies[$url] .= $chunk;
+
+                    return strlen($chunk);
+                },
+            ] + $protocols);
+            curl_multi_add_handle($multi, $h);
+            $handles[$url] = $h;
         }
-    } while ($running && $status === CURLM_OK);
-    foreach ($handles as $url => $h) {
-        $error = curl_error($h);
-        $answers[$url] = ['status' => (int) curl_getinfo($h, CURLINFO_RESPONSE_CODE), 'body' => (string) curl_multi_getcontent($h), 'type' => (string) curl_getinfo($h, CURLINFO_CONTENT_TYPE), 'error' => $error !== '' ? $error : null];
-        curl_multi_remove_handle($multi, $h);
+        do {
+            $status = curl_multi_exec($multi, $running);
+            if ($running) {
+                curl_multi_select($multi, 1.0);
+            }
+        } while ($running && $status === CURLM_OK);
+        // The result code of each transfer (curl_errno() does not report it for a multi handle).
+        $results = [];
+        while (($info = curl_multi_info_read($multi)) !== false) {
+            $results[spl_object_id($info['handle'])] = (int) $info['result'];
+        }
+        $next = [];
+        foreach ($handles as $url => $h) {
+            $code = (int) curl_getinfo($h, CURLINFO_RESPONSE_CODE);
+            $error = curl_error($h);
+            $result = $results[spl_object_id($h)] ?? CURLE_OK;
+            if ($over[$url] || $result === CURLE_FILESIZE_EXCEEDED) {
+                $answers[$url] = hv_refused_answer('larger than ' . hv_mb($max) . ' MB');
+            } elseif ($code >= 300 && $code < 400 && $locations[$url] !== null && $locations[$url] !== '') {
+                if ($hop >= HV_MAX_REDIRECTS) {
+                    $answers[$url] = ['status' => $code, 'body' => '', 'type' => '', 'error' => 'too many redirects'];
+                } else {
+                    $next[$url] = hv_abs($pending[$url], $locations[$url]);
+                }
+            } elseif ($result !== CURLE_OK) {
+                // A timeout or a broken transfer: the body is not complete.
+                $answers[$url] = ['status' => 0, 'body' => '', 'type' => '', 'error' => $result === CURLE_OPERATION_TIMEOUTED ? "total timeout of {$timeout} s reached" : ($error !== '' ? $error : "curl error {$result}")];
+            } else {
+                $answers[$url] = ['status' => $code, 'body' => $bodies[$url], 'type' => (string) curl_getinfo($h, CURLINFO_CONTENT_TYPE), 'error' => null];
+            }
+            curl_multi_remove_handle($multi, $h);
+        }
+        curl_multi_close($multi);
+        $pending = $next;
     }
-    curl_multi_close($multi);
 
     return $answers;
 }
 
 /**
- * The fetch without the curl extension: one URL at a time, redirects followed by hand so that each hop is
- * checked to be http or https.
+ * The fetch without the curl extension: one URL at a time, with the same checks as hv_fetch_network().
+ * The request goes to the checked address, with the host name in the Host header and for TLS.
  *
  * @param list<string> $urls
+ * @param (callable(string): ?string)|null $robots
  */
-function hv_fetch_stream(array $urls, array $fetch): array
+function hv_fetch_stream(array $urls, array $fetch, ?callable $robots = null): array
 {
-    $headers = ['Accept-Language: ' . ($fetch['language'] ?? 'en'), 'Accept: text/html,application/xhtml+xml,application/json,image/*;q=0.9,*/*;q=0.8', 'User-Agent: ' . (string) ($fetch['user_agent'] ?? 'Mozilla/5.0')];
     $timeout = max(1, (int) ($fetch['timeout_s'] ?? 20));
-    $context = stream_context_create(['http' => ['method' => 'GET', 'header' => implode("\r\n", $headers), 'timeout' => $timeout, 'ignore_errors' => true, 'follow_location' => 0]]);
     $answers = [];
     foreach ($urls as $url) {
+        $deadline = microtime(true) + $timeout;
         $current = $url;
-        $answer = ['status' => 0, 'body' => '', 'type' => '', 'error' => 'refused: only http and https are fetched'];
-        for ($hop = 0; $hop <= HV_MAX_REDIRECTS && hv_scheme_allowed($current); $hop++) {
-            $body = @file_get_contents($current, false, $context);
-            $code = 0;
-            $type = '';
-            $location = null;
-            foreach ($http_response_header ?? [] as $line) {
-                if (preg_match('#^HTTP/\S+\s+(\d+)#', $line, $m) === 1) {
-                    $code = (int) $m[1];
-                } elseif (stripos($line, 'content-type:') === 0) {
-                    $type = trim(substr($line, 13));
-                } elseif (stripos($line, 'location:') === 0) {
-                    $location = trim(substr($line, 9));
-                }
+        for ($hop = 0; ; $hop++) {
+            $refusal = hv_address_refusal($current, $addresses);
+            if ($refusal === null && $hop > 0 && $robots !== null) {
+                $refusal = $robots($current);
             }
-            $answer = ['status' => $code, 'body' => is_string($body) ? $body : '', 'type' => $type, 'error' => $body === false ? 'request failed' : null];
-            if ($code < 300 || $code >= 400 || $location === null) {
+            if ($refusal !== null) {
+                $answer = hv_refused_answer($hop > 0 ? "a redirect to {$current}: {$refusal}" : $refusal);
+                break;
+            }
+            [$answer, $location] = hv_stream_get($current, $addresses[0], $fetch, $deadline);
+            if ($answer['status'] < 300 || $answer['status'] >= 400 || $location === null || $location === '') {
+                break;
+            }
+            if ($hop >= HV_MAX_REDIRECTS) {
+                $answer = ['status' => $answer['status'], 'body' => '', 'type' => '', 'error' => 'too many redirects'];
                 break;
             }
             $current = hv_abs($current, $location);
-            $answer = ['status' => $code, 'body' => '', 'type' => '', 'error' => hv_scheme_allowed($current) ? 'too many redirects' : 'refused: a redirect to a scheme other than http or https'];
         }
         $answers[$url] = $answer;
     }
 
     return $answers;
+}
+
+/**
+ * One GET without redirects, to the address $ip. The body stops at max_bytes, the read at $deadline.
+ *
+ * @return array{0: array{status: int, body: string, type: string, error: ?string}, 1: ?string} the answer and the Location header
+ */
+function hv_stream_get(string $url, string $ip, array $fetch, float $deadline): array
+{
+    $timeout = max(1, (int) ($fetch['timeout_s'] ?? 20));
+    $max = hv_max_bytes($fetch);
+    $parts = parse_url($url);
+    $host = (string) ($parts['host'] ?? '');
+    $port = isset($parts['port']) ? ':' . $parts['port'] : '';
+    $pinned = strtolower((string) $parts['scheme']) . '://' . (str_contains($ip, ':') ? "[{$ip}]" : $ip) . $port . ($parts['path'] ?? '/') . (isset($parts['query']) ? '?' . $parts['query'] : '');
+    $left = $deadline - microtime(true);
+    if ($left <= 0) {
+        return [['status' => 0, 'body' => '', 'type' => '', 'error' => "total timeout of {$timeout} s reached"], null];
+    }
+    $headers = array_merge(hv_request_headers($fetch), ['User-Agent: ' . hv_user_agent($fetch), "Host: {$host}{$port}"]);
+    $context = stream_context_create([
+        'http' => ['method' => 'GET', 'header' => implode("\r\n", $headers), 'timeout' => $left, 'ignore_errors' => true, 'follow_location' => 0],
+        'ssl' => ['peer_name' => trim($host, '[]')],
+    ]);
+    $handle = @fopen($pinned, 'rb', false, $context);
+    if ($handle === false) {
+        return [['status' => 0, 'body' => '', 'type' => '', 'error' => microtime(true) >= $deadline - 0.1 ? "total timeout of {$timeout} s reached" : 'request failed'], null];
+    }
+    $code = 0;
+    $type = '';
+    $location = null;
+    foreach ((array) (stream_get_meta_data($handle)['wrapper_data'] ?? []) as $line) {
+        if (preg_match('#^HTTP/\S+\s+(\d+)#', (string) $line, $m) === 1) {
+            $code = (int) $m[1];
+        } elseif (stripos((string) $line, 'content-type:') === 0) {
+            $type = trim(substr((string) $line, 13));
+        } elseif (stripos((string) $line, 'location:') === 0) {
+            $location = trim(substr((string) $line, 9));
+        }
+    }
+    $body = '';
+    $error = null;
+    while (!feof($handle)) {
+        $left = $deadline - microtime(true);
+        if ($left <= 0) {
+            $error = "total timeout of {$timeout} s reached";
+            break;
+        }
+        stream_set_timeout($handle, (int) floor($left), (int) (($left - floor($left)) * 1000000));
+        $chunk = @fread($handle, 65536);
+        if ((bool) (stream_get_meta_data($handle)['timed_out'] ?? false) || microtime(true) >= $deadline) {
+            $error = "total timeout of {$timeout} s reached";
+            break;
+        }
+        if ($chunk === false) {
+            $error = 'request failed';
+            break;
+        }
+        $body .= $chunk;
+        if (strlen($body) > $max) {
+            fclose($handle);
+
+            return [hv_refused_answer('larger than ' . hv_mb($max) . ' MB'), null];
+        }
+    }
+    fclose($handle);
+    if ($error !== null) {
+        return [['status' => 0, 'body' => '', 'type' => '', 'error' => $error], null];
+    }
+
+    return [['status' => $code, 'body' => $body, 'type' => $type, 'error' => null], $location];
 }
 
 function hv_scheme_allowed(string $url): bool
@@ -397,16 +626,242 @@ function hv_scheme_allowed(string $url): bool
 }
 
 /**
+ * Why a URL is not fetched because of its scheme or the address of its host, or null. $addresses gets
+ * the checked addresses; the request connects to the first one, so a second DNS answer cannot change it.
+ *
+ * @param list<string>|null $addresses
+ */
+function hv_address_refusal(string $url, ?array &$addresses = null): ?string
+{
+    $addresses = [];
+    if (!hv_scheme_allowed($url)) {
+        return 'only http and https are fetched';
+    }
+    $host = strtolower(trim((string) parse_url($url, PHP_URL_HOST), '[]'));
+    if ($host === '') {
+        return 'no host in the URL';
+    }
+    $resolved = hv_resolve($host);
+    if ($resolved === []) {
+        return "the host {$host} does not resolve";
+    }
+    $allowLoopback = getenv('AIDEV_HOOK_TEST') === '1' && getenv(HV_LOOPBACK_ENV) === '1';
+    foreach ($resolved as $ip) {
+        $kind = hv_address_kind($ip);
+        if ($kind !== null && !($kind === 'loopback' && $allowLoopback)) {
+            return "the host {$host} resolves to {$ip}, a {$kind} address";
+        }
+    }
+    $addresses = $resolved;
+
+    return null;
+}
+
+/** @return list<string> the IPv4 and IPv6 addresses of a host (an IP literal is its own address) */
+function hv_resolve(string $host): array
+{
+    if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+        return [$host];
+    }
+    $v4 = @gethostbynamel($host) ?: [];
+    foreach ($v4 as $ip) {
+        if (hv_address_kind($ip) !== null) {
+            return $v4;
+        }
+    }
+    $v6 = [];
+    foreach (@dns_get_record($host, DNS_AAAA) ?: [] as $record) {
+        if (isset($record['ipv6']) && is_string($record['ipv6'])) {
+            $v6[] = $record['ipv6'];
+        }
+    }
+
+    return array_values(array_unique(array_merge($v4, $v6)));
+}
+
+/** The kind of a non-public address (loopback, private, link-local, reserved), or null for a public one. */
+function hv_address_kind(string $ip): ?string
+{
+    $bin = @inet_pton($ip);
+    if ($bin === false) {
+        return 'reserved';
+    }
+    if (strlen($bin) === 16) {
+        if ($bin === inet_pton('::1')) {
+            return 'loopback';
+        }
+        // An IPv4 address inside IPv6 (mapped, NAT64, 6to4) counts as that IPv4 address.
+        foreach (['::ffff:0:0' => [96, 12], '64:ff9b::' => [96, 12], '2002::' => [16, 2]] as $net => [$bits, $at]) {
+            if (hv_in_net($bin, $net, $bits)) {
+                return hv_address_kind((string) inet_ntop(substr($bin, $at, 4)));
+            }
+        }
+        $nets = ['fe80::' => [10, 'link-local'], 'fc00::' => [7, 'private'], 'fec0::' => [10, 'private'], '::' => [96, 'reserved'], 'ff00::' => [8, 'reserved'], '2001:db8::' => [32, 'reserved'], '100::' => [64, 'reserved']];
+    } else {
+        $nets = ['127.0.0.0' => [8, 'loopback'], '10.0.0.0' => [8, 'private'], '172.16.0.0' => [12, 'private'], '192.168.0.0' => [16, 'private'], '100.64.0.0' => [10, 'private'], '169.254.0.0' => [16, 'link-local'], '0.0.0.0' => [8, 'reserved'], '192.0.0.0' => [24, 'reserved'], '192.0.2.0' => [24, 'reserved'], '198.18.0.0' => [15, 'reserved'], '198.51.100.0' => [24, 'reserved'], '203.0.113.0' => [24, 'reserved'], '224.0.0.0' => [3, 'reserved']];
+    }
+    foreach ($nets as $net => [$bits, $kind]) {
+        if (hv_in_net($bin, $net, $bits)) {
+            return $kind;
+        }
+    }
+
+    return null;
+}
+
+/** Whether the packed address $bin is inside $net/$bits. */
+function hv_in_net(string $bin, string $net, int $bits): bool
+{
+    $netBin = (string) inet_pton($net);
+    if (strlen($netBin) !== strlen($bin)) {
+        return false;
+    }
+    $bytes = intdiv($bits, 8);
+    if (substr($bin, 0, $bytes) !== substr($netBin, 0, $bytes)) {
+        return false;
+    }
+    $rest = $bits % 8;
+    $mask = (0xFF << (8 - $rest)) & 0xFF;
+
+    return $rest === 0 || (ord($bin[$bytes]) & $mask) === (ord($netBin[$bytes]) & $mask);
+}
+
+// --- robots.txt ----------------------------------------------------------------------------------
+
+/**
+ * Why robots.txt of the URL's host refuses the URL, or null. robots.txt is read once for each host and
+ * kept in $state['robots']; fetch.ignore_robots true skips it.
+ */
+function hv_robots_refusal(string $url, array $fetch, array &$state): ?string
+{
+    if (($fetch['ignore_robots'] ?? false) === true) {
+        return null;
+    }
+    $parts = parse_url($url);
+    if (!is_array($parts) || !isset($parts['host'])) {
+        return null;
+    }
+    $origin = strtolower((string) ($parts['scheme'] ?? 'https')) . '://' . strtolower((string) $parts['host']) . (isset($parts['port']) ? ':' . $parts['port'] : '');
+    $path = ($parts['path'] ?? '') !== '' ? (string) $parts['path'] : '/';
+    if ($path === '/robots.txt') {
+        return null;
+    }
+    $path .= isset($parts['query']) ? '?' . $parts['query'] : '';
+    if (hv_fixture() === null && hv_address_refusal($url) !== null) {
+        // The fetch refuses this URL for its address, with that reason; robots.txt is not read.
+        return null;
+    }
+    if (!isset($state['robots'][$origin])) {
+        $robotsUrl = $origin . '/robots.txt';
+        $robotsFetch = ['max_bytes' => HV_ROBOTS_MAX_BYTES] + $fetch;
+        $answer = (hv_fixture() !== null ? hv_fetch_fixture([$robotsUrl]) : hv_fetch_network([$robotsUrl], $robotsFetch))[$robotsUrl];
+        $status = (int) $answer['status'];
+        hv_log($state, "ROBOTS {$status} {$robotsUrl}");
+        $state['robots'][$origin] = [
+            'status' => $status,
+            'readable' => $status >= 200 && $status < 500,
+            'rules' => $status >= 200 && $status < 300 ? hv_robots_rules((string) $answer['body'], hv_user_agent($fetch)) : [],
+        ];
+    }
+    $robots = $state['robots'][$origin];
+    if (!$robots['readable']) {
+        $state['robots_refused'] = ($state['robots_refused'] ?? 0) + 1;
+
+        return "{$origin}/robots.txt could not be read (status {$robots['status']}), so every path of the host is refused";
+    }
+    if (!hv_robots_allowed($robots['rules'], $path)) {
+        $state['robots_refused'] = ($state['robots_refused'] ?? 0) + 1;
+
+        return "disallowed by {$origin}/robots.txt";
+    }
+
+    return null;
+}
+
+/**
+ * The Allow and Disallow rules of robots.txt for the user agent: the groups whose User-agent line is the
+ * first word of the user agent (or the start of it, any case), else the groups for "*".
+ *
+ * @return list<array{0: bool, 1: string}> [allow, path pattern]
+ */
+function hv_robots_rules(string $body, string $agent): array
+{
+    $token = strtolower((string) preg_replace('#[/\s].*$#s', '', trim($agent)));
+    $groups = [];
+    $agentLine = false;
+    foreach (preg_split('/\r\n|\r|\n/', $body) ?: [] as $line) {
+        $line = trim((string) preg_replace('/#.*/', '', $line));
+        if (preg_match('/^([A-Za-z-]+)\s*:\s*(.*)$/', $line, $m) !== 1) {
+            continue;
+        }
+        $key = strtolower($m[1]);
+        $value = trim($m[2]);
+        if ($key === 'user-agent') {
+            if (!$agentLine) {
+                $groups[] = ['agents' => [], 'rules' => []];
+            }
+            $groups[count($groups) - 1]['agents'][] = strtolower($value);
+            $agentLine = true;
+            continue;
+        }
+        $agentLine = false;
+        if (($key === 'allow' || $key === 'disallow') && $groups !== [] && $value !== '') {
+            $groups[count($groups) - 1]['rules'][] = [$key === 'allow', $value];
+        }
+    }
+    $own = null;
+    $any = [];
+    foreach ($groups as $group) {
+        foreach ($group['agents'] as $name) {
+            if ($name === '*') {
+                $any = array_merge($any, $group['rules']);
+            } elseif ($name !== '' && $token !== '' && str_starts_with($token, $name)) {
+                $own = array_merge($own ?? [], $group['rules']);
+            }
+        }
+    }
+
+    return $own ?? $any;
+}
+
+/** @param list<array{0: bool, 1: string}> $rules  The longest matching pattern wins; on a tie Allow wins. */
+function hv_robots_allowed(array $rules, string $path): bool
+{
+    $best = -1;
+    $allowed = true;
+    foreach ($rules as [$allow, $pattern]) {
+        $anchored = str_ends_with($pattern, '$');
+        $regex = '#^' . str_replace('\*', '.*', preg_quote($anchored ? substr($pattern, 0, -1) : $pattern, '#')) . ($anchored ? '$' : '') . '#';
+        if (preg_match($regex, $path) !== 1 && preg_match($regex, rawurldecode($path)) !== 1) {
+            continue;
+        }
+        $length = strlen($pattern);
+        if ($length > $best || ($length === $best && $allow)) {
+            $best = $length;
+            $allowed = $allow;
+        }
+    }
+
+    return $allowed;
+}
+
+/**
  * Why a fetched body is not written, or null when it may be written. Product and editorial files must be a
- * raster image that getimagesizefromstring() reads; a brand file may also be an SVG without script or event
- * attributes, or a font (WOFF, WOFF2, TrueType, OpenType). Every file must be at most the size limit.
+ * raster image that getimagesizefromstring() reads, of at most HV_MAX_PIXELS (read from the header, so GD
+ * never decodes a larger one later); a brand file may also be an SVG that hv_svg_refusal() accepts, or a
+ * font (WOFF, WOFF2, TrueType, OpenType). Every file must be at most the size limit.
  */
 function hv_refuse_reason(string $body, int $maxBytes, bool $brand): ?string
 {
     if (strlen($body) > $maxBytes) {
-        return sprintf('larger than %s MB: %d bytes', rtrim(rtrim(number_format($maxBytes / 1048576, 3, '.', ''), '0'), '.'), strlen($body));
+        return sprintf('larger than %s MB: %d bytes', hv_mb($maxBytes), strlen($body));
     }
-    if (@getimagesizefromstring($body) !== false) {
+    $size = @getimagesizefromstring($body);
+    if ($size !== false) {
+        if ((int) $size[0] * (int) $size[1] > HV_MAX_PIXELS) {
+            return sprintf('%dx%d pixels, more than %d million', $size[0], $size[1], HV_MAX_PIXELS / 1000000);
+        }
+
         return null;
     }
     if (!$brand) {
@@ -416,14 +871,37 @@ function hv_refuse_reason(string $body, int $maxBytes, bool $brand): ?string
         return null;
     }
     if (preg_match('/^\s*(<\?xml[^>]*>\s*)?(<!--.*?-->\s*)*(<!DOCTYPE[^>]*>\s*)?<svg[\s>]/si', $body) === 1) {
-        if (preg_match('/<script|\son[a-z]+\s*=|javascript:|<foreignObject/i', $body) === 1) {
-            return 'an SVG with a script, an event attribute or embedded HTML';
-        }
-
-        return null;
+        return hv_svg_refusal($body);
     }
 
     return 'not an image, an SVG or a font';
+}
+
+/**
+ * Why an SVG is not written, or null. The check reads the SVG with its character references decoded
+ * (&#106; is j): no script element, event attribute, embedded HTML or script URL, and every href and
+ * xlink:href is a fragment link (#…) inside the file.
+ */
+function hv_svg_refusal(string $svg): ?string
+{
+    $decoded = html_entity_decode($svg, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    if (preg_match('/<script|<foreignObject|<iframe|<embed|<object|\son[a-z]+\s*=/i', $decoded) === 1) {
+        return 'an SVG with a script, an event attribute or embedded HTML';
+    }
+    // A browser drops tabs, line breaks and spaces inside a URL scheme.
+    if (preg_match('/(java|vb)script:|data:text\/html/i', (string) preg_replace('/[\x00-\x20]+/', '', $decoded)) === 1) {
+        return 'an SVG with a script URL';
+    }
+    if (preg_match_all('/[\s"\'](?:[a-z0-9_.-]+:)?href\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $decoded, $matches, PREG_SET_ORDER) > 0) {
+        foreach ($matches as $match) {
+            $value = trim(($match[1] ?? '') !== '' ? $match[1] : ($match[2] ?? ''));
+            if ($value !== '' && !str_starts_with($value, '#')) {
+                return 'an SVG with a link that is not a fragment (#…): ' . substr($value, 0, 80);
+            }
+        }
+    }
+
+    return null;
 }
 
 /** Record a failed fetch, unless hv_fetch() already recorded it as a refused URL. */
@@ -686,6 +1164,12 @@ function hv_load(string $root, bool $needAdapter): array|string
             return "harvest.json: {$key} is not a list";
         }
     }
+    if (isset($config['fetch']['ignore_robots']) && !is_bool($config['fetch']['ignore_robots'])) {
+        return 'harvest.json: fetch.ignore_robots is not true or false';
+    }
+    if (isset($config['fetch']['user_agent']) && !is_string($config['fetch']['user_agent'])) {
+        return 'harvest.json: fetch.user_agent is not a string';
+    }
     $adapter = [];
     if ($needAdapter) {
         if (!is_file("{$root}/source.php")) {
@@ -745,13 +1229,13 @@ function hv_mode_run(string $root, bool $exportOnly): int
 
     $adapter = $loaded['adapter'];
     $caps = $config['caps'] ?? [];
-    $fetch = ($config['fetch'] ?? []) + ['language' => (string) ($config['source']['language'] ?? 'en')];
-    $state = ['requests' => 0, 'budget' => max(1, (int) ($caps['request_budget'] ?? 500)), 'budget_hit' => false, 'log' => [], 'anomalies' => [], 'failed' => [], 'caps_hit' => []];
+    $maxFileMb = (float) ($config['fetch']['max_file_mb'] ?? HV_DEFAULT_MAX_FILE_MB);
+    $maxBytes = (int) round(($maxFileMb > 0 ? $maxFileMb : HV_DEFAULT_MAX_FILE_MB) * 1048576);
+    $fetch = ['max_bytes' => $maxBytes] + ($config['fetch'] ?? []) + ['language' => (string) ($config['source']['language'] ?? 'en')];
+    $state = ['requests' => 0, 'budget' => max(1, (int) ($caps['request_budget'] ?? 500)), 'budget_hit' => false, 'log' => [], 'anomalies' => [], 'failed' => [], 'caps_hit' => [], 'robots' => [], 'robots_refused' => 0];
     $heroes = (array) ($config['heroes'] ?? []);
     $heroUrls = (array) ($config['hero_urls'] ?? []);
     $maxPages = max(1, (int) ($caps['max_pages_per_listing'] ?? 3));
-    $maxFileMb = (float) ($config['fetch']['max_file_mb'] ?? HV_DEFAULT_MAX_FILE_MB);
-    $maxBytes = (int) round(($maxFileMb > 0 ? $maxFileMb : HV_DEFAULT_MAX_FILE_MB) * 1048576);
     hv_log($state, "run {$root} — base {$config['source']['base_url']}");
 
     // 1. Listings.
@@ -1061,6 +1545,12 @@ function hv_mode_run(string $root, bool $exportOnly): int
         'images' => ['fetched' => $fetched, 'cached' => $cached],
         'editorial' => ['stored' => $editorialStored, 'below_min_width' => $editorialSmall, 'min_width' => $minWidth],
         'brand' => count($brandRows),
+        'robots' => [
+            'ignored' => ($fetch['ignore_robots'] ?? false) === true,
+            'user_agent' => hv_user_agent($fetch),
+            'hosts' => array_map(static fn (array $r): int => $r['status'], $state['robots']),
+            'refused' => $state['robots_refused'],
+        ],
     ];
     hv_write($root, 'out/products.json', (string) json_encode($records, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
     hv_write($root, 'out/coverage.json', (string) json_encode($coverage, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
@@ -1073,7 +1563,7 @@ function hv_mode_run(string $root, bool $exportOnly): int
         'harvest: ' . count($masters) . ' master(s), ' . count($records) . ' record(s), ' . array_sum(array_map(static fn (array $r): int => count($r['sizes']), $records)) . " size row(s), images {$fetched} fetched + {$cached} cached — root {$root}",
         'heroes: ' . count($found) . ' of ' . count($heroIds) . ' found' . (count($found) < count($heroIds) ? ' (missing: ' . implode(', ', array_diff(array_map('strval', $heroIds), array_map('strval', $found))) . ')' : ''),
         "editorial: {$editorialStored} file(s) from " . count($editorialVisited) . " page(s), {$editorialSmall} below {$minWidth} px skipped; brand: " . count($brandRows) . ' file(s)',
-        "requests: {$state['requests']} of budget {$state['budget']}",
+        "requests: {$state['requests']} of budget {$state['budget']}; " . hv_robots_summary($coverage['robots']),
         ...$exportLines,
     ];
     if ($state['anomalies'] !== []) {
@@ -1120,6 +1610,19 @@ function hv_page_images(string $html, string $url): array
     }
 
     return array_values(array_unique($found));
+}
+
+/** The robots.txt choice of a run, as coverage.json records it. */
+function hv_robots_summary(mixed $robots): string
+{
+    if (!is_array($robots)) {
+        return 'robots.txt: not recorded';
+    }
+    if (($robots['ignored'] ?? false) === true) {
+        return 'robots.txt: ignored (harvest.json fetch.ignore_robots is true)';
+    }
+
+    return 'robots.txt: obeyed, read for ' . count((array) ($robots['hosts'] ?? [])) . ' host(s), ' . (int) ($robots['refused'] ?? 0) . ' URL(s) refused';
 }
 
 /**
@@ -1196,6 +1699,8 @@ function hv_export(string $root, array $config, array $records, array $coverage)
     $report[] = '- masters: ' . count(array_unique(array_column($productRows, 'master'))) . ', records: ' . count($productRows) . ', size rows: ' . count($sizeRows);
     $report[] = '- images: ' . (int) ($coverage['images']['fetched'] ?? 0) . ' fetched, ' . (int) ($coverage['images']['cached'] ?? 0) . ' cached; editorial: ' . (int) ($coverage['editorial']['stored'] ?? 0) . ' stored; brand: ' . (int) ($coverage['brand'] ?? 0);
     $report[] = '- requests: ' . (int) ($coverage['requests'] ?? 0);
+    $report[] = '- ' . hv_robots_summary($coverage['robots'] ?? null);
+    $report[] = '- user agent: ' . (string) ($coverage['robots']['user_agent'] ?? 'not recorded');
     $report[] = '- fetch asymmetry: ' . (string) ($coverage['fetch_asymmetry'] ?? '');
     $report[] = '';
     $report[] = '## Heroes';

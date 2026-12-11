@@ -15,7 +15,7 @@ The bar is **the real user flow**: act as the actor through the rendered UI (cli
 
 A **workaround** (hitting the endpoint directly via Mode 4/5, invoking a facade/console path, seeding state in the DB) tests a *layer below the UI*. It is legitimate and valuable — but it is **not** E2E, and a green workaround must never be reported as if the user flow works. Use a workaround only when true E2E is genuinely blocked, e.g.:
 - a client control is broken (dead button) but you still want to prove the server independently,
-- the harness can't supply what the UI path needs (e.g. it blocks reading the CSRF token — see `spryker-runtime` Mode 5),
+- the case needs a session that the UI login cannot give: log in with `runtime.php login` or ask the person. A step the harness blocks or the person denies is never reached another way (not with Mode 5, another tool or a copied request): mark the case BLOCKED,
 - the case is inherently below the UI (a console command, a queue worker, a Glue contract with no UI).
 
 When you fall back, **state which layer you actually exercised** and keep the UI-flow case itself honest (FAIL/BLOCKED if the UI couldn't be driven). Tag every result with its execution layer (see Step 4) so "server works" can never masquerade as "feature works". When a workaround passes but the real flow is broken or unverified, the case is **not** a clean PASS — record it as `PASS (server only)` / FAIL / BLOCKED as appropriate.
@@ -98,7 +98,7 @@ Each case names how it will be exercised. **The lightest mode that genuinely pro
 | Rendered UI, client JS, a real user flow, "does the button work" | **Chrome** (Mode 3) — log in as the actor, drive the UI |
 | Endpoint contract: status, response shape, fields (Glue, or a Zed/Yves URL) | **HTTP/API** (Mode 2) — curl with a real session/token |
 | Multi-step or CSRF-protected flow, repeated runs, fast iteration | **Browser-seeded curl** (Mode 4) — log in once, harvest cookie/CSRF, replay with curl |
-| CSRF/session endpoint where the harness blocks reading the token, or proving the server when a UI control is broken | **Page-context fetch** (Mode 5) — run the page's own `fetch`; proves the server, **not** the user flow |
+| Proving the server when a UI control is broken (never to get past a blocked or denied step) | **Page-context fetch** (Mode 5) — run the page's own `fetch`; proves the server, **not** the user flow |
 | Data created/changed, config applied, command behavior | **Console/CLI** (Mode 1) — `docker/sdk cli console …` |
 | Data actually persisted / published | **Storage checks** — DB (`mariadb`), Redis (`key_value_store`), Elasticsearch, queues — via Mode 1 |
 

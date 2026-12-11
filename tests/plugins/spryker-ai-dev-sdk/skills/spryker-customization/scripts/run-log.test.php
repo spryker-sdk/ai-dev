@@ -83,7 +83,7 @@ check('customization init without --title: exit 2, nothing created', $code === 2
 check('customization init: exit 0, folder, run.log, decisions.md', $code === 0 && str_contains($out, '(new)') && is_file($p . "/.ai-dev/{$c}/run.log") && is_file($p . "/.ai-dev/{$c}/decisions.md"));
 check('customization decisions.md starts with the title and status header', str_starts_with(decisions($p, $c), "title: Shoppers see a price badge on the product page\nstatus: in-progress\n"));
 check('customization decisions.md has the OPEN QUESTIONS / RISKS section', str_contains(decisions($p, $c), "\n## OPEN QUESTIONS / RISKS\n"));
-check('customization init writes no .ai-dev/.gitignore', !is_file($p . '/.ai-dev/.gitignore'));
+check('customization init writes .ai-dev/.gitignore `*`, not the project .gitignore', file_get_contents($p . '/.ai-dev/.gitignore') === "*\n" && !is_file($p . '/.gitignore'));
 file_put_contents($p . "/.ai-dev/{$c}/run.log", "[2026-01-01 00:00:00] STEP 0 — setup decisions | END quality bar = PoC\n");
 [$code, $out] = rl($p, ['init', $c]);
 check('init again: exit 0, keeps the files, reports the state', $code === 0 && str_contains($out, '(exists)') && str_contains($out, 'nothing — every file exists') && str_contains($out, '1 line(s), status: in-progress') && count(logLines($p, $c)) === 1);
@@ -183,7 +183,7 @@ check('decision in a file with section headings and no header: above OPEN QUESTI
 [$code, $out] = rl($q, ['status', $c, 'partly: AC 3 open']);
 check('status in a file without the header: the line is added at the top', $code === 0 && str_starts_with(decisions($q, $c), "status: partly: AC 3 open\n# Decisions") && str_contains($out, 'header line added'));
 [$code, $out] = rl($q, ['init', $c, '--title', 'unused']);
-check('init on a hand-written folder keeps both files', $code === 0 && str_contains($out, 'nothing — every file exists') && count(logLines($q, $c)) === 18);
+check('init on a hand-written folder keeps both files, adds .ai-dev/.gitignore', $code === 0 && str_contains($out, 'created: .ai-dev/.gitignore') && count(logLines($q, $c)) === 18);
 
 // --- bugfix ---
 $r = project('bugfix');
@@ -415,6 +415,18 @@ check('an unknown option is not echoed with its value', !str_contains($out, 'Hun
 [, $out] = rl($sec, ['note', $sr, 'mkdir -p src/Pyz']);
 check('mkdir -p is no password', str_contains(implode("\n", logLines($sec, $sr)), 'mkdir -p src/Pyz'));
 check('a URL password with `@`: the host stays', rl_clean('https://deploy:p@ss@git.example.com/shop.git')[0] === 'https://***@git.example.com/shop.git');
+// the redaction table (also run against dc_redact() of ai-debug-cleanup.php)
+foreach (require FIXTURES . '/../redaction-cases.php' as $case => [$input, $hidden, $kept]) {
+    [$clean, $redacted] = rl_clean($input);
+    $ok = ($hidden === []) === ($redacted === 0);
+    foreach ($hidden as $value) {
+        $ok = $ok && !str_contains($clean, $value);
+    }
+    foreach ($kept as $value) {
+        $ok = $ok && str_contains($clean, $value);
+    }
+    check("rl_clean: {$case}" . ($ok ? '' : " → {$clean}"), $ok);
+}
 
 // a symlinked .ai-dev outside the project
 $sym = project('d-sym');

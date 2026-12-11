@@ -128,6 +128,18 @@ check('the fallback write is found when the path is on the line after file_put_c
 check('a tag on the line after getLogger() still marks the logger call as debug (new untracked file)', in_array('src/Pyz/Zed/Baz/Business/BazReader.php:5 logger-trait', hits($out), true));
 check('a committed LoggerTrait is not a hit', !str_contains($out, 'BarImporter.php:5') && !str_contains($out, 'BarImporter.php:9'));
 check('a token value in a hit line is printed as ***', str_contains($out, 'token=***') && !str_contains($out, 'abcd1234secret'));
+// the redaction table of rl_clean() in run-log.php: dc_redact() hides the same values
+foreach (require __DIR__ . '/../../spryker-customization/scripts/fixtures/redaction-cases.php' as $case => [$input, $hidden, $kept]) {
+    $clean = dc_redact($input);
+    $ok = true;
+    foreach ($hidden as $value) {
+        $ok = $ok && !str_contains($clean, $value);
+    }
+    foreach ($kept as $value) {
+        $ok = $ok && str_contains($clean, $value);
+    }
+    check("dc_redact: {$case}" . ($ok ? '' : " → {$clean}"), $ok);
+}
 $detail = (string) file_get_contents($q . '/.ai-dev/ai-debug-cleanup.md');
 check('the detail file lists every hit, no secret', substr_count($detail, "\n| `") === 9 && !str_contains($detail, 'abcd1234secret'));
 check('read-only: no project file changed', snapshot($q) === $before);

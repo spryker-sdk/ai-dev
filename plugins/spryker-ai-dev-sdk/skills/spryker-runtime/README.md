@@ -42,12 +42,11 @@ flowchart TD
 
     M4 --> HARVEST["Read the real request:<br/>method+URL, Cookie, _token,<br/>Content-Type, custom headers"]
     HARVEST --> BLOCKED{"Harness returns<br/>BLOCKED for<br/>cookie/token?"}
-    BLOCKED -- "yes" --> M5["Mode 5 — Page-context fetch<br/>run the page's own fetch<br/>proves the SERVER, not the user flow"]
+    BLOCKED -- "yes" --> STOP(["Stop: never reached another way<br/>runtime.php login, or ask the user"])
     BLOCKED -- "no" --> REPLAY["Replay + iterate with curl"]
     REPLAY --> R403{"302 to login<br/>or 403/CSRF?"}
     R403 -- "yes · re-harvest" --> HARVEST
     R403 -- "no" --> EV
-    M5 --> EV
     M1 --> EV
     M2 --> EV
 
@@ -60,9 +59,9 @@ flowchart TD
     classDef step fill:#1f6feb,stroke:#0b3d91,color:#fff;
     classDef decision fill:#f0ad4e,stroke:#8a6d3b,color:#000;
     classDef terminal fill:#2ea043,stroke:#176f2c,color:#fff;
-    class H,M1,M2,M3,M4,M5,L,DB,ACT,EV,HARVEST,REPLAY,TS,RELOAD step;
+    class H,M1,M2,M3,M4,L,DB,ACT,EV,HARVEST,REPLAY,TS,RELOAD step;
     class Q,LOGIN,LOGIN2,BLOCKED,R403,OK decision;
-    class A,ASK,REP terminal;
+    class A,ASK,REP,STOP terminal;
 ```
 
 ## The five modes
@@ -83,9 +82,9 @@ flowchart TD
 |---|---|
 | `runtime.php env [--deploy-file <file>] [--app <application>] [--region <region or store>]` | One line per application endpoint of the deploy file (`deploy.dev.yml` by default): application, store or region, URL with scheme (`docker.ssl.enabled`) and port, session cookie name (the host with `.` → `-`), container (`<namespace>_<application key>_1`); then the services with their containers and endpoints. No credentials of the deploy file. |
 | `runtime.php accounts [--role <role>] [--user <text>] [--limit N]` | The seeded accounts: Back Office users and agents from `src/<Ns>/Zed/User/UserConfig.php` (else the vendor `UserConfig.php`), merchant users and customers from `data/import/**` (`data/import/common` first). One line per user name under one header line per file, with the line and where its password is; at most 200 lines per role. Never a password. |
-| `runtime.php login <app> <user> [--region …] [--host …] [--path …] [--insecure]` | Logs in to a host the deploy file names: a session for `yves`, `agent`, `backoffice`, `merchant-portal` (cookie jar), a token for `glue` (`/access-tokens`), `glue-storefront`, `glue-backend` (`/token`). The login POST does not follow a redirect; the script follows it by hand as GET, only to a host and port of the deploy file, and checks the final URL before it prints "logged in". Password from `SPRYKER_RUNTIME_PASSWORD`, else from the project's files (a hashed one is matched against the plain passwords in the project's files and E2E fixtures). Writes `.ai-dev/runtime/sessions/` (ignored by git) and prints one line, never a secret. |
+| `runtime.php login <app> <user> [--region …] [--host …] [--path …] [--insecure] [--allow-remote]` | Logs in to a host the deploy file names, a local one (`localhost`, `127.0.0.1`, `::1`, `*.local`, `*.localhost`, `*.test`) unless `--allow-remote` is given; `fetch` and `smoke` follow the same rule: a session for `yves`, `agent`, `backoffice`, `merchant-portal` (cookie jar), a token for `glue` (`/access-tokens`), `glue-storefront`, `glue-backend` (`/token`). The login POST does not follow a redirect; the script follows it by hand as GET, only to a host and port of the deploy file, and checks the final URL before it prints "logged in". Password from `SPRYKER_RUNTIME_PASSWORD`, else from the project's files (a hashed one is matched against the plain passwords in the project's files and E2E fixtures). Writes `.ai-dev/runtime/sessions/` (ignored by git) and prints one line, never a secret. A file under `.ai-dev/runtime/` is never written through a symlink or outside the project root. |
 
-`scripts/deploy-file.php` reads the deploy file: with the project's `symfony/yaml` in a child PHP process, so a project autoloader that stops (the Composer platform check) or fails (a `vendor/` in the middle of an update) does not stop the script; when the child gives no result, with a YAML subset that stops with an error on anchors, aliases, merge keys and flow collections.
+`scripts/deploy-file.php` reads the deploy file: with the project's `symfony/yaml` in a child PHP process without `SPRYKER_RUNTIME_PASSWORD` in its environment, so a project autoloader that stops (the Composer platform check) or fails (a `vendor/` in the middle of an update) does not stop the script; when the child gives no result, with a YAML subset that stops with an error on anchors, aliases, merge keys and flow collections.
 
 `runtime.php --help` prints the output, the flags and the exit codes of each call.
 
@@ -114,7 +113,8 @@ guessing. Passwords are hashed and cannot be read back.
 - **Hosts are resolved, never hard-coded.** `runtime.php env` reads them from
   `groups.<group>.applications.<app>.endpoints` of the active deploy file, with the scheme, the port,
   the cookie name and the container. A user-named target — a cloud or staging URL — always wins over
-  the local default.
+  the local default. `login`, `fetch` and `smoke` send requests to a host that is not local only with
+  `--allow-remote`.
 - **No secret on the output.** The accounts call names where a password is; the login call puts the
   session or token in a file under `.ai-dev/runtime/` and prints its path.
 - **Pick the lightest mode that answers the question.** Chrome only when rendered UI or a real

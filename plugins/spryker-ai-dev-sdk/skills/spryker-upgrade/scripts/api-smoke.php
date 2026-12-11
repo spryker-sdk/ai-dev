@@ -18,7 +18,7 @@
  * Usage:
  *   php $UP/api-smoke.php [--app glue,glue-backend] [--user <app>=<user>]... [--spec <app>=<file>]...
  *                         [--deploy-file deploy.dev.yml] [--region <region or store>] [--max 300]
- *                         [--timeout 30] [--insecure] [--baseline [--force]] [--limit N] [--category <name>]
+ *                         [--timeout 30] [--insecure] [--allow-remote] [--baseline [--force]] [--limit N] [--category <name>]
  *
  *   --app       the Glue applications to call (default: each of glue, glue-storefront, glue-backend
  *               that the deploy file names)
@@ -72,7 +72,8 @@ const AS_ACTIONS = [
 const AS_HELP = <<<'HELP'
 Usage: php api-smoke.php [--app glue,glue-backend] [--user <app>=<user>]... [--spec <app>=<file>]...
                          [--deploy-file deploy.dev.yml] [--region <region or store>] [--max 300]
-                         [--timeout 30] [--insecure] [--baseline [--force]] [--limit N] [--category <name>]
+                         [--timeout 30] [--insecure] [--allow-remote] [--baseline [--force]] [--limit N] [--category <name>]
+Only local hosts (localhost, 127.0.0.1, ::1, *.local, *.localhost, *.test); others with --allow-remote.
 Calls every GET route of the Glue applications without credentials and, with --user, with a token.
 --baseline writes api-smoke-baseline.json; a run without it compares with that file.
 No Glue application in the deploy file, or no OpenAPI document: --baseline records "not applicable"
@@ -473,7 +474,8 @@ function as_main(array $argv): int
         $options[$name] = $values;
     }
     $insecure = in_array('--insecure', $argv, true);
-    $unknown = array_values(array_filter(array_slice($argv, 1), static fn (string $a): bool => $a !== '--insecure'));
+    $allowRemote = in_array('--allow-remote', $argv, true);
+    $unknown = array_values(array_filter(array_slice($argv, 1), static fn (string $a): bool => !in_array($a, ['--insecure', '--allow-remote'], true)));
     if ($unknown !== []) {
         fwrite(STDERR, 'Unknown argument: ' . $unknown[0] . "\n" . AS_HELP);
 
@@ -523,6 +525,12 @@ function as_main(array $argv): int
     $deploy = df_load($root, $deployFile);
     if (!is_array($deploy)) {
         fwrite(STDERR, ($deploy ?? "No deploy file {$deployFile} in the project root: name the active one with --deploy-file") . ".\n");
+
+        return 2;
+    }
+    $remote = df_remote_hosts($deploy);
+    if ($remote !== [] && !$allowRemote) {
+        fwrite(STDERR, sprintf("%s names hosts that are not local (%s): no request sent. Add --allow-remote only when the person names that environment.\n", $deployFile, implode(', ', $remote)));
 
         return 2;
     }
@@ -630,7 +638,7 @@ function as_main(array $argv): int
         $user = isset($users[$app]) ? end($users[$app]) : null;
         if ($user !== null) {
             ob_start();
-            $loginExit = sr_login($root, $deploy, $deployFile, AS_APPS[$app]['login'], $user, $region, null, null, $insecure);
+            $loginExit = sr_login($root, $deploy, $deployFile, AS_APPS[$app]['login'], $user, $region, null, null, $insecure, $allowRemote);
             $loginOutput = (string)ob_get_clean();
             $tokenFile = $loginExit === 0 ? sr_session_file($root, AS_APPS[$app]['login'], $user, 'token') : '';
             $token = $tokenFile !== '' && is_file($tokenFile) ? trim((string)file_get_contents($tokenFile)) : '';

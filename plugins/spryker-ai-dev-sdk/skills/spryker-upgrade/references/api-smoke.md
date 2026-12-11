@@ -77,7 +77,9 @@ before the upgrade.
   The report names each skipped call with the reason (`results[].skipped`).
 - **Hosts.** The base URL of each application is its endpoint in the deploy file (`--deploy-file`,
   default `deploy.dev.yml`; `--region` selects the region or store). Each URL is checked against the
-  hosts of the deploy file. Redirects are not followed.
+  hosts of the deploy file. Redirects are not followed. A deploy file with a host that is not local
+  (localhost, 127.0.0.1, ::1, `*.local`, `*.localhost`, `*.test`) is refused with exit 2 before any
+  request; add `--allow-remote` only when the person names that environment.
 - **Limits.** `--max` (default 300) stops the calls; a NOTE says so. `--timeout` (default 30) is per call.
   `--insecure` accepts the local self-signed certificate only.
 

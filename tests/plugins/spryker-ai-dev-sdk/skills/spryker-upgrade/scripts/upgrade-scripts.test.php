@@ -852,7 +852,7 @@ write_file($counts . '/data/import/common/a.yml', "data_entities: []\n");
 $brokerDir = $counts . '/broker';
 mkdir($brokerDir . '/api', 0777, true);
 write_file($brokerDir . '/api/queues', '[{"name":"publish.page","messages":0},{"name":"event","messages":0}]');
-write_file($brokerDir . '/router.php', "<?php\nfile_put_contents(__DIR__ . '/auth.txt', getallheaders()['Authorization'] ?? 'none');\nheader('Content-Type: application/json');\nreadfile(__DIR__ . '/api/queues');\n");
+write_file($brokerDir . '/router.php', "<?php\nfile_put_contents(__DIR__ . '/auth.txt', getallheaders()['Authorization'] ?? 'none');\nif (str_starts_with(\$_SERVER['REQUEST_URI'], '/redirect/')) {\n    header('Location: /api/queues', true, 302);\n    exit;\n}\nheader('Content-Type: application/json');\nreadfile(__DIR__ . '/api/queues');\n");
 $portProbe = stream_socket_server('tcp://127.0.0.1:0');
 $brokerPort = (int)substr((string)strrchr((string)stream_socket_get_name($portProbe, false), ':'), 1);
 fclose($portProbe);
@@ -934,6 +934,8 @@ $runCounts(['--snapshot', 'otherhost', '--dsn', 'sqlite:' . $sqliteFile], $broke
 check('counts CLI: --broker-url to another host gets no Authorization header', is_file($brokerDir . '/auth.txt') && file_get_contents($brokerDir . '/auth.txt') === 'none');
 $runCounts(['--snapshot', 'envhost', '--dsn', 'sqlite:' . $sqliteFile], $brokerEnv + ['SPRYKER_BROKER_API_HOST' => '127.0.0.1', 'SPRYKER_BROKER_API_PORT' => (string)$brokerPort]);
 check('counts CLI: the env broker host gets the env credentials', file_get_contents($brokerDir . '/auth.txt') === 'Basic ' . base64_encode('spryker:secret'));
+[$snapRedirect, $snapRedirectOut] = $runCounts(['--snapshot', 'redirect', '--dsn', 'sqlite:' . $sqliteFile, '--broker-url', $brokerUrl . '/redirect']);
+check('counts CLI: a broker redirect is not followed -> exit 2 naming the host, no snapshot', $snapRedirect === 2 && str_contains($snapRedirectOut, 'redirect') && str_contains($snapRedirectOut, '127.0.0.1') && !is_file($countsState . '/storage-search-counts-redirect.json'));
 write_file($brokerDir . '/api/queues', '[{"name":"publish.page","messages":3}]');
 [$snapBusy, $snapBusyOut] = $runCounts(['--snapshot', 'busy', '--dsn', 'sqlite:' . $sqliteFile]);
 check('counts CLI: a queue with messages -> exit 1, no snapshot written', $snapBusy === 1 && str_contains($snapBusyOut, 'REFUSED') && !is_file($countsState . '/storage-search-counts-busy.json'));
@@ -1299,6 +1301,9 @@ check('run-tools: an environment or sniffer that differs from the pin -> exit 2'
 check('run-tools: no pinned invocation -> exit 2; --pin-dir reads the baseline pin', $rtNoPin === 2 && str_contains($rtNoPinOut, 'No pinned invocation') && $rtPinDir === 0 && is_file($tmp . '/runner-after/phpstan-after.txt'));
 [$rtBadTool] = run_script('run-tools.php', ['baseline', 'psalm'], $runner, $runnerState, $stubEnv);
 check('run-tools: unknown tool -> exit 2', $rtBadTool === 2);
+$phpstanBaselineLog = (string)file_get_contents($runnerState . '/phpstan-baseline-run.txt');
+[$rtBaselineDash, $rtBaselineDashOut] = run_script('run-tools.php', ['baseline-run', 'phpstan'], $runner, $runnerState, $stubEnv);
+check('run-tools: a run name that starts with baseline- -> exit 2, the baseline log is kept', $rtBaselineDash === 2 && str_contains($rtBaselineDashOut, 'baseline-') && (string)file_get_contents($runnerState . '/phpstan-baseline-run.txt') === $phpstanBaselineLog && !is_file($runnerState . '/tool-runs-baseline-run.json'));
 rename($runner . '/docker/sdk', $runner . '/docker/sdk.off');
 [$rtNoSdk, $rtNoSdkOut] = run_script('run-tools.php', ['detect', 'phpstan'], $runner, $runnerState, $stubEnv);
 rename($runner . '/docker/sdk.off', $runner . '/docker/sdk');

@@ -95,6 +95,10 @@ check('products: stock per warehouse per concrete; zero stock is not in stock', 
 check('products: a SKU with no URL and no price is named as missing', count(df2_products($pdo, ['200_1'], 'DE', 'EUR', 'en_US')['missing']) === 2 && df2_products($pdo, ['nope'], 'DE', 'EUR', 'en_US')['missing'] === ['nope: no such SKU']);
 [$code, $out] = facts($dir, array_merge(['products', '--sku', '100_1,100_2', '--store', 'DE', '--currency', 'EUR'], $dsn));
 check('products CLI: every fact found -> exit 0, one line per concrete, OUT OF STOCK marked', $code === 0 && str_contains($out, '100_1  /en/shirt-100  25.00 EUR  stock Warehouse1: 10') && str_contains($out, 'OUT OF STOCK') && is_file($dir . '/.ai-dev/demo-facts/products.json'));
+check('a result file: .ai-dev/.gitignore `*` is written; the project .gitignore is not', (string) @file_get_contents($dir . '/.ai-dev/.gitignore') === "*\n" && !is_file($dir . '/.gitignore'));
+file_put_contents($dir . '/.ai-dev/.gitignore', "*\n!keep\n");
+facts($dir, array_merge(['products', '--sku', '100_1', '--store', 'DE', '--currency', 'EUR'], $dsn));
+check('an existing .ai-dev/.gitignore is kept', file_get_contents($dir . '/.ai-dev/.gitignore') === "*\n!keep\n");
 [$code, $out] = facts($dir, array_merge(['products', '--sku', '200_1', '--store', 'DE', '--currency', 'EUR'], $dsn));
 check('products CLI: no URL, no price -> exit 1', $code === 1 && str_contains($out, 'NO URL') && str_contains($out, 'NO PRICE') && str_contains($out, 'MISSING'));
 

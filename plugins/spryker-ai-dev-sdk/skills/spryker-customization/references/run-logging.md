@@ -36,7 +36,7 @@ shell expands no `$` and no backtick. Write a `'` inside as `'\''` (for example 
 Each call and the line it appends:
 
 ```
-php <RUN-LOG> init <run> --title '<title>'         # end of Step 0: the folder, run.log, decisions.md
+php <RUN-LOG> init <run> --title '<title>'         # end of Step 0: the folder, run.log, decisions.md, .ai-dev/.gitignore
 php <RUN-LOG> step <run> 4 edit start              # [2026-08-10 14:02:11] STEP 4 — edit | START
 php <RUN-LOG> step <run> 4 edit end '<outcome>'    # [2026-08-10 14:31:47] STEP 4 — edit | END <outcome>
 php <RUN-LOG> step <run> 4 T3 start                # one boundary per task of the Short implementation plan

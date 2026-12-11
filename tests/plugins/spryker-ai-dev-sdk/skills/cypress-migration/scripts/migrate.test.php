@@ -58,12 +58,13 @@ function source(string $case): string
 }
 
 /** @return array{0: int, 1: string} */
-function run(string $project, array $args, array $git = []): array
+function run(string $project, array $args, array $git = [], bool $testMode = true): array
 {
     $file = dirname($project) . '/git-probes.json';
-    $git += ['status' => ['out' => "!! tests/cypress-tests/\n"], 'check-ignore' => ['exit' => 1, 'out' => '']];
+    $git += ['status' => ['out' => "!! tests/cypress-tests/\n"], 'check-ignore' => ['exit' => 1, 'out' => ''], 'ls-files' => ['out' => ''], 'ls-files-ignored' => ['out' => '']];
     file_put_contents($file, json_encode($git));
-    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/migrate.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, ['PATH' => (string) getenv('PATH'), 'SPRYKER_CYPRESS_MIGRATION_PROBES' => $file]);
+    $env = ['PATH' => (string) getenv('PATH'), 'SPRYKER_CYPRESS_MIGRATION_PROBES' => $file] + ($testMode ? ['AIDEV_HOOK_TEST' => '1'] : []);
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/migrate.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
     fclose($pipes[2]);
@@ -86,7 +87,7 @@ check('no composer, npm or npx process in the script', preg_match("/proc_open\\(
 preg_match_all("/cm_git\\('([a-z-]+)', (?:array_merge\\()?\\['([a-z-]+)'/", $source, $calls, PREG_SET_ORDER);
 $gitCommands = array_values(array_unique(array_map(static fn (array $c): string => $c[2], $calls)));
 sort($gitCommands);
-check('git calls: status, check-ignore and the explicit clone only', $gitCommands === ['check-ignore', 'clone', 'status']);
+check('git calls: status, check-ignore, ls-files and the explicit clone only', $gitCommands === ['check-ignore', 'clone', 'ls-files', 'status']);
 
 // --- usage ---
 $p = project('usage');
@@ -106,7 +107,9 @@ check('scope finds both packages in require-dev, exit 1', $exit === 1 && str_con
 check('scope: no vendor/ means pre-boot, the lock lists them', str_contains($out, 'no vendor/ (pre-boot') && str_contains($out, 'composer.lock lists them'));
 mkdir($p . '/tests/cypress-tests', 0777, true);
 [$exit, $out] = run($p, ['scope']);
-check('an ignored installer dir is a stale artifact, safe to delete', str_contains($out, 'tests/cypress-tests/ untracked and ignored — a stale build artifact, safe to delete'));
+check('an ignored installer dir is a stale artifact: remove-dir lists it, the developer decides', str_contains($out, 'tests/cypress-tests/ untracked and ignored — a stale build artifact: php migrate.php remove-dir --path tests/cypress-tests lists its files; ask the developer before --confirmed'));
+[$exit, $out] = run($p, ['scope'], [], false);
+check('without AIDEV_HOOK_TEST=1 the probe file is ignored: real git runs', str_contains($out, 'tests/cypress-tests/ git state not read'));
 [$exit, $out] = run($p, ['scope'], ['status' => ['out' => '']]);
 check('a tracked installer dir: investigate', str_contains($out, 'tests/cypress-tests/ tracked — investigate'));
 check('residue: the robot config file and the banner, the kept jobs not', str_contains((string) file_get_contents($p . '/.ai-dev/cypress-migration/scope.md'), 'residue: config/install/docker.robot.ci.acceptance.yml') && str_contains((string) file_get_contents($p . '/.ai-dev/cypress-migration/scope.md'), 'REMOVE FOR PROJECT') && !str_contains((string) file_get_contents($p . '/.ai-dev/cypress-migration/scope.md'), 'cypress-quality-gate'));
@@ -151,6 +154,32 @@ file_put_contents($p . '/composer.json', str_replace('"spryker/kernel": "^3.80.0
 $before = (string) file_get_contents($p . '/composer.json');
 [$exit, $out] = run($p, ['composer', '--write']);
 check("composer.json in another format: refused, the changes listed", $exit === 1 && file_get_contents($p . '/composer.json') === $before && str_contains($out, "not in Composer's own format") && str_contains($out, 'remove repositories[1]'));
+
+// --- remove-dir ---
+$p = project('remove-dir');
+$left = $p . '/tests/cypress-tests';
+mkdir($left . '/node_modules/x', 0777, true);
+file_put_contents($left . '/package.json', "{}\n");
+file_put_contents($left . '/node_modules/x/index.js', "\n");
+@mkdir(dirname($p) . '/outside-target', 0777, true);
+file_put_contents(dirname($p) . '/outside-target/keep.txt', "keep\n");
+symlink(dirname($p) . '/outside-target', $left . '/linked');
+$ignoredProbe = ['ls-files-ignored' => ['out' => "tests/cypress-tests/node_modules/x/index.js\0"]];
+[$exit, $out] = run($p, ['remove-dir', '--path', 'tests/cypress-tests'], $ignoredProbe);
+check('remove-dir without --confirmed: lists the files with their git state, deletes nothing, exit 1', $exit === 1 && str_contains($out, 'tests/cypress-tests/ holds 3 file(s), none tracked: 2 untracked, 1 ignored — nothing deleted') && str_contains($out, 'ignored: tests/cypress-tests/node_modules/x/index.js') && str_contains($out, 'untracked: tests/cypress-tests/package.json') && is_file($left . '/package.json'));
+check('remove-dir asks for the developer\'s yes before --confirmed', str_contains($out, 'show the list to the developer and ask; after a yes: php migrate.php remove-dir --path tests/cypress-tests --confirmed'));
+[$exit, $out] = run($p, ['remove-dir', '--path', 'tests/cypress-tests', '--confirmed'], ['ls-files' => ['out' => "tests/cypress-tests/package.json\0"]]);
+check('a folder with a tracked file is refused, even with --confirmed', $exit === 1 && str_contains($out, 'tracked file(s)') && is_file($left . '/package.json'));
+[$exit, $out] = run($p, ['remove-dir', '--path', 'tests/cypress-tests', '--confirmed'], ['ls-files' => ['exit' => 128, 'out' => 'fatal: not a git repository']]);
+check('git state not read: nothing deleted', $exit === 1 && str_contains($out, 'git state not read') && is_file($left . '/package.json'));
+[$exit] = run($p, ['remove-dir', '--path', '../outside-target', '--confirmed']);
+check('--path outside the project: exit 2, nothing deleted', $exit === 2 && is_file(dirname($p) . '/outside-target/keep.txt'));
+[$exit] = run($p, ['remove-dir', '--path', 'tests/cypress-tests/linked', '--confirmed']);
+check('--path that is a symlink: exit 2, nothing deleted', $exit === 2 && is_file(dirname($p) . '/outside-target/keep.txt'));
+[$exit, $out] = run($p, ['remove-dir', '--path', 'tests/cypress-tests', '--confirmed'], $ignoredProbe);
+clearstatcache();
+check('--confirmed deletes the folder; a symlink inside is removed, not followed', $exit === 0 && str_contains($out, 'deleted: tests/cypress-tests/ holds 3 file(s)') && !file_exists($left) && is_file(dirname($p) . '/outside-target/keep.txt'));
+check('the deleted files stay listed in the detail file', str_contains((string) file_get_contents($p . '/.ai-dev/cypress-migration/remove-dir.md'), 'untracked: tests/cypress-tests/package.json'));
 
 // --- vendor ---
 $p = project('vendor');

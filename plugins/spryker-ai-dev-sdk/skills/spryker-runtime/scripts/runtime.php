@@ -16,10 +16,11 @@ const SR_HELP = <<<'HELP'
 Usage (from the project root; env, login, fetch, smoke take --deploy-file <file>, default deploy.dev.yml):
   php runtime.php env [--app <application>] [--region <region or store>]
   php runtime.php accounts [--role <role>] [--user <text>] [--limit N]
-  php runtime.php login <app> <user> [--region <region or store>] [--host <host>] [--path <path>] [--insecure]
-  php runtime.php fetch <app> <path> --as <user> [--find <text>] [--region <region or store>] [--host <host>] [--insecure]
-  php runtime.php smoke [--app backoffice,backend-gateway] [--region <region or store>] [--insecure]
+  php runtime.php login <app> <user> [--region <region or store>] [--host <host>] [--path <path>] [--insecure] [--allow-remote]
+  php runtime.php fetch <app> <path> --as <user> [--find <text>] [--region <region>] [--host <host>] [--insecure] [--allow-remote]
+  php runtime.php smoke [--app backoffice,backend-gateway] [--region <region or store>] [--insecure] [--allow-remote]
 Hosts: only those of the deploy file. --region or --host picks one; else the primal endpoint, then one without an entry-point.
+Login, fetch, smoke: only local hosts (localhost, 127.0.0.1, ::1, *.local, *.localhost, *.test); others with --allow-remote.
 Redirects: GET only, at most 5. --insecure: accept a self-signed certificate. No call prints a password, cookie value or token.
 env       One line per application endpoint: store or region, URL, session cookie, container; then the services, no credentials.
 accounts  The seeded Back Office users and agents (UserConfig.php), merchant users and customers (merchant_user.csv,
@@ -31,14 +32,13 @@ login     <app>: yves, agent, backoffice, merchant-portal (cookie jar); glue, gl
 fetch     One GET of <path> with the cookie jar of `login <app> <user>`, no POST. One line: status, final path, title, --find count.
 smoke     One GET without login per application, no redirects (backoffice and merchant-portal: the login page; backend-gateway
           and glue-backend: /health-check; yves: /). HTTP 500: a DI or wiring error. One line each, and .ai-dev/runtime/smoke.json.
-Exit codes: 2 is also usage, and for env, login, fetch, smoke, no deploy file or one the reader cannot parse.
+Exit codes: 2 is also usage, no deploy file or one the reader cannot parse, a host not local, an .ai-dev symlink or outside path.
   env, accounts  0; 2 env: an application the deploy file does not name; accounts: no seeded account matches.
   login          0 logged in; 1 the application refused the login (a credentials question); 2 no password, a bad --path, a
                  host outside the deploy file (given, a redirect or a form action); 3 no answer, no login form, HTTP 4xx/5xx.
   fetch          0 HTTP 200 (and the --find text); 1 the login page (log in again), another status, no --find text;
                  2 no session file, a path or a host outside the deploy file; 3 no answer.
-  smoke          0 every status is 200; 1 another status or no answer; 2 an empty --app list, no composer.json (not the
-                 project root), an application the deploy file does not name, .ai-dev outside the project root.
+  smoke          0 all answer 200; 1 another status or no answer; 2 an empty --app, no composer.json, an app the deploy file lacks.
 HELP;
 const SR_PASSWORD_ENV = 'SPRYKER_RUNTIME_PASSWORD';
 const SR_DEFAULT_LIMIT = 20;
@@ -83,12 +83,16 @@ const SR_SMOKE_ROUTES = [
  *
  * @return list<array{app: string, url: string, status: int, ok: bool}>|string the rows, or why the call cannot run
  */
-function sr_smoke(array $deploy, array $apps, ?string $region, bool $insecure, ?callable $request = null): array|string
+function sr_smoke(array $deploy, array $apps, ?string $region, bool $insecure, ?callable $request = null, string $deployFile = 'the deploy file', bool $allowRemote = false): array|string
 {
     $request ??= 'sr_request';
     $apps = array_values(array_filter(array_map('trim', $apps), static fn (string $a): bool => $a !== ''));
     if ($apps === []) {
         return 'no application named: --app <application>[,<application>]';
+    }
+    $remote = sr_remote_refusal($deploy, $deployFile, $allowRemote);
+    if ($remote !== null) {
+        return $remote;
     }
     $rows = [];
     foreach ($apps as $app) {
@@ -642,17 +646,70 @@ function sr_host_of(string $url): string
     return $host === '' ? '(no host)' : $host . ($port !== null ? ':' . $port : '');
 }
 
+/**
+ * The absolute path of the session or token file of `login <app> <user>`. It writes nothing.
+ */
 function sr_session_file(string $root, string $app, string $user, string $extension): string
 {
-    $dir = $root . '/' . SR_STATE . '/sessions';
-    if (!is_dir($dir)) {
-        mkdir($dir, 0700, true);
+    return $root . '/' . sr_session_path($app, $user, $extension);
+}
+
+/**
+ * Why $file under .ai-dev/runtime must not be written, or null. The rule of
+ * spryker_upgrade_outside_root(): the file is not a symlink, and the file and every folder on the
+ * way, with symlinks resolved, stay inside the project root. The same rule for the .gitignore of
+ * .ai-dev/runtime.
+ */
+function sr_state_refusal(string $root, string $file): ?string
+{
+    return spryker_upgrade_outside_root($root, $root . '/' . SR_STATE . '/.gitignore')
+        ?? spryker_upgrade_outside_root($root, $file);
+}
+
+/**
+ * Writes $contents to $file under .ai-dev/runtime, readable by the owner only, and the .gitignore
+ * that keeps .ai-dev/runtime out of git. The only writer of files under .ai-dev/runtime: it applies
+ * sr_state_refusal(), writes a temporary file in the same folder, then renames it to the file.
+ *
+ * @return string|null why nothing was written, or null
+ */
+function sr_write(string $root, string $file, string $contents): ?string
+{
+    $refusal = sr_state_refusal($root, $file);
+    if ($refusal !== null) {
+        return $refusal . ': refused; nothing written';
     }
-    if (!is_file($root . '/' . SR_STATE . '/.gitignore')) {
-        file_put_contents($root . '/' . SR_STATE . '/.gitignore', "*\n");
+    $gitignore = $root . '/' . SR_STATE . '/.gitignore';
+    $writes = is_file($gitignore) || $file === $gitignore ? [$file => $contents] : [$gitignore => "*\n", $file => $contents];
+    foreach ($writes as $path => $text) {
+        $dir = dirname($path);
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true)) {
+            return "cannot create {$dir}";
+        }
+        $temp = @tempnam($dir, '.write-');
+        if ($temp === false || realpath(dirname($temp)) !== realpath($dir) || file_put_contents($temp, $text) === false || !chmod($temp, 0600) || !rename($temp, $path)) {
+            is_string($temp) && @unlink($temp);
+
+            return "cannot write {$path}";
+        }
     }
 
-    return $root . '/' . sr_session_path($app, $user, $extension);
+    return null;
+}
+
+/**
+ * Why login, fetch and smoke must not send requests to the hosts of the deploy file, or null: a host
+ * that is not local, without --allow-remote.
+ */
+function sr_remote_refusal(array $deploy, string $deployFile, bool $allowRemote): ?string
+{
+    $remote = $allowRemote ? [] : df_remote_hosts($deploy);
+
+    return $remote === [] ? null : sprintf(
+        '%s names hosts that are not local: %s. Nothing was requested. Give --allow-remote to send requests to them',
+        $deployFile,
+        implode(', ', $remote)
+    );
 }
 
 /**
@@ -712,11 +769,17 @@ function sr_endpoint_order(array $a, array $b): int
  * One GET of $path with the cookie jar that `login <app> <user>` wrote. Read-only: no form, no POST;
  * redirects are followed as GET requests to hosts of the deploy file only.
  */
-function sr_fetch(string $root, array $deploy, string $deployFile, string $app, string $user, string $path, ?string $find, ?string $region, ?string $host, bool $insecure): int
+function sr_fetch(string $root, array $deploy, string $deployFile, string $app, string $user, string $path, ?string $find, ?string $region, ?string $host, bool $insecure, bool $allowRemote = false): int
 {
     $login = SR_LOGINS[$app];
     if (!sr_is_host_path($path)) {
         fwrite(STDERR, sprintf("%s is not a path on the host: give an absolute path that starts with one /, without a host, a scheme or a space.\n", $path));
+
+        return 2;
+    }
+    $remote = sr_remote_refusal($deploy, $deployFile, $allowRemote);
+    if ($remote !== null) {
+        fwrite(STDERR, $remote . ".\n");
 
         return 2;
     }
@@ -733,8 +796,8 @@ function sr_fetch(string $root, array $deploy, string $deployFile, string $app, 
 
         return 2;
     }
-    // curl writes the cookie jar back: the file and every folder on the way stay inside the project.
-    $unsafe = spryker_upgrade_outside_root($root, $root . '/' . $jar);
+    // curl writes the cookie jar back: the rule of sr_write() applies to it.
+    $unsafe = sr_state_refusal($root, $root . '/' . $jar);
     if ($unsafe !== null) {
         fwrite(STDERR, $unsafe . ": refused; nothing requested.\n");
 
@@ -780,7 +843,7 @@ function sr_fetch(string $root, array $deploy, string $deployFile, string $app, 
     return $final['status'] === 200 && $count !== 0 ? 0 : 1;
 }
 
-function sr_login(string $root, array $deploy, string $deployFile, string $app, string $user, ?string $region, ?string $host, ?string $path, bool $insecure): int
+function sr_login(string $root, array $deploy, string $deployFile, string $app, string $user, ?string $region, ?string $host, ?string $path, bool $insecure, bool $allowRemote = false): int
 {
     $login = SR_LOGINS[$app];
     if ($path !== null && !sr_is_host_path($path)) {
@@ -788,9 +851,23 @@ function sr_login(string $root, array $deploy, string $deployFile, string $app, 
 
         return 2;
     }
+    $remote = sr_remote_refusal($deploy, $deployFile, $allowRemote);
+    if ($remote !== null) {
+        fwrite(STDERR, $remote . ".\n");
+
+        return 2;
+    }
     $endpoint = sr_endpoint($deploy, $deployFile, $login['application'], $region, $host);
     if (is_string($endpoint)) {
         fwrite(STDERR, $endpoint . ".\n");
+
+        return 2;
+    }
+    // The session or token file: refused before any request, so the password is not sent for nothing.
+    $file = sr_session_file($root, $app, $user, $login['kind'] === 'session' ? 'cookies' : 'token');
+    $unsafe = sr_state_refusal($root, $file);
+    if ($unsafe !== null) {
+        fwrite(STDERR, $unsafe . ": refused; nothing written, nothing requested.\n");
 
         return 2;
     }
@@ -811,10 +888,13 @@ function sr_login(string $root, array $deploy, string $deployFile, string $app, 
     }
 
     if ($login['kind'] === 'session') {
-        $jar = sr_session_file($root, $app, $user, 'cookies');
-        @unlink($jar);
-        touch($jar);
-        chmod($jar, 0600);
+        $jar = $file;
+        $written = sr_write($root, $jar, '');
+        if ($written !== null) {
+            fwrite(STDERR, $written . ".\n");
+
+            return 2;
+        }
         $settings['cookieJar'] = $jar;
         $page = sr_follow($deploy, sr_request($loginUrl, null, null, $settings), $settings);
         $loginPage = $page['response'];
@@ -897,9 +977,12 @@ function sr_login(string $root, array $deploy, string $deployFile, string $app, 
 
         return 1;
     }
-    $file = sr_session_file($root, $app, $user, 'token');
-    file_put_contents($file, $token);
-    chmod($file, 0600);
+    $written = sr_write($root, $file, $token);
+    if ($written !== null) {
+        printf("%s: got a token, not written: %s.\n", $label, $written);
+
+        return 2;
+    }
     printf("%s: token from %s (HTTP %d%s), password from %s; token file %s — send it as: -H \"Authorization: Bearer \$(cat %s)\"\n", $label, $loginPath, $response['status'], $expires !== null ? ', expires in ' . $expires . ' s' : '', $passwordSource, substr($file, strlen($root) + 1), substr($file, strlen($root) + 1));
 
     return 0;
@@ -917,8 +1000,8 @@ function sr_main(array $argv): int
     $options = ['deploy-file' => 'deploy.dev.yml'];
     $args = array_slice($argv, 2);
     for ($i = 0; $i < count($args); $i++) {
-        if ($args[$i] === '--insecure') {
-            $options['insecure'] = true;
+        if ($args[$i] === '--insecure' || $args[$i] === '--allow-remote') {
+            $options[substr($args[$i], 2)] = true;
             continue;
         }
         if (str_starts_with($args[$i], '--')) {
@@ -945,13 +1028,13 @@ function sr_main(array $argv): int
         return sr_print_accounts($root, sr_accounts($root), $options['role'] ?? null, $options['user'] ?? null, (int)($options['limit'] ?? SR_DEFAULT_LIMIT));
     }
     $sessionApps = implode('|', array_keys(array_filter(SR_LOGINS, static fn (array $l): bool => $l['kind'] === 'session')));
-    $fetchUsage = "php runtime.php fetch <{$sessionApps}> <path> --as <user> [--find <text>] [--deploy-file <file>] [--region <region>] [--host <host>] [--insecure]\n";
+    $fetchUsage = "php runtime.php fetch <{$sessionApps}> <path> --as <user> [--find <text>] [--deploy-file <file>] [--region <region>] [--host <host>] [--insecure] [--allow-remote]\n";
     if (!in_array($mode, ['env', 'login', 'fetch', 'smoke'], true)) {
         fwrite(STDERR, "Usage: php runtime.php env [--deploy-file <file>] [--app <application>] [--region <region>]\n"
             . "       php runtime.php accounts [--role <role>] [--user <text>] [--limit N]\n"
-            . "       php runtime.php login <" . implode('|', array_keys(SR_LOGINS)) . "> <user> [--deploy-file <file>] [--region <region>] [--host <host>] [--path <login or token path>] [--insecure]\n"
+            . "       php runtime.php login <" . implode('|', array_keys(SR_LOGINS)) . "> <user> [--deploy-file <file>] [--region <region>] [--host <host>] [--path <login or token path>] [--insecure] [--allow-remote]\n"
             . '       ' . $fetchUsage
-            . "       php runtime.php smoke [--app backoffice,backend-gateway] [--region <region>] [--deploy-file <file>] [--insecure]\n"
+            . "       php runtime.php smoke [--app backoffice,backend-gateway] [--region <region>] [--deploy-file <file>] [--insecure] [--allow-remote]\n"
             . "       php runtime.php --help\n");
 
         return 2;
@@ -973,7 +1056,7 @@ function sr_main(array $argv): int
         return 2;
     }
     if ($mode === 'smoke') {
-        $rows = sr_smoke($deploy, array_filter(explode(',', $options['app'] ?? 'backoffice,backend-gateway')), $options['region'] ?? null, isset($options['insecure']));
+        $rows = sr_smoke($deploy, array_filter(explode(',', $options['app'] ?? 'backoffice,backend-gateway')), $options['region'] ?? null, isset($options['insecure']), null, $options['deploy-file'], isset($options['allow-remote']));
         if (is_string($rows)) {
             fwrite(STDERR, $rows . ".\n");
 
@@ -983,15 +1066,12 @@ function sr_main(array $argv): int
         foreach ($rows as $row) {
             printf("%s %s: %s\n", $row['ok'] ? 'ok  ' : 'FAIL', $row['url'], $row['status'] === 0 ? 'no answer' : 'HTTP ' . $row['status']);
         }
-        // The written file and every folder on the way, with symlinks resolved, stay inside the project.
-        $unsafe = spryker_upgrade_outside_root($root, $root . '/' . SR_STATE . '/smoke.json');
-        if ($unsafe !== null) {
-            fwrite(STDERR, $unsafe . ": refused; nothing written.\n");
+        $written = sr_write($root, $root . '/' . SR_STATE . '/smoke.json', json_encode(['createdAt' => date('c'), 'rows' => $rows], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+        if ($written !== null) {
+            fwrite(STDERR, $written . ".\n");
 
             return 2;
         }
-        @mkdir($root . '/' . SR_STATE, 0777, true);
-        file_put_contents($root . '/' . SR_STATE . '/smoke.json', json_encode(['createdAt' => date('c'), 'rows' => $rows], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
         echo $failed === [] ? "Smoke: every application answers 200.\n" : sprintf("Smoke: %d application(s) do not answer 200: check the last DependencyProvider or ApplicationServices.php edit. Detail: %s/smoke.json\n", count($failed), SR_STATE);
 
         return $failed === [] ? 0 : 1;
@@ -1006,15 +1086,15 @@ function sr_main(array $argv): int
             return 2;
         }
 
-        return sr_fetch($root, $deploy, $options['deploy-file'], $positional[0], $options['as'], $positional[1], $options['find'] ?? null, $options['region'] ?? null, $options['host'] ?? null, isset($options['insecure']));
+        return sr_fetch($root, $deploy, $options['deploy-file'], $positional[0], $options['as'], $positional[1], $options['find'] ?? null, $options['region'] ?? null, $options['host'] ?? null, isset($options['insecure']), isset($options['allow-remote']));
     }
     if (count($positional) !== 2 || !isset(SR_LOGINS[$positional[0]])) {
-        fwrite(STDERR, 'Usage: php runtime.php login <' . implode('|', array_keys(SR_LOGINS)) . "> <user> [--region <region>] [--host <host>] [--path <login or token path>] [--insecure]\n");
+        fwrite(STDERR, 'Usage: php runtime.php login <' . implode('|', array_keys(SR_LOGINS)) . "> <user> [--region <region>] [--host <host>] [--path <login or token path>] [--insecure] [--allow-remote]\n");
 
         return 2;
     }
 
-    return sr_login($root, $deploy, $options['deploy-file'], $positional[0], $positional[1], $options['region'] ?? null, $options['host'] ?? null, $options['path'] ?? null, isset($options['insecure']));
+    return sr_login($root, $deploy, $options['deploy-file'], $positional[0], $positional[1], $options['region'] ?? null, $options['host'] ?? null, $options['path'] ?? null, isset($options['insecure']), isset($options['allow-remote']));
 }
 
 if (realpath($argv[0] ?? '') === __FILE__) {

@@ -55,11 +55,11 @@ curl -s -H "Cookie: $COOKIE" '<host:backoffice>/<...>'
 
 **When NOT to use Mode 4:** if the behavior under test is client-side (JS rendering, in-page validation, redirects the browser follows automatically), curl won't exercise it — stay in Mode 3. Mode 4 tests the *server* response, not the rendered page.
 
-> **Heads-up: some browser setups block reading `cookie`/`token` from page JS.** In Claude in Chrome, `document.cookie` and any DOM read whose key/value touches `token` come back as `[BLOCKED]`. So you often **cannot harvest a CSRF token or session cookie out of the page** to hand to `curl`. When Mode 4 is blocked this way, fall back to **Mode 5** — drive the request from inside the page context, where the browser attaches the cookie and the page already holds the token, without you ever reading the secret.
+> **A blocked or denied action is never reached another way.** Some browser setups block page scripts that read a cookie or a token: in Claude in Chrome, `document.cookie` and any DOM read whose key or value contains `token` return `[BLOCKED]`. Then do not get the value, or the request that needs it, another way: not with Mode 5, another tool, a script or a copied request. This rule applies to every blocked or denied action. For a session or a token, run `php $RT/runtime.php login <app> <user>` (`SKILL.md` § Log in without a browser). When that does not work, ask the person. Choose the browser tool for the capabilities that the check needs, not for fewer prompts or blocks.
 
-## Mode 5 — Page-context fetch (when curl can't get the credentials)
+## Mode 5 — Page-context fetch (prove the server behind a broken control)
 
-Use this when you need to hit a **CSRF-protected / session-bound endpoint** but the setup won't let you read the cookie/token for Mode 4, **or** when a UI control that should call the endpoint is broken (see "Inert Zed JS controller") and you want to verify the *server* independently of the dead button. You run the page's own `fetch` through the run-JavaScript tool (`javascript_tool`, or `browser_evaluate`), reusing the live session implicitly.
+Use this when a UI control that should call a **CSRF-protected / session-bound endpoint** is broken (see "Inert Zed JS controller") and you want to verify the *server* independently of the dead button. The browser setup must allow the page script: a blocked read or request stops the check (see above). You run the page's own `fetch` through the run-JavaScript tool (`javascript_tool`, or `browser_evaluate`), reusing the live session implicitly.
 
 ```js
 // Runs in the logged-in page; cookie is attached automatically, token is read from the page's own config — never printed.

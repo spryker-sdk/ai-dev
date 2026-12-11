@@ -33,7 +33,8 @@
  * Prints at most 12 lines; the full result is .ai-dev/demo-facts/<mode>.json under the working folder. The
  * working folder must hold composer.json; --deploy-file must resolve inside it; an unknown option is a usage
  * error. The result file must resolve inside the project and must not be a symlink; else exit 2,
- * nothing written.
+ * nothing written. .ai-dev/.gitignore (`*`) is written when absent; the project's own .gitignore is
+ * not changed.
  *
  * Exit codes: 0 every fact was found; 1 something asked for is missing (unknown SKU, key or e-mail, no
  * URL, no price for the store and currency, no PlaceOrderPermissionPlugin, no application in the deploy
@@ -64,7 +65,8 @@ Run from the project root (composer.json). An unknown option, an option without 
 Copy this file into the project before a database mode: the database is reachable from the cli
 container only. The database is read with SELECT; no password is read or printed.
 The result file (.ai-dev/demo-facts/<mode>.json) and each folder on its path must resolve inside the
-project, and the file must not be a symlink; else exit 2, nothing written.
+project, and the file must not be a symlink; else exit 2, nothing written. .ai-dev/.gitignore (*)
+is written when absent, so git does not track the result files.
 Exit codes: 0 all facts found; 1 a fact is missing; 2 usage, no deploy file, database not readable,
 or a result path that leaves the project.
 
@@ -320,6 +322,18 @@ function df2_unsafe_target(string $root, string $file): ?string
 }
 
 /**
+ * Writes .ai-dev/.gitignore (`*`) when absent, so git does not track the result files (customer
+ * e-mails and roles). The project's own .gitignore is not changed; an existing file or a symlink is kept.
+ */
+function df2_ignore_ai_dev(string $root): void
+{
+    $file = $root . '/.ai-dev/.gitignore';
+    if (is_dir($root . '/.ai-dev') && !is_link($root . '/.ai-dev') && !file_exists($file) && !is_link($file)) {
+        @file_put_contents($file, "*\n");
+    }
+}
+
+/**
  * @param list<string> $lines one line per fact
  * @param list<string> $missing
  */
@@ -334,6 +348,7 @@ function df2_finish(string $mode, array $lines, array $rows, array $missing, str
         return 2;
     }
     @mkdir($dir, 0777, true);
+    df2_ignore_ai_dev($root);
     file_put_contents($file, json_encode(['createdAt' => date('c'), 'rows' => $rows, 'missing' => $missing], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
     $shown = array_slice($lines, 0, DF2_MAX_LINES - 2);
     foreach ($shown as $line) {

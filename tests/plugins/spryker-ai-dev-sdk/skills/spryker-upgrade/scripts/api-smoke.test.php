@@ -162,6 +162,9 @@ write_file($state . '/openapi-glue-backend.json', (string)json_encode(['openapi'
 check('CLI: --user for an application that is not a Glue application -> exit 2', $badUserCode === 2 && !$files());
 [$noAppCode, $noAppOut] = smoke($project, $state, ['--app', 'glue-storefront']);
 check('CLI: an application the deploy file does not name -> exit 2', $noAppCode === 2 && str_contains($noAppOut, 'deploy.dev.yml has no such application') && !$files());
+write_file($project . '/deploy.remote.yml', $deploy('glue.example.com'));
+[$remoteCode, $remoteOut] = smoke($project, $state, ['--deploy-file', 'deploy.remote.yml', '--baseline']);
+check('CLI: a deploy file with a host that is not local -> exit 2 before any request, nothing written', $remoteCode === 2 && str_contains($remoteOut, 'not local (glue.example.com)') && str_contains($remoteOut, '--allow-remote') && !$files());
 [$downCode, $downOut] = smoke($project, $state, ['--deploy-file', 'deploy.down.yml', '--timeout', '2', '--baseline']);
 check('CLI: an application that answers no call -> exit 2, nothing written', $downCode === 2 && str_contains($downOut, 'answered no call') && !$files());
 [$badLoginCode, $badLoginOut] = smoke($project, $state, ['--user', 'glue=karl@shop.local', '--baseline'], ['SPRYKER_RUNTIME_PASSWORD' => 'wrong']);

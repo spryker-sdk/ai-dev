@@ -19,7 +19,8 @@
  * the exact command. The network is used only by `install --outdated` (composer outdated).
  *
  * Test seam: SPRYKER_AI_DEV_SETUP_PROBES names a JSON file that replaces every host probe
- * (commands, environment, files outside the project); see tests/plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/scripts/setup.test.php.
+ * (commands, environment, files outside the project). It counts only when AIDEV_HOOK_TEST=1 is set
+ * too; see tests/plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/scripts/setup.test.php.
  *
  * Exit codes: 0 good (nothing to do or decide); 1 findings, or a decision for the person; 2 the script
  * could not run (usage, no composer.json in the working folder, a file it cannot parse).
@@ -114,7 +115,7 @@ function as_fixture(): ?array
     static $fixture = false;
     if ($fixture === false) {
         $path = getenv(AS_PROBE_ENV);
-        $fixture = is_string($path) && $path !== '' && is_file($path) ? (array) json_decode((string) file_get_contents($path), true) : null;
+        $fixture = getenv('AIDEV_HOOK_TEST') === '1' && is_string($path) && $path !== '' && is_file($path) ? (array) json_decode((string) file_get_contents($path), true) : null;
     }
 
     return $fixture;

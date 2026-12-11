@@ -216,6 +216,13 @@ write_file($symfony . '/deploy.dev.yml', $anchors);
 write_file($symfony . '/vendor/autoload.php', "<?php\nnamespace Symfony\\Component\\Yaml;\nclass Yaml\n{\n    public static function parse(string \$yaml): array\n    {\n        return ['namespace' => 'anchor_dev', 'docker' => ['ssl' => ['enabled' => true]], 'groups' => ['EU' => ['applications' => ['yves' => ['application' => 'yves', 'endpoints' => ['yves.anchor.local' => ['store' => 'DE']]]]]]];\n    }\n}\n");
 [$symfonyCode, $symfonyOut] = runtime($symfony, ['env']);
 check('deploy file: symfony/yaml from the project vendor parses the full syntax', $symfonyCode === 0 && str_contains($symfonyOut, 'namespace anchor_dev, https') && str_contains($symfonyOut, 'https://yves.anchor.local '));
+// The child runs the project's autoloader: it must not see the password of the login.
+$spy = $tmp . '/project-env-spy';
+write_file($spy . '/deploy.dev.yml', $anchors);
+write_file($spy . '/vendor/autoload.php', str_replace("Yaml;\n", "Yaml;\n\\file_put_contents(__DIR__ . '/seen.txt', \\var_export(\\getenv('SPRYKER_RUNTIME_PASSWORD'), true) . '|' . \\var_export(\\getenv('SPY_MARKER'), true));\n", (string)file_get_contents($symfony . '/vendor/autoload.php')));
+[$spyCode, $spyOut] = runtime($spy, ['env'], [SR_PASSWORD_ENV => 'env-secret-4b3a', 'SPY_MARKER' => 'marker-1']);
+$seen = (string)@file_get_contents($spy . '/vendor/seen.txt');
+check('deploy file: the child that runs the project autoloader does not get SPRYKER_RUNTIME_PASSWORD, other variables stay', $spyCode === 0 && str_contains($spyOut, 'https://yves.anchor.local ') && $seen === "false|'marker-1'");
 // A project autoloader that stops (platform check) or fails (vendor in the middle of an update)
 // does not stop the script: the own parser reads the deploy file.
 $brokenAutoloaders = [
@@ -235,6 +242,7 @@ unlink($project . '/vendor/autoload.php');
 check('--help: exit 0, the output, flags and exit codes of each call', $helpCode === 0 && str_contains($helpOut, 'env       One line per application endpoint') && str_contains($helpOut, '--limit: lines per role') && str_contains($helpOut, '--insecure: accept a self-signed certificate') && str_contains($helpOut, 'Exit codes:') && runtime($project, ['login', '--help'])[0] === 0);
 check('--help: the fetch call and its exit codes', str_contains($helpOut, 'php runtime.php fetch <app> <path> --as <user>') && str_contains($helpOut, 'fetch     One GET') && str_contains($helpOut, "  fetch          0 HTTP 200"));
 check('--help: at most 25 lines', substr_count($helpOut, "\n") <= 25);
+check('--help: local hosts only, --allow-remote for login, fetch and smoke', str_contains($helpOut, 'Login, fetch, smoke: only local hosts (localhost, 127.0.0.1, ::1, *.local, *.localhost, *.test); others with --allow-remote.') && substr_count($helpOut, '[--allow-remote]') === 3);
 $fileHead = strstr((string)file_get_contents(SCRIPT_DIR . '/runtime.php'), 'const SR_HELP', true);
 check('--help is the only usage text: the file docblock points to it', str_contains($fileHead, '`php runtime.php --help`') && !str_contains($fileHead, 'Exit codes') && !str_contains($fileHead, 'php runtime.php login'));
 check('--help: the endpoint order (primal, then without an entry-point)', str_contains($helpOut, 'else the primal endpoint, then one without an entry-point'));
@@ -479,6 +487,67 @@ check('fetch: a token application -> exit 2, names the session applications', $t
 check('fetch: without --as -> exit 2', $noAsCode === 2);
 $fetchMethods = array_filter(explode("\n", (string)@file_get_contents($tmp . '/server/fetch.log')));
 check('fetch: read-only: GET requests only, no login POST', $fetchMethods !== [] && array_unique($fetchMethods) === ['GET'] && substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post') === $postsBeforeFetch);
+
+// --- writes under .ai-dev: no symlink, nothing outside the project root ---
+$linkedProject = static function (string $name) use ($tmp, $project): string {
+    $dir = $tmp . '/' . $name;
+    write_file($dir . '/deploy.local.yml', (string)file_get_contents($project . '/deploy.local.yml'));
+
+    return $dir;
+};
+$outsideEmpty = static fn (string $dir): bool => is_dir($dir) && array_diff((array)scandir($dir), ['.', '..']) === [];
+$linkCases = [
+    'a symlinked .ai-dev (session login)' => ['/.ai-dev', 'backoffice', 'admin@shop.local', $adminPassword],
+    'a symlinked sessions folder (token login)' => ['/.ai-dev/runtime/sessions', 'glue', 'karl@shop.local', $fixturePassword],
+];
+foreach ($linkCases as $case => [$link, $linkApp, $linkUser, $linkPassword]) {
+    $linked = $linkedProject('linked-' . md5($case));
+    $outside = $tmp . '/outside-' . md5($case);
+    mkdir($outside);
+    @mkdir(dirname($linked . $link), 0777, true);
+    symlink($outside, $linked . $link);
+    $postsBeforeLink = substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post');
+    [$linkCode, $linkOut] = runtime($linked, ['login', $linkApp, $linkUser, '--deploy-file', 'deploy.local.yml'], [SR_PASSWORD_ENV => $linkPassword]);
+    $outputs[] = $linkOut;
+    check("login: $case out of the project -> exit 2, nothing written, nothing requested", $linkCode === 2 && str_contains($linkOut, 'outside the project root') && $outsideEmpty($outside) && substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post') === $postsBeforeLink);
+}
+$tokenLinked = $linkedProject('linked-token-file');
+mkdir($tokenLinked . '/.ai-dev/runtime/sessions', 0777, true);
+file_put_contents($tmp . '/outside-rc', "keep\n");
+symlink($tmp . '/outside-rc', $tokenLinked . '/.ai-dev/runtime/sessions/glue-karl-shop-local.token');
+[$tokenLinkCode, $tokenLinkOut] = runtime($tokenLinked, ['login', 'glue', 'karl@shop.local', '--deploy-file', 'deploy.local.yml'], [SR_PASSWORD_ENV => $fixturePassword]);
+$outputs[] = $tokenLinkOut;
+check('login: a token file that is a symlink -> exit 2, the target keeps its content', $tokenLinkCode === 2 && str_contains($tokenLinkOut, 'outside the project root: refused; nothing written') && file_get_contents($tmp . '/outside-rc') === "keep\n");
+$insideLinked = $linkedProject('linked-token-inside');
+mkdir($insideLinked . '/.ai-dev/runtime/sessions', 0777, true);
+file_put_contents($insideLinked . '/composer.json', "{}\n");
+symlink($insideLinked . '/composer.json', $insideLinked . '/.ai-dev/runtime/sessions/glue-karl-shop-local.token');
+[$insideCode, $insideOut] = runtime($insideLinked, ['login', 'glue', 'karl@shop.local', '--deploy-file', 'deploy.local.yml'], [SR_PASSWORD_ENV => $fixturePassword]);
+$outputs[] = $insideOut;
+check('login: a token file that is a symlink inside the project -> exit 2, the target keeps its content', $insideCode === 2 && str_contains($insideOut, 'is a symlink') && file_get_contents($insideLinked . '/composer.json') === "{}\n");
+$ignoreLinked = $linkedProject('linked-gitignore');
+mkdir($ignoreLinked . '/.ai-dev/runtime', 0777, true);
+symlink($tmp . '/outside-gitignore', $ignoreLinked . '/.ai-dev/runtime/.gitignore');
+[$ignoreCode, $ignoreOut] = runtime($ignoreLinked, ['login', 'backoffice', 'admin@shop.local', '--deploy-file', 'deploy.local.yml'], [SR_PASSWORD_ENV => $adminPassword]);
+$outputs[] = $ignoreOut;
+check('login: a dangling .gitignore symlink -> exit 2, its target is not created', $ignoreCode === 2 && !file_exists($tmp . '/outside-gitignore') && !is_dir($ignoreLinked . '/.ai-dev/runtime/sessions'));
+
+// --- hosts that are not local ---
+check('local hosts: localhost, 127.0.0.1, ::1, *.local, *.localhost, *.test', df_is_local_host('localhost') && df_is_local_host('127.0.0.1') && df_is_local_host('[::1]') && df_is_local_host('Yves.DE.Shop.Local') && df_is_local_host('a.localhost') && df_is_local_host('shop.test') && !df_is_local_host('shop.example.com') && !df_is_local_host('local.example.com') && !df_is_local_host('127.0.0.2') && !df_is_local_host('shop.local.example.com'));
+write_file($project . '/deploy.remote.yml', str_replace("            boffice:\n                application: backoffice\n                endpoints:\n                    $local:", "            boffice:\n                application: backoffice\n                endpoints:\n                    backoffice.shop-prod.example.com:", (string)file_get_contents($project . '/deploy.local.yml')));
+check('remote hosts: the application hosts of the deploy file that are not local', df_remote_hosts(df_parse_yaml((string)file_get_contents($project . '/deploy.remote.yml'))) === ['backoffice.shop-prod.example.com']);
+$postsBeforeRemote = substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post');
+foreach (['login yves (a local host of a deploy file with a remote host)' => ['login', 'yves', 'sonia@shop.local'], 'login backoffice' => ['login', 'backoffice', 'admin@shop.local'], 'fetch' => ['fetch', 'yves', '/customer/overview', '--as', 'sonia@shop.local']] as $case => $remoteArgs) {
+    [$remoteCode, $remoteOut] = runtime($project, array_merge($remoteArgs, ['--deploy-file', 'deploy.remote.yml']));
+    $outputs[] = $remoteOut;
+    check("$case: a deploy file with a host that is not local -> exit 2, nothing requested, names --allow-remote", $remoteCode === 2 && str_contains($remoteOut, 'deploy.remote.yml names hosts that are not local: backoffice.shop-prod.example.com. Nothing was requested. Give --allow-remote') && !str_contains($remoteOut, 'logged in'));
+}
+check('login, fetch: nothing sent to the remote deploy file', substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post') === $postsBeforeRemote);
+[$allowCode, $allowOut] = runtime($project, ['login', 'yves', 'sonia@shop.local', '--deploy-file', 'deploy.remote.yml', '--allow-remote']);
+$outputs[] = $allowOut;
+check('login --allow-remote: the login runs', $allowCode === 0 && str_contains($allowOut, 'logged in (HTTP 200'));
+[$remoteEnvCode, $remoteEnvOut] = runtime($project, ['env', '--deploy-file', 'deploy.remote.yml', '--app', 'backoffice']);
+check('env: sends no request, prints a deploy file with a remote host', $remoteEnvCode === 0 && str_contains($remoteEnvOut, 'http://backoffice.shop-prod.example.com '));
 proc_terminate($server);
 proc_close($server);
 proc_terminate($server2);
@@ -533,6 +602,23 @@ foreach (['runtime folder' => '/.ai-dev/runtime', 'smoke.json file' => '/.ai-dev
     [$c] = runtime($p2, ['smoke', '--app', 'backoffice']);
     check("smoke CLI: a symlinked $case out of the project -> exit 2", $c === 2 && !is_file($target . '/smoke.json') && (is_dir($target) || file_get_contents($target) === 'outside'));
 }
+
+$remoteSmoke = ['namespace' => 'x', 'groups' => ['EU' => ['region' => 'EU', 'applications' => ['bo' => ['application' => 'backoffice', 'endpoints' => ['bo.example.com' => []]]]]]];
+$probed = [];
+$recorder = static function (string $url) use (&$probed): array {
+    $probed[] = $url;
+
+    return ['status' => 200, 'url' => $url, 'location' => null, 'body' => '', 'error' => null];
+};
+$smokeRemote = sr_smoke($remoteSmoke, ['backoffice'], null, false, $recorder, 'deploy.prod.yml');
+check('smoke: a host that is not local -> refused, no request', is_string($smokeRemote) && str_contains($smokeRemote, 'deploy.prod.yml names hosts that are not local: bo.example.com') && $probed === []);
+$smokeAllowed = sr_smoke($remoteSmoke, ['backoffice'], null, false, $recorder, 'deploy.prod.yml', true);
+check('smoke with --allow-remote: the request goes to the host', is_array($smokeAllowed) && $probed === ['http://bo.example.com/security-gui/login']);
+$smokeRemoteProject = $tmp . '/smoke-remote';
+write_file($smokeRemoteProject . '/composer.json', '{}');
+write_file($smokeRemoteProject . '/deploy.dev.yml', str_replace("'127.0.0.1:1'", 'bo.example.com', (string)file_get_contents($smokeProject . '/deploy.dev.yml')));
+[$smokeRemoteCode, $smokeRemoteOut] = runtime($smokeRemoteProject, ['smoke', '--app', 'backoffice']);
+check('smoke CLI: a host that is not local -> exit 2, nothing written', $smokeRemoteCode === 2 && str_contains($smokeRemoteOut, '--allow-remote') && !is_dir($smokeRemoteProject . '/.ai-dev'));
 
 $cleanup = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($cleanup as $entry) {

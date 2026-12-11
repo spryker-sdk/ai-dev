@@ -39,11 +39,12 @@
  *
  * Modes:
  * init      Creates the folder, an empty run.log and decisions.md; keeps the files that exist.
+ *           Writes .ai-dev/.gitignore (`*`) when absent, so the run files never make the working
+ *           tree dirty; the project's own .gitignore is not changed.
  *           spryker-customization: decisions.md starts with `title: <--title>` and
  *           `status: in-progress`, then the OPEN QUESTIONS / RISKS section; --title is required.
  *           spryker-bugfix: decisions.md has the CRITICAL DECISIONS and the
- *           OPEN QUESTIONS / RISKS / FURTHER BUGS sections, and .ai-dev/.gitignore (`*`) is
- *           written when absent, so the run files never make the working tree dirty.
+ *           OPEN QUESTIONS / RISKS / FURTHER BUGS sections.
  * step      Appends `STEP <n> — <name> | START` or `| END <text>` (END needs the text) or
  *           `| <event> <text>` for another word (for example `probe`). <n> is a number with an
  *           optional letter (0c, 7b). Each further line of the text becomes `   - <line>`.
@@ -83,10 +84,14 @@
  * show      Prints the folder, the status, the steps with a START and no END (an END closes the START
  *           with the same number and name), the iterations per AC, the attempt, and the last lines of run.log (--lines, default 10).
  *
- * Values that look like a password, a token, a cookie or URL credentials are written as ***:
- * `NAME_PASSWORD=x`, `*_TOKEN=x`, `*_KEY=x`, `password: x`, `password x`, `Authorization: <scheme> x`
- * (the scheme word stays), `--password x`, `-u user:x`, `mysql -px`, `redis-cli -a x`. Every file the
- * mode writes is checked first: a symlink or a path outside the project root is exit 2.
+ * Values that look like a password, a token, a key, a cookie or URL credentials are written as ***:
+ * `NAME_PASSWORD=x`, `*_TOKEN=x`, `*_KEY=x`, `pw=x`, `password: x`, `password x`, `"password": <any JSON
+ * value>`, PHP `'password' => 'x'` and `$config[DatabaseConstants::PASSWORD] = 'x'`, `Authorization:
+ * <scheme> x` (the scheme word stays), every cookie of a `Cookie:` line, `--password x`, `-u user:x`,
+ * `mysql -px`, `redis-cli -a x`, `docker login -p x`, a PEM private key body, `ghp_`/`glpat-`/`xox?-`/
+ * `sk-`/`sk_live_` tokens, `AKIA…` keys, `github-oauth.<host> x`, Slack webhook URLs and `?code=`/
+ * `?sig=` values. ai-debug-cleanup.php uses the same function. Every file the mode writes is checked
+ * first: a symlink or a path outside the project root is exit 2.
  *
  * Exit codes: 0 written or shown; 1 written, and a budget is reached (iter: iteration 10 on one AC;
  * attempt: attempt > 3), or check-phases or check-report found a finding; 2 usage, not the project root, no run folder, or a value the format refuses.
@@ -119,7 +124,7 @@ const RL_PHASES = [
 const RL_HELP = <<<'HELP'
 Usage (from the project root): php run-log.php <mode> <run> ...
 <run> = spryker-customization/<feature-slug> or spryker-bugfix/<bugfix-id>; the folder is .ai-dev/<run>/.
-  init <run> [--title "<one sentence>"]          the folder, run.log, decisions.md (--title: required for spryker-customization)
+  init <run> [--title "<one sentence>"]          the folder, run.log, decisions.md, .ai-dev/.gitignore (--title: required for spryker-customization)
   step <run> <n> "<name>" start|end|<event> ["<text>"]   <n> may end in a letter (7b); end needs the text
   iter <run> <ac> "<outcome>" [--cause <id> --files <a,b> --edit <type> --verdict <v>]   exit 1: stuck signal or iteration 10
   phases <run> --on <list> --off <list>          names: design tests refresh verify selfcorrect cypress static review screenshots
@@ -137,7 +142,7 @@ Lines the report modes read:
   step <run> 5 refresh end "exit 0"                         `status built` needs it
   step <run> 6 "verify AC=<ac>" end "PASS|FAIL|BLOCKED <evidence>"   `status checked` needs PASS for each AC
   step <run> <n> "<phase>" skip "<reason>"
-Secrets (passwords, tokens, keys, URL credentials) are written as ***.
+Secrets (passwords, tokens, keys, private keys, cookies, URL credentials) are written as ***.
 Exit codes: 0 written or shown; 1 written and a budget reached, or a check found a finding;
 2 usage, not the project root, no run folder, or a value the format refuses (nothing written).
 HELP;
@@ -174,17 +179,30 @@ function rl_clean(string $text): array
     $text = (string) preg_replace('/[\x00-\x09\x0B-\x1F\x7F]/', '', $text);
     $count = 0;
     // Masked by the form of the value; the name and a scheme word stay.
-    $name = '[A-Za-z0-9_.-]*(?:password|passwd|pwd|pass|token|secret|api[_-]?key|_key|cookie|phpsessid|session[_-]?id|auth)';
+    $name = '[A-Za-z0-9_.-]*(?:password|passwd|pwd|pass|pw|token|secret|api[_-]?key|_key|cookie|phpsessid|session[_-]?id|auth)';
     $value = '("[^"]*"|\'[^\']*\'|[^\s"\',;&]+)';
     $patterns = [
+        // A PEM private key: the body up to the END line, or to the end of the text.
+        '/(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----).*?(-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/s' => '$1***$2',
         // URL credentials up to the last `@` before the path: a password can hold `@`.
         '#\b([a-z][a-z0-9+.-]*://)[^/\s]+@#i' => '$1***@',
         '/\b(gh[pousr]_|github_pat_|glpat-|xox[abprs]-|sk-)[A-Za-z0-9_-]{16,}/' => '***',
+        '/\b[rs]k_(?:live|test)_[A-Za-z0-9]{10,}/' => '***',
+        '/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/' => '***',
+        '#\b(hooks\.slack\.com/(?:services|workflows|triggers)/)(?!\*\*\*)[^\s"\'<>]+#i' => '$1***',
+        // Signed URL and OAuth callback values: `?code=`, `&sig=`, `&X-Amz-Signature=`.
+        '/([?&](?:code|sig|signature|x-amz-signature|x-amz-credential)=)(?!\*\*\*)[^&#\s"\']+/i' => '$1***',
+        // `composer config github-oauth.github.com <token>`
+        '/\b((?:github-oauth|gitlab-oauth|gitlab-token|bitbucket-oauth)\.[A-Za-z0-9.-]+)(\s+)(?!\*\*\*)(\S+)/i' => '$1$2***',
         // Authorization: <scheme> <token> (any scheme word), and a scheme word alone before a token.
         '/\b((?:proxy-)?authorization)(\s*[:=]\s*)([A-Za-z][A-Za-z0-9_-]*)\s+(?!\*\*\*)(\S+)/i' => '$1$2$3 ***',
         '/\b(Bearer|Basic|Token|Digest|Negotiate)\s+(?!\*\*\*)[A-Za-z0-9._~+\/=-]{8,}/i' => '$1 ***',
-        '/"(' . $name . ')"\s*:\s*"[^"]*"/i' => '"$1": "***"',
-        '/(?<![A-Za-z0-9])(' . $name . ')(\s*[=:]\s*)(?!\*\*\*)' . $value . '/i' => '$1$2***',
+        // A Cookie header: every cookie of the line, up to a quote.
+        '/\b((?:set-)?cookie)(\s*:\s*)(?!\*\*\*)[^\n"\']+/i' => '$1$2***',
+        // A JSON key: a string, number, boolean, array or object value.
+        '/"(' . $name . ')"\s*:\s*(?:"(?:[^"\\\\]|\\\\.)*"|\[[^\[\]]*\]|\{[^{}]*\}|-?\d[\d.eE+-]*|true|false)/i' => '"$1": "***"',
+        // `NAME=x`, `name: x`, PHP `'password' => 'x'` and `$config[DatabaseConstants::PASSWORD] = 'x'`.
+        '/(?<![A-Za-z0-9])(' . $name . ')([\'"\]]*)(\s*(?:=>|[=:])\s*)(?![\'"]?\*\*\*)' . $value . '/i' => '$1$2$3***',
         // `password <value>`, `client_secret <value>`: the value has a digit or a sign, so prose stays.
         '/\b(' . $name . ')\s+(?!\*\*\*)(?=\S*[0-9!@#$%^&*+=?])(?!(?:is|was|of|for|and|or|to|the|a|an|reset|field|change|policy)\b)(\S+)/i' => '$1 ***',
         '/(?<!\S)(--password|--pass|--token|--secret|--api-key)(\s+|=)(?!\*\*\*)(\S+)/i' => '$1$2***',
@@ -198,6 +216,11 @@ function rl_clean(string $text): array
     // `redis-cli -a <password>` (also glued, and --pass).
     if (preg_match('/\bredis-cli\b/i', $text)) {
         $text = (string) preg_replace('/(?<!\S)-a(\s*)(?!\*\*\*)(\S+)/', '-a$1***', $text, -1, $replaced);
+        $count += $replaced;
+    }
+    // `docker login -p <password>`.
+    if (preg_match('/\bdocker\s+login\b/i', $text)) {
+        $text = (string) preg_replace('/(?<!\S)-p(\s+)(?!\*\*\*)(\S+)/', '-p$1***', $text, -1, $replaced);
         $count += $replaced;
     }
     foreach ($patterns as $pattern => $replacement) {
@@ -363,7 +386,7 @@ function rl_init(string $root, array $run, ?string $title): int
         return rl_error("cannot create {$run['rel']}/");
     }
     $created = [];
-    if ($run['kind'] === 'spryker-bugfix' && !is_file($root . '/.ai-dev/.gitignore')) {
+    if (!is_file($root . '/.ai-dev/.gitignore')) {
         file_put_contents($root . '/.ai-dev/.gitignore', "*\n");
         $created[] = '.ai-dev/.gitignore';
     }

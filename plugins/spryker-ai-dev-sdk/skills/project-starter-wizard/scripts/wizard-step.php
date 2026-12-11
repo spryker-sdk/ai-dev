@@ -91,7 +91,7 @@ const WS_HOSTS_REASON = '/etc/hosts declined';
 /** A working-tree file whose change asks for a design acceptance: templates, styles, theming files. */
 const WS_FRONTEND_PATTERN = '#(\.(twig|scss|sass|css|less)$)|(^data/configuration/[^/]+\.ya?ml$)#';
 
-/** Test seam: another validate.php (a fixture). */
+/** Test seam: another validate.php (a fixture). It counts only when AIDEV_HOOK_TEST=1 is set too. */
 const WS_VALIDATE_ENV = 'SPRYKER_WIZARD_STEP_VALIDATE';
 
 const WS_HELP = <<<'HELP'
@@ -396,7 +396,7 @@ function ws_validate_path(): string
 {
     $override = getenv(WS_VALIDATE_ENV);
 
-    return is_string($override) && $override !== '' ? $override : dirname(__DIR__, 2) . '/spryker-import-tools/scripts/validate.php';
+    return getenv('AIDEV_HOOK_TEST') === '1' && is_string($override) && $override !== '' ? $override :dirname(__DIR__, 2) . '/spryker-import-tools/scripts/validate.php';
 }
 
 /**

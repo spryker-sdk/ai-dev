@@ -51,7 +51,7 @@ Do not copy a cookie value into the browser. Use the session file for the server
 php $RT/runtime.php fetch <app> <path> --as <user> --find '<text>'
 ```
 
-It sends one GET with the cookie jar and prints the status, the final path, the page title and how often the text occurs. Exit 0: HTTP 200 and the text found. Exit 1: the login page (log in again), another status or no text. Exit 2: no session file, or a path or host outside the deploy file. This proves the server, not the user flow: the result is `PASS (server only)`.
+It sends one GET with the cookie jar and prints the status, the final path, the page title and how often the text occurs. Exit 0: HTTP 200 and the text found. Exit 1: the login page (log in again), another status or no text. Exit 2: no session file, a path or host outside the deploy file, or a host that is not local without `--allow-remote`. This proves the server, not the user flow: the result is `PASS (server only)`.
 
 For the browser walk behind a login:
 

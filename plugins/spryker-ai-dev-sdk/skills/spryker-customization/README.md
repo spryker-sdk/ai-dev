@@ -252,6 +252,9 @@ including across self-correct iterations, which is what lets iteration N read wh
 | `decisions.md` | The **rationale** — each fork resolved without asking, plus an OPEN QUESTIONS / RISKS section that feeds the report's Caveats. |
 | `<stage>-<n>.log` | **Bulk output** from a subagent or gate (verifier runs, review findings, static-validation reports). |
 
+`init` also writes `.ai-dev/.gitignore` (`*`) when absent, so git does not track the run files. The
+project's own `.gitignore` is not changed.
+
 The Step 8 report is built *from* these files rather than from recollection, and it prints the
 `run.log` path so the commit decision can be audited.
 

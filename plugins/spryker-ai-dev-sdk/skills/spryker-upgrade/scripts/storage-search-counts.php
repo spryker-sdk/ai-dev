@@ -36,7 +36,8 @@
  * SPRYKER_BROKER_PASSWORD). --broker-url overrides the base URL: http or https only; it gets the user
  * and password of its own user info, else those of the environment only when its host is the broker
  * host of the environment, else none. An answer that is not a non-empty JSON list of queues with a
- * count (`messages`, else `messages_ready` + `messages_unacknowledged`) is exit 2. It also records a
+ * count (`messages`, else `messages_ready` + `messages_unacknowledged`) is exit 2. A redirect is not
+ * followed: it is exit 2, and the message names the host of the URL. It also records a
  * hash of data/import/**\/*.yml (any depth) and config/Shared/stores.php (the project root is two
  * folders above this file, or --project); no yml file there is exit 2. --compare refuses (exit 1)
  * when the hashes differ.
@@ -215,8 +216,15 @@ function ssc_queue_lengths(array $env, ?string $baseUrl = null, ?callable $fetch
     }
     $fetch ??= static function (string $url, ?string $userPassword): ?string {
         $header = $userPassword === null ? '' : 'Authorization: Basic ' . base64_encode($userPassword) . "\r\n";
-        $context = stream_context_create(['http' => ['timeout' => 15, 'header' => $header, 'ignore_errors' => true]]);
+        // No redirect is followed: a redirect would send the Authorization header to the new URL.
+        $context = stream_context_create(['http' => ['timeout' => 15, 'header' => $header, 'ignore_errors' => true, 'follow_location' => 0]]);
         $body = @file_get_contents($url, false, $context);
+        $status = (string)((function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : ($http_response_header ?? null))[0] ?? '');
+        if (preg_match('#^HTTP/\S+\s+(3\d\d)#', $status, $m) === 1) {
+            fwrite(STDERR, sprintf("The broker at %s answered a redirect (HTTP %s). Redirects are not followed: pass the final URL with --broker-url.\n", (string)parse_url($url, PHP_URL_HOST), $m[1]));
+
+            return null;
+        }
 
         return $body === false ? null : $body;
     };
@@ -422,7 +430,7 @@ function ssc_main(array $argv): int
         $connection = ssc_connection($options, getenv());
         $lengths = ssc_queue_lengths(getenv(), $options['broker-url'] ?? null);
         if ($lengths === null) {
-            fwrite(STDERR, "Cannot read the queue lengths: no broker host (set SPRYKER_BROKER_API_HOST or pass --broker-url), no answer, an error answer, no queue, or a queue without a message count. No snapshot written.\n");
+            fwrite(STDERR, "Cannot read the queue lengths: no broker host (set SPRYKER_BROKER_API_HOST or pass --broker-url), no answer, a redirect, an error answer, no queue, or a queue without a message count. No snapshot written.\n");
 
             return 2;
         }

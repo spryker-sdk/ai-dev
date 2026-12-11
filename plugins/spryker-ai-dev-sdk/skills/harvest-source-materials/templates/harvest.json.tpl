@@ -31,6 +31,7 @@
         "delay_ms": 400,
         "retries": 2,
         "timeout_s": 20,
-        "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+        "user_agent": "spryker-ai-dev-harvest/1.0 (+https://github.com/spryker-sdk/ai-dev)",
+        "ignore_robots": false
     }
 }

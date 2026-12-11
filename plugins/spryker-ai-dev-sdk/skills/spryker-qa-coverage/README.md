@@ -95,7 +95,7 @@ Everything runs through `spryker-runtime`; the case picks the lightest mode that
 | A request confirmed to originate from a real UI action | Chrome + network capture | **endpoint(button-driven)** |
 | Endpoint contract: status, shape, fields | HTTP/API (Mode 2) | **endpoint(synthetic)** |
 | Multi-step / CSRF flow, repeated runs | Browser-seeded curl (Mode 4) | **endpoint(synthetic)** |
-| CSRF endpoint where the token can't be read, or a broken control | Page-context fetch (Mode 5) | **endpoint(synthetic)** |
+| A broken control (never a blocked or denied step) | Page-context fetch (Mode 5) | **endpoint(synthetic)** |
 | Data created/changed, command behavior | Console/CLI (Mode 1) | **console** |
 | Data actually persisted / published | DB, Redis, Elasticsearch, queues | **storage** |
 

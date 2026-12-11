@@ -9,7 +9,8 @@
  *                     [--sniffer "<command>"] [--env NAME=VALUE]... [--codecept-options "<options>"]...
  *                     [--memory-limit <value>] [--pin-dir <dir>] [--force]
  *
- *   <run>   baseline, post-tooling, detect, verify, final, after, or another lower-case name.
+ *   <run>   baseline, post-tooling, detect, verify, final, after, or another lower-case name. A name
+ *           that starts with `baseline-` is a usage error: its logs can replace the baseline logs.
  *   <tool>  phpstan, sniffer, evaluator, codecept-build, tests. codecept-build runs first, the other
  *           tools in the order given: a sniffer that reads tests/ needs the generated actor classes.
  *
@@ -420,6 +421,10 @@ function rt_parse_args(array $args): array|string
     $run = array_shift($positional);
     if ($run === null || !preg_match('/^[a-z0-9][a-z0-9-]*$/', $run)) {
         return 'The first argument is the run name (lower-case letters, digits and dashes).';
+    }
+    // phpstan-baseline-run.txt is the PHPStan log of the baseline: a run "baseline-run" would replace it.
+    if (str_starts_with($run, 'baseline-')) {
+        return "A run name must not start with \"baseline-\": its log files can replace the baseline logs. Use another name: $run";
     }
     if ($positional === []) {
         return 'Name at least one tool.';

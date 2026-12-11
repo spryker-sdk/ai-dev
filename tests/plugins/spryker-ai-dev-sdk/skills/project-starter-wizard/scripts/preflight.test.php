@@ -49,7 +49,7 @@ function project(string $name): string
 function preflight(string $project, array $probes, array $args = [], array $extraEnv = []): array
 {
     file_put_contents($project . '/../probes-' . basename($project) . '.json', json_encode($probes));
-    $env = ['PATH' => (string) getenv('PATH'), 'SPRYKER_PREFLIGHT_PROBES' => $project . '/../probes-' . basename($project) . '.json'] + $extraEnv;
+    $env = ['PATH' => (string) getenv('PATH'), 'AIDEV_HOOK_TEST' => '1', 'SPRYKER_PREFLIGHT_PROBES' => $project . '/../probes-' . basename($project) . '.json'] + $extraEnv;
     $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/preflight.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, $env);
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -125,6 +125,20 @@ foreach ($calls as $call) {
 }
 check('every probe is a reading command (no rm, sudo, clone, prune, stop, checkout)', count($calls) >= 12 && $writers === []);
 
+// --- the probe seam counts only with AIDEV_HOOK_TEST=1 (pc_fixture() in a child process; no probe runs) ---
+file_put_contents($tmp . '/seam-probes.json', json_encode(['env' => ['HOME' => '/seam']]));
+$seam = static function (array $env) use ($tmp): string {
+    $process = proc_open([PHP_BINARY, '-r', 'require $argv[1]; echo json_encode(pc_fixture());', SCRIPT_DIR . '/preflight.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, ['PATH' => (string) getenv('PATH'), 'SPRYKER_PREFLIGHT_PROBES' => $tmp . '/seam-probes.json'] + $env);
+    $output = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($process);
+
+    return $output;
+};
+check('SPRYKER_PREFLIGHT_PROBES without AIDEV_HOOK_TEST=1: ignored', $seam([]) === 'null');
+check('SPRYKER_PREFLIGHT_PROBES with AIDEV_HOOK_TEST=1: used', $seam(['AIDEV_HOOK_TEST' => '1']) === '{"env":{"HOME":"\/seam"}}');
+
 // --- a machine with nothing to do ---
 $p = project('good');
 mkdir($p . '/docker');
@@ -149,6 +163,10 @@ check('evidence: namespaces as committed, the decision left to the model', str_c
 check('baseline: a sound baseline is reported with its counts', str_contains((string) file_get_contents($p . '/.ai-dev/preflight-report.md'), 'gate baseline: sound (3 gating, 2 warning findings recorded)'));
 check('not checked: real business data needs a database query', str_contains(bucket($out, 'NOT CHECKED'), 'real business data'));
 check('the report file holds every bucket', str_contains((string) file_get_contents($p . '/.ai-dev/preflight-report.md'), '## INFO'));
+check('.ai-dev/.gitignore `*` is written; the project .gitignore is not', (string) @file_get_contents($p . '/.ai-dev/.gitignore') === "*\n" && !is_file($p . '/.gitignore'));
+file_put_contents($p . '/.ai-dev/.gitignore', "*\n!keep\n");
+preflight($p, good_probes($p));
+check('an existing .ai-dev/.gitignore is kept', file_get_contents($p . '/.ai-dev/.gitignore') === "*\n!keep\n");
 
 // --- a machine with work for the developer and for the model ---
 $q = project('work');
