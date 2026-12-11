@@ -16,7 +16,8 @@
  *   php bin/lint-plugins.php --strict             Treat warnings as errors too.
  *   php bin/lint-plugins.php --print-allowances   Print the size allowances and the harness-token
  *                                                 counts of the current tree, then exit 0.
- *   php bin/lint-plugins.php --root=<dir>         Lint another tree (used by the tests).
+ *   php bin/lint-plugins.php --root=<dir>         Lint another tree (used by the tests). An empty value
+ *                                                 or a missing directory exits 2.
  */
 
 declare(strict_types=1);
@@ -25,7 +26,15 @@ $rootOption = null;
 
 foreach ($argv as $argument) {
     if (str_starts_with($argument, '--root=')) {
-        $rootOption = rtrim(substr($argument, strlen('--root=')), '/');
+        $rootOption = substr($argument, strlen('--root='));
+
+        if ($rootOption === '' || !is_dir($rootOption)) {
+            fwrite(STDERR, sprintf("--root= needs an existing directory; \"%s\" is not one.\n", $rootOption));
+
+            exit(2);
+        }
+
+        $rootOption = rtrim($rootOption, '/') ?: '/';
     }
 }
 

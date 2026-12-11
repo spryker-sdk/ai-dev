@@ -74,7 +74,9 @@ attempt task. The task list is the live, at-a-glance checklist a human (or a res
 see where the run stands — it **survives compaction and scheduled wake-ups**, complementing the
 append-only `run.log` timeline (the log is the history; the task list is the current state). This is the
 same pattern the PRD workflow uses. Details: [stages.md](stages.md) § Step 0 (plan task list) and
-[reference.md](reference.md) § Plan task list.
+[reference.md](reference.md) § Plan task list. A resumed run starts with `php <RUN-LOG> show
+spryker-bugfix/<bugfix-id>`: it prints the open steps, the OPEN items, the attempt, the branch and the
+last lines of `run.log`.
 
 ## Principles (summary)
 

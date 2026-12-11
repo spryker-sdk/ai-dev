@@ -40,6 +40,20 @@ function project(string $name): string
     return $dir;
 }
 
+/** A clone that ships another namespace: every Pyz of the fixture, in paths and contents, becomes $shipped. */
+function project_shipping(string $name, string $shipped): string
+{
+    global $tmp;
+    $dir = $tmp . '/' . $name;
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(FIXTURE_PROJECT, FilesystemIterator::SKIP_DOTS)) as $file) {
+        $target = $dir . '/' . str_replace('Pyz', $shipped, substr($file->getPathname(), strlen(FIXTURE_PROJECT) + 1));
+        @mkdir(dirname($target), 0777, true);
+        file_put_contents($target, str_replace('Pyz', $shipped, (string) file_get_contents($file->getPathname())));
+    }
+
+    return $dir;
+}
+
 /** @return array{0: int, 1: string} */
 function run(string $project, array $args): array
 {
@@ -85,8 +99,12 @@ $tmp = (string) realpath($tmp);
 $p = project('usage');
 [$exit, $out] = run($p, ['--help']);
 check('--help exits 0 and names the three modes', $exit === 0 && str_contains($out, 'register') && str_contains($out, 'seed') && str_contains($out, 'check') && str_contains($out, 'Exit codes'));
-[$exit] = run($p, ['nonsense']);
-check('unknown mode exits 2', $exit === 2);
+[$exit, $out] = run($p, ['nonsense']);
+check('unknown mode exits 2 and names the valid modes', $exit === 2 && str_contains($out, 'register, seed, check'));
+[$exit, $out] = run($p, ['register', '--dry-run']);
+check('unknown argument exits 2 and names the valid flags', $exit === 2 && str_contains($out, '--namespace <Ns>') && str_contains($out, '--plan'));
+[$exit, $out] = run($p, ['check', '--namespace', 'Acme', '--plan']);
+check('--plan with check exits 2: check writes nothing to the project anyway', $exit === 2 && str_contains($out, '--plan'));
 [$exit, $out] = run($p, ['register']);
 check('no --namespace and no state file exits 2', $exit === 2 && str_contains($out, 'project-setup.md'));
 [$exit, $out] = run($p, ['register', '--namespace', 'acme']);
@@ -172,6 +190,7 @@ check('a second seed changes nothing', $exit === 0 && snapshot($p) === $after);
 file_put_contents($seed . '/Example/ExampleCest.php', "<?php\n// edited by the team\n");
 [$exit, $out] = run($p, ['seed', '--namespace', 'Acme']);
 check('an edited seed file is kept', file_get_contents($seed . '/Example/ExampleCest.php') === "<?php\n// edited by the team\n" && str_contains((string) file_get_contents($p . '/.ai-dev/configure-codebase/seed.md'), 'kept: tests/AcmeTest/Shared/Example/Example/ExampleCest.php'));
+check('a kept seed file with other content is named in the output, exit 1', $exit === 1 && str_contains($out, 'kept: tests/AcmeTest/Shared/Example/Example/ExampleCest.php'));
 
 $p = project('seed-no-module');
 $templates = SCRIPT_DIR . '/../templates/seed';
@@ -209,8 +228,46 @@ file_put_contents($p . '/tsconfig.base.json', "{\n    // a comment\n    \"includ
 [$exit] = run($p, ['check', '--namespace', 'Acme']);
 check('a tsconfig that does not parse as JSON is a finding', str_contains((string) file_get_contents($p . '/.ai-dev/configure-codebase/check.md'), 'tsconfig.base.json does not parse as JSON'));
 
+// --- --plan: prints what register and seed would do, writes nothing ---
+$p = project('plan');
+$before = snapshot($p);
+[$exit, $out] = run($p, ['register', '--namespace', 'Acme', '--plan']);
+check('register --plan: the planned edits, exit 1, nothing written (no detail file either)', $exit === 1 && str_contains($out, 'plan:') && str_contains($out, 'config_default-docker.dev.php:7 GlueBackendApiApplicationConstants::PROJECT_NAMESPACES') && str_contains($out, 'composer.json autoload: to change') && snapshot($p) === $before && !is_dir($p . '/.ai-dev') && !is_dir($p . '/src/Acme'));
+[$exit, $out] = run($p, ['seed', '--namespace', 'Acme', '--plan']);
+check('seed --plan: the seed files and the include lines it would add, exit 1, nothing written', $exit === 1 && str_contains($out, 'to write: codeception.yml, Example/ExampleCest.php, Example/ProjectNamespaceCest.php') && str_contains($out, 'to change: codeception.yml, tests/codeception.acceptance.yml, tests/codeception.ci.functional.yml') && !str_contains($out, 'no include line added') && snapshot($p) === $before && !is_dir($p . '/.ai-dev'));
+run($p, ['register', '--namespace', 'Acme']);
+run($p, ['seed', '--namespace', 'Acme']);
+$after = snapshot($p);
+[$exit, $out] = run($p, ['register', '--namespace', 'Acme', '--plan']);
+[$exit2, $out2] = run($p, ['seed', '--namespace', 'Acme', '--plan']);
+check('--plan after register and seed: nothing to do, exit 0, nothing written', $exit === 0 && $exit2 === 0 && snapshot($p) === $after);
+
+// --- a clone that ships another namespace than Pyz ---
+$p = project_shipping('shipped-demo', 'Demo');
+[$exit, $out] = run($p, ['register', '--namespace', 'Demo']);
+check('the shipped namespace is refused as the custom one, exit 2', $exit === 2 && str_contains($out, 'shipped'));
+[$exit, $out] = run($p, ['register', '--namespace', 'Acme']);
+$base = (string) file_get_contents($p . '/config/Shared/config_default.php');
+check('register on a Demo clone: Acme first, Demo kept, no Pyz', $exit === 0 && substr_count($base, "PROJECT_NAMESPACES] = [\n    'Acme',\n    'Demo',\n];") === 2 && !str_contains($base, 'Pyz'));
+check("register on a Demo clone: 'src/Acme' after 'src/Demo'", str_contains((string) file_get_contents($p . '/config/GlueStorefront/packages/spryker_api_platform.php'), "        'src/Demo',\n        'src/Acme',\n"));
+[$exit, $out] = run($p, ['seed', '--namespace', 'Acme']);
+check('seed on a Demo clone: every config patched next to the DemoTest and src/Demo entries, exit 0', $exit === 0 && str_contains((string) file_get_contents($p . '/codeception.yml'), "    - tests/AcmeTest/*/*\n    - tests/DemoTest/*/*") && str_contains((string) file_get_contents($p . '/codeception.yml'), "['src/Acme/*.php', 'src/Demo/*.php']") && str_contains((string) file_get_contents($p . '/tests/codeception.ci.functional.yml'), "            - 'src/Acme/*.php'\n            - 'src/Demo/*.php'"));
+$yml = (string) file_get_contents($p . '/tests/AcmeTest/Shared/Example/codeception.yml');
+check('seed on a Demo clone: the seed module names Demo, not Pyz', str_contains($yml, "projectNamespaces: ['Acme', 'Demo']") && str_contains($yml, '\\DemoTest\\Shared\\Testify\\Helper\\Environment') && !str_contains($yml . (string) file_get_contents($p . '/tests/AcmeTest/Shared/Example/Example/ProjectNamespaceCest.php'), 'Pyz'));
+[$exit, $out] = run($p, ['check', '--namespace', 'Acme']);
+check("check on a Demo clone: the hand edits name ['Acme', 'Demo'], no Pyz finding", $exit === 1 && str_contains($out, '3 finding(s)') && str_contains($out, "set ['Acme', 'Demo']") && !str_contains($out, 'Pyz'));
+$cart = $p . '/tests/DemoTest/Zed/Cart/codeception.yml';
+file_put_contents($cart, str_replace(["projectNamespaces: ['Demo']", '\\SprykerTest\\Shared\\Store\\Helper\\StoreDependencyHelper'], ["projectNamespaces: ['Acme', 'Demo']", '\\DemoTest\\Shared\\Store\\Helper\\StoreDependencyHelper'], (string) file_get_contents($cart)));
+file_put_contents($p . '/test-autoload.php', str_replace("=== 'DemoTest'", "=== 'DemoTest' || \$classNameParts[0] === 'AcmeTest'", (string) file_get_contents($p . '/test-autoload.php')));
+[$exit, $out] = run($p, ['check', '--namespace', 'Acme']);
+check('check on a Demo clone: the project store helper is looked for under tests/DemoTest', $exit === 1 && str_contains($out, 'tests/DemoTest/Shared/Store/_support/Helper/StoreDependencyHelper.php is absent'));
+mkdir($p . '/tests/DemoTest/Shared/Store/_support/Helper', 0777, true);
+file_put_contents($p . '/tests/DemoTest/Shared/Store/_support/Helper/StoreDependencyHelper.php', "<?php\n");
+[$exit, $out] = run($p, ['check', '--namespace', 'Acme']);
+check('check on a Demo clone with every edit in place: no finding, exit 0', $exit === 0 && str_contains($out, 'check: Acme — no finding') && !is_dir($p . '/tests/PyzTest') && !is_dir($p . '/src/Pyz'));
+
 // --- writes stay inside the project ---
-check('nothing is written outside the case folders', array_values(array_diff(scandir($tmp) ?: [], ['.', '..'])) === ['check-after', 'check-before', 'check-empty-include', 'register', 'register-manual', 'seed', 'seed-no-module', 'usage']);
+check('nothing is written outside the case folders', array_values(array_diff(scandir($tmp) ?: [], ['.', '..'])) === ['check-after', 'check-before', 'check-empty-include', 'plan', 'register', 'register-manual', 'seed', 'seed-no-module', 'shipped-demo', 'usage']);
 
 exec('rm -rf ' . escapeshellarg($tmp));
 echo "\n{$count} checks, {$failures} failed\n";

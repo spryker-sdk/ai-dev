@@ -242,7 +242,8 @@ and prints one line per tool: exit code, result (error count, or tests passed/fa
 failing suites) and log file. A tool whose output holds no result is reported as "did not run".
 The baseline run pins the sniffer entry point (detected, or `--sniffer`), the `--env` variables and
 the `--codecept-options` in `tool-invocation.json`; later runs use the pin (`--pin-dir` reads it from
-another directory) and refuse values that differ from it. A project with several test configurations
+another directory) and refuse values that differ from it. A repeated baseline run refuses them too;
+`--force` replaces the pin. A project with several test configurations
 gives `--codecept-options` once for each (`--codecept-options "-c codeception.api.yml"`): the tests
 tool runs `codecept run` once per configuration into one log, and a configuration that did not start
 makes it "did not run". A sniffer or evaluator output without a result line and with an exit code

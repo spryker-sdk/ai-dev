@@ -147,7 +147,15 @@ file_put_contents($p . '/composer.lock', json_encode($lock));
 [$exit, $out] = run($p, ['composer', '--write']);
 $composer = json_decode((string) file_get_contents($p . '/composer.json'), true);
 check('standalone: the sync commands are printed, not run', str_contains($out, 'composer update --lock, then composer install'));
+check('standalone: the sync is a pending step, so --write exits 1', $exit === 1);
 check('an installer type another package uses is kept', ($composer['extra']['installer-types'] ?? []) === ['spryker-test'] && str_contains($out, 'keep extra.installer-types "spryker-test"'));
+[$exit, $out] = run($p, ['composer', '--write']);
+check('standalone, a second run: the sync is still pending while vendor/ holds a package, exit 1', $exit === 1 && str_contains($out, 'nothing of the two packages left') && str_contains($out, 'composer update --lock, then composer install'));
+exec('rm -rf ' . escapeshellarg($p . '/vendor/spryker'));
+$lock['packages-dev'] = array_values(array_filter($lock['packages-dev'], static fn (array $l): bool => !str_starts_with($l['name'], 'spryker/cypress') && !str_starts_with($l['name'], 'spryker/robot')));
+file_put_contents($p . '/composer.lock', json_encode($lock));
+[$exit, $out] = run($p, ['composer', '--write']);
+check('standalone, after the sync: nothing left, exit 0', $exit === 0 && !str_contains($out, 'composer update'));
 
 $p = project('composer-format');
 file_put_contents($p . '/composer.json', str_replace('"spryker/kernel": "^3.80.0"', '"spryker/kernel":"^3.80.0"', (string) file_get_contents($p . '/composer.json')));
@@ -280,6 +288,21 @@ run($p, ['vendor', '--from', source('render-other-folder')]);
 mkdir($p . '/.github/skills', 0777, true);
 [$exit, $out] = run($p, ['render-skill', '--harness', 'claude', '--locator', 'data-qa', '--ci-jobs', 'cypress-e2e']);
 check('the only existing skills folder is used, whatever the harness', $exit === 0 && is_file($p . '/.github/skills/cypress-tests/SKILL.md') && !is_dir($p . '/.claude'));
+$p = project('render-vscode');
+run($p, ['vendor', '--from', source('render-vscode')]);
+[$exit, $out] = run($p, ['render-skill', '--harness', 'vscode', '--locator', 'data-qa', '--ci-jobs', 'cypress-e2e']);
+check('--harness vscode renders the copilot form into .github/skills', $exit === 0 && is_file($p . '/.github/skills/cypress-tests/SKILL.md') && !is_dir($p . '/.claude'));
+[$exit, $out] = run($p, ['render-skill', '--harness', 'claude', '--locator', 'data-qa']);
+check('a project with a workflow file: --ci-jobs is required, exit 2', $exit === 2 && str_contains($out, '--ci-jobs'));
+$p = project('render-no-ci');
+run($p, ['vendor', '--from', source('render-no-ci')]);
+exec('rm -rf ' . escapeshellarg($p . '/.github/workflows'));
+[$exit, $out] = run($p, ['render-skill', '--harness', 'claude', '--locator', 'data-qa']);
+$text = (string) @file_get_contents($p . '/.claude/skills/cypress-tests/SKILL.md');
+check('no workflow file: --ci-jobs is optional, the CI section names no job', $exit === 0 && str_contains($text, '## CI') && !str_contains($text, '{{') && !str_contains($text, 'The jobs '));
+@unlink($p . '/.claude/skills/cypress-tests/SKILL.md');
+[$exit, $out] = run($p, ['render-skill', '--harness', 'claude', '--locator', 'data-qa', '--ci-jobs', 'e2e-pipeline']);
+check('no workflow file: the given --ci-jobs of another CI system are rendered as given', $exit === 0 && str_contains((string) @file_get_contents($p . '/.claude/skills/cypress-tests/SKILL.md'), '`e2e-pipeline`'));
 
 // --- writes stay inside the project ---
 $outside = array_values(array_diff(scandir($tmp . '/vendor') ?: [], ['.', '..']));

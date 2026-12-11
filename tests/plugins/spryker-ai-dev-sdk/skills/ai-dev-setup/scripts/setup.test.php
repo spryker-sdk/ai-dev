@@ -55,6 +55,7 @@ function probes(string $root, array $override = []): array
             'claude-mcp-list' => ['out' => str_replace('__ROOT__', $root, (string) file_get_contents(FIXTURES . '/host/claude-mcp-list.txt'))],
             'sdk-console' => ['out' => "Available commands:\n ai-dev\n  ai-dev:mcp-server   Starts the MCP server\n  ai-dev:setup        Sets up AI tools\n cache\n  cache:empty-all\n"],
             'composer-outdated' => ['out' => '{"name": "spryker-sdk/ai-dev", "versions": ["0.6.6"], "latest": "0.7.0"}'],
+            'git-check-ignore' => ['exit' => 1, 'out' => ''],
         ],
         'env' => ['HOME' => '/home/dev'],
         'paths' => [],
@@ -100,7 +101,7 @@ $tmp = (string) realpath($tmp);
 $source = (string) file_get_contents(SCRIPT_DIR . '/setup.php');
 check('no plugin-root or skill-dir variable in the script', !str_contains($source, 'CLAUDE_PLUGIN_ROOT') && !str_contains($source, 'CLAUDE_SKILL_DIR'));
 preg_match_all("/as_probe\\('([a-z-]+)', \\[([^\\]]+)\\]/", $source, $calls, PREG_SET_ORDER);
-$known = ['claude mcp list', 'composer --version', 'composer outdated', '$sdk help', 'docker/sdk cli console'];
+$known = ['claude mcp list', 'composer --version', 'composer outdated', '$sdk help', 'docker/sdk cli console', 'git check-ignore'];
 $unexpected = [];
 foreach ($calls as $call) {
     $command = str_replace(["'", ', ', '$root . \'/docker/sdk\'', '$root . /docker/sdk', 'AS_PACKAGE'], ['', ' ', 'docker/sdk', 'docker/sdk', 'pkg'], $call[2]);
@@ -112,7 +113,7 @@ foreach ($calls as $call) {
         $unexpected[] = $command;
     }
 }
-check('every host probe is a reading command (no mcp add, no require): ' . implode('; ', $unexpected), $unexpected === [] && count($calls) === 5);
+check('every host probe is a reading command (no mcp add, no require): ' . implode('; ', $unexpected), $unexpected === [] && count($calls) === 6);
 check('the script never runs an mcp add command', preg_match("/\\['(claude|copilot)', 'mcp', 'add'/", $source) === 0);
 
 // --- the probe seam counts only with AIDEV_HOOK_TEST=1 (as_fixture() in a child process; no probe runs) ---
@@ -281,6 +282,58 @@ file_put_contents($p . '/' . PROVIDER, $braces);
 $after = (string) file_get_contents($p . '/' . PROVIDER);
 check('a { in a string: the registration lands before the return of getConsoleCommands()', str_contains($after, "            \$commands[] = new AiToolSetupConsole();\n        }\n\n        return \$commands;") && !str_contains($after, '$plugins[] = new'));
 
+$imports = "use Spryker\\Zed\\Kernel\\Container;\nuse SprykerSdk\\Zed\\AiDev\\Communication\\Console\\AiToolSetupConsole;\nuse SprykerSdk\\Zed\\AiDev\\Communication\\Console\\McpServerConsole;\n";
+$p = project('install-comment');
+$commented = str_replace(
+    ["use Spryker\\Zed\\Kernel\\Container;\n", "        return \$commands;\n    }\n}"],
+    [$imports, "        // \$commands[] = new McpServerConsole();\n        /* \$commands[] = new AiToolSetupConsole(); */\n\n        return \$commands;\n    }\n}"],
+    (string) file_get_contents($p . '/' . PROVIDER),
+);
+file_put_contents($p . '/' . PROVIDER, $commented);
+[$exit, $out] = run($p, ['install']);
+check('a registration in a comment is not wired: both registrations named, exit 1', $exit === 1 && str_contains($out, 'lacks McpServerConsole (registration), AiToolSetupConsole (registration)'));
+[$exit, $out] = run($p, ['install', '--wire']);
+$after = (string) file_get_contents($p . '/' . PROVIDER);
+check('a registration in a comment: --wire adds the two registrations, no import, the comments kept', str_contains($out, '2 line(s) added') && substr_count($after, 'Console\\McpServerConsole;') === 1 && str_contains($after, "            \$commands[] = new McpServerConsole();\n        }") && str_contains($after, '// $commands[] = new McpServerConsole();'));
+
+$p = project('install-alias');
+mkdir($p . '/src/Generated/Shared/Transfer', 0777, true);
+touch($p . '/src/Generated/Shared/Transfer/AiDevGitHubPromptTransfer.php');
+$aliased = str_replace(
+    ["use Spryker\\Zed\\Kernel\\Container;\n", "        return \$commands;\n    }\n}"],
+    ["use Spryker\\Zed\\Kernel\\Container;\nuse SprykerSdk\\Zed\\AiDev\\Communication\\Console\\AiToolSetupConsole as AiSetup;\nuse SprykerSdk\\Zed\\AiDev\\Communication\\Console\\McpServerConsole as Mcp;\n", "        \$commands[] = new Mcp();\n\n        return \$commands;\n    }\n}"],
+    (string) file_get_contents($p . '/' . PROVIDER),
+);
+file_put_contents($p . '/' . PROVIDER, $aliased);
+[$exit, $out] = run($p, ['install', '--wire']);
+$after = (string) file_get_contents($p . '/' . PROVIDER);
+check('an import with an alias is seen: only the AiSetup registration is added, under the alias', str_contains($out, '1 line(s) added') && substr_count($after, 'McpServerConsole') === 1 && substr_count($after, 'AiToolSetupConsole') === 1 && str_contains($after, "        if (class_exists(AiSetup::class)) {\n            \$commands[] = new AiSetup();\n        }"));
+[$exit, $out] = run($p, ['install', '--wire']);
+check('an import with an alias: a second --wire changes nothing and exits 0', $exit === 0 && file_get_contents($p . '/' . PROVIDER) === $after && str_contains($out, 'nothing to add'));
+
+$p = project('install-crlf');
+mkdir($p . '/src/Generated/Shared/Transfer', 0777, true);
+touch($p . '/src/Generated/Shared/Transfer/AiDevGitHubPromptTransfer.php');
+$crlf = str_replace("\n", "\r\n", (string) file_get_contents($p . '/' . PROVIDER));
+file_put_contents($p . '/' . PROVIDER, $crlf);
+[$exit, $out] = run($p, ['install', '--wire']);
+$after = (string) file_get_contents($p . '/' . PROVIDER);
+check('CRLF line ends: --wire adds 4 lines, every line ends with CRLF', str_contains($out, '4 line(s) added') && preg_match('/(?<!\r)\n/', $after) === 0 && str_contains($after, "use SprykerSdk\\Zed\\AiDev\\Communication\\Console\\McpServerConsole;\r\n"));
+check('CRLF line ends: the guard has the 4-space indent of the method body', str_contains($after, "\r\n        if (class_exists(McpServerConsole::class)) {\r\n            \$commands[] = new McpServerConsole();\r\n        }\r\n\r\n"));
+[$exit, $out] = run($p, ['install', '--wire']);
+check('CRLF line ends: a second --wire changes nothing and exits 0', $exit === 0 && file_get_contents($p . '/' . PROVIDER) === $after);
+
+$p = project('install-name-taken');
+mkdir($p . '/src/Generated/Shared/Transfer', 0777, true);
+touch($p . '/src/Generated/Shared/Transfer/AiDevGitHubPromptTransfer.php');
+file_put_contents($p . '/' . PROVIDER, str_replace("use Spryker\\Zed\\Kernel\\Container;\n", "use Pyz\\Zed\\Mcp\\Communication\\Console\\McpServerConsole;\nuse Spryker\\Zed\\Kernel\\Container;\n", (string) file_get_contents($p . '/' . PROVIDER)));
+[$exit, $out] = run($p, ['install', '--wire']);
+$after = (string) file_get_contents($p . '/' . PROVIDER);
+exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($p . '/' . PROVIDER) . ' 2>&1', $lint, $lintExit);
+check('a short name taken by another import: no second import, the full class name registered, php -l passes', str_contains($out, '3 line(s) added') && !str_contains($after, 'use SprykerSdk\\Zed\\AiDev\\Communication\\Console\\McpServerConsole;') && str_contains($after, '$commands[] = new \\SprykerSdk\\Zed\\AiDev\\Communication\\Console\\McpServerConsole();') && $lintExit === 0);
+[$exit, $out] = run($p, ['install', '--wire']);
+check('a short name taken by another import: a second --wire changes nothing and exits 0', $exit === 0 && file_get_contents($p . '/' . PROVIDER) === $after && str_contains($out, 'nothing to add'));
+
 // --- mcp ---
 $p = project('mcp-claude');
 [$exit, $out] = run($p, ['mcp', '--harness', 'claude']);
@@ -288,6 +341,21 @@ check('connected entry: nothing to add', str_contains($out, 'user level: project
 check('stale entry for this project under another name is flagged', str_contains($out, 'stale: user-level entry spryker-project') && str_contains($out, 'claude mcp remove spryker-project'));
 check('an entry of another project is not flagged', !str_contains($out, 'other-shop'));
 check('mcp output stays within the line limit', line_count($out) <= 12);
+$p = project('mcp-failing');
+$failingList = probes($p, ['commands' => ['claude-mcp-list' => ['out' => "project: {$p}/docker/sdk console ai-dev:mcp-server -q - ✘ Failed to connect\n"]]]);
+[$exit, $out] = run($p, ['mcp', '--harness', 'claude'], $failingList);
+check('a failing user-level entry: exit 1, no re-registration now', $exit === 1 && str_contains($out, 'user level: project failing — do not re-register now'));
+[$exit, $out] = run($p, ['mcp', '--harness', 'claude', '--write', 'project'], $failingList);
+check('a failing user-level entry: --write project writes the file and exits 1', $exit === 1 && str_contains($out, '.mcp.json: added project'));
+$p = project('mcp-other-name');
+file_put_contents($p . '/.mcp.json', pretty(['mcpServers' => ['old-name' => ['type' => 'stdio', 'command' => 'docker/sdk', 'args' => ['console', 'ai-dev:mcp-server', '-q']]]]));
+[$exit, $out] = run($p, ['mcp', '--harness', 'copilot', '--write', 'project']);
+check('another name for this server: --write project adds the entry, asks about the old one, exits 1', $exit === 1 && str_contains($out, '.mcp.json: added project') && str_contains($out, '.mcp.json: old-name — another name for this server'));
+$p = project('mcp-ignored');
+[$exit, $out] = run($p, ['mcp', '--harness', 'copilot']);
+check('the plan names the git-ignore state of .mcp.json', str_contains($out, ".mcp.json: not git-ignored — the file lands in the team's diff"));
+[$exit, $out] = run($p, ['mcp', '--harness', 'copilot', '--write', 'project'], probes($p, ['commands' => ['git-check-ignore' => ['exit' => 0, 'out' => '']]]));
+check('a git-ignored .mcp.json: the write says so, exit 0, .gitignore not touched', $exit === 0 && str_contains($out, '.mcp.json: git-ignored — the entry stays on this machine') && !file_exists($p . '/.gitignore'));
 $p = project('mcp-copilot');
 [$exit, $out] = run($p, ['mcp', '--harness', 'copilot'], probes($p, ['paths' => ['copilot-mcp-config' => str_replace('__ROOT__', $p, (string) file_get_contents(FIXTURES . '/host/copilot-mcp-config.json'))]]));
 check('copilot: entry from the user config, -q missing is flagged', str_contains($out, 'user level: project configured') && str_contains($out, 'the entry has no -q'));

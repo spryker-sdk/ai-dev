@@ -274,6 +274,12 @@ check(
     $out,
 );
 
+// --- --root= ------------------------------------------------------------------------------
+foreach (['' => 'an empty value', $base . '/missing' => 'a missing directory'] as $root => $what) {
+    [$exit, $out] = lint($root);
+    check(sprintf('--root= with %s exits 2 with a message', $what), $exit === 2 && str_contains($out, '--root= needs an existing directory'), $out);
+}
+
 // --- clean up ----------------------------------------------------------------------
 exec('rm -rf ' . escapeshellarg($base));
 

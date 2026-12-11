@@ -10,8 +10,12 @@
  * Hits:
  *   tag             a line with `[AI-DEBUG]`
  *   test-group      a line with `@group AITestCase`
- *   fallback-write  a line with `ai-debug.log` (the file_put_contents fallback; the path can be on
- *                   a line after `file_put_contents(`)
+ *   fallback-write  a line with `ai-debug.log` (the file_put_contents fallback of logging.md,
+ *                   `/data/data/tmp/ai-debug.log`; the path can be on a line after `file_put_contents(`)
+ *   log-write       a `file_put_contents(` call with a `.log` path and FILE_APPEND, or an
+ *                   `error_log(<message>, 3, <file>)` call, on a line added since <base> (the diff,
+ *                   and new untracked .php files); not in vendor/ or node_modules/. A call that names
+ *                   `ai-debug.log` is a fallback-write hit only.
  *   logger-trait    a `LoggerTrait` line added since <base> (the diff, and new untracked files),
  *                   in a file where every logger call carries `[AI-DEBUG]` in its statement, or
  *                   there is none.
@@ -22,8 +26,8 @@
  * containers started with `docker/sdk -x`.
  *
  * The scan uses `git grep` (tracked and untracked files, not ignored ones) and `git diff`; without
- * git it reads the files under the paths and skips the logger-trait check. When the logger-trait
- * check cannot run (no git, or a --base that is not a commit), the result is "incomplete" with the
+ * git it reads the files under the paths and skips the logger-trait and log-write checks. When these
+ * checks cannot run (no git, or a --base that is not a commit), the result is "incomplete" with the
  * reason, never "clean".
  * The detail goes to .ai-dev/ai-debug-cleanup.md; the script writes nothing else. Values that look
  * like a secret in a hit line are printed as *** (rl_clean() of spryker-customization/scripts/run-log.php).
@@ -59,6 +63,8 @@ Hits:
   logger-trait    a LoggerTrait line added since --base (default HEAD: the uncommitted changes and
                   the new untracked files), in a file where every logger call carries [AI-DEBUG]
                   or there is none.
+  log-write       a file_put_contents( call with a .log path and FILE_APPEND, or an
+                  error_log(<message>, 3, <file>) call, added since --base; not in vendor/.
 To check: a file with an added LoggerTrait line that also logs without the tag. The added
 LoggerTrait lines and the untagged logger calls are printed with file:line. Remove them when they
 were added for debugging; when they are part of the feature, name the file in --keep.
@@ -71,9 +77,9 @@ Not checked: breakpoints set through an XDebug MCP bridge; containers started wi
 --limit <n>    lines printed for hits and files to check (default 20, 0 = all); every line is in
                .ai-dev/ai-debug-cleanup.md.
 
-Uses git grep and git diff; without git it reads the files and skips the logger-trait check.
-When the logger-trait check cannot run (no git, or a --base that is not a commit), the result is
-"incomplete" with the reason, never "clean".
+Uses git grep and git diff; without git it reads the files and skips the logger-trait and
+log-write checks. When these checks cannot run (no git, or a --base that is not a commit), the
+result is "incomplete" with the reason, never "clean".
 
 Exit codes: 0 clean (every check ran, every file to check is named in --keep); 1 hits, a file to
 check that is not named in --keep, or incomplete; 2 usage, not the project root, or none of the
@@ -235,6 +241,7 @@ function dc_logger_trait(string $root, array $paths, string $base): array
         return ['hits' => [], 'check' => [], 'error' => 'git diff could not run'];
     }
     $candidates = [];
+    $added = [];
     $file = null;
     $lineNumber = 0;
     foreach (explode("\n", $diff) as $row) {
@@ -246,6 +253,7 @@ function dc_logger_trait(string $root, array $paths, string $base): array
             if (preg_match('/\bLoggerTrait\b/', $row)) {
                 $candidates[] = ['file' => $file, 'line' => $lineNumber, 'kind' => 'logger-trait', 'text' => substr($row, 1)];
             }
+            $added[$file][] = $lineNumber;
             $lineNumber++;
         }
     }
@@ -258,6 +266,13 @@ function dc_logger_trait(string $root, array $paths, string $base): array
             if (preg_match('/^\s*use\s+(\\\\?Spryker\\\\Shared\\\\Log\\\\)?LoggerTrait\s*;/', $line)) {
                 $candidates[] = ['file' => $new, 'line' => $index + 1, 'kind' => 'logger-trait', 'text' => $line];
             }
+            $added[$new][] = $index + 1;
+        }
+    }
+    $writes = [];
+    foreach ($added as $changed => $numbers) {
+        if (array_intersect(explode('/', (string) $changed), DC_SKIP_DIRS) === []) {
+            $writes = array_merge($writes, dc_log_writes($root . '/' . $changed, (string) $changed, $numbers));
         }
     }
     $hits = [];
@@ -277,7 +292,46 @@ function dc_logger_trait(string $root, array $paths, string $base): array
     }
     usort($check, static fn (array $a, array $b): int => [$a['file'], $a['line']] <=> [$b['file'], $b['line']]);
 
-    return ['hits' => $hits, 'check' => $check, 'error' => null];
+    return ['hits' => array_merge($hits, $writes), 'check' => $check, 'error' => null];
+}
+
+/**
+ * The `.log` writes on the added lines of a file: `file_put_contents(` with a `.log` path and
+ * FILE_APPEND, or `error_log(<message>, 3, <file>)`. The statement runs from the call line to the line
+ * that ends with `;`, at most five lines. A statement with `ai-debug.log` is a fallback-write hit already.
+ *
+ * @param list<int> $numbers the added line numbers
+ *
+ * @return list<array{file: string, line: int, kind: string, text: string}>
+ */
+function dc_log_writes(string $path, string $file, array $numbers): array
+{
+    $lines = preg_split('/\r\n|\r|\n/', (string) @file_get_contents($path)) ?: [];
+    $writes = [];
+    foreach (array_unique($numbers) as $number) {
+        $line = $lines[$number - 1] ?? '';
+        if (!preg_match('/\b(file_put_contents|error_log)\s*\(/i', $line, $call)) {
+            continue;
+        }
+        $statement = '';
+        for ($i = $number - 1; $i < min($number + 4, count($lines)); $i++) {
+            $statement .= $lines[$i] . "\n";
+            if (str_ends_with(rtrim($lines[$i]), ';')) {
+                break;
+            }
+        }
+        if (stripos($statement, 'ai-debug.log') !== false) {
+            continue;
+        }
+        $logWrite = strtolower($call[1]) === 'file_put_contents'
+            ? preg_match('/\.log[\'"]/i', $statement) && preg_match('/\bFILE_APPEND\b/', $statement)
+            : preg_match('/,\s*3\s*,/', $statement);
+        if ($logWrite) {
+            $writes[] = ['file' => $file, 'line' => $number, 'kind' => 'log-write', 'text' => $line];
+        }
+    }
+
+    return $writes;
 }
 
 /**
@@ -440,13 +494,13 @@ function dc_main(array $argv): int
     if ($hits === null) {
         $scan = 'the files (no git)';
         $hits = dc_grep_files($root, $existing);
-        $notChecked[] = 'LoggerTrait lines added (needs git)';
+        $notChecked[] = 'LoggerTrait lines and log writes added (needs git)';
         $incomplete = 'the LoggerTrait check could not run (needs git)';
     } else {
         $scan = "git grep, tracked and untracked files; LoggerTrait lines added since {$base}";
         $logger = dc_logger_trait($root, $existing, $base);
         if ($logger['error'] !== null) {
-            $notChecked[] = "LoggerTrait lines added ({$logger['error']})";
+            $notChecked[] = "LoggerTrait lines and log writes added ({$logger['error']})";
             $incomplete = "the LoggerTrait check could not run ({$logger['error']})";
         }
         $hits = array_merge($hits, $logger['hits']);

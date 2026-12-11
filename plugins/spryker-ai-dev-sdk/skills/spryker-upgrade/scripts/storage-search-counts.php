@@ -34,8 +34,8 @@
  * API (SPRYKER_BROKER_API_HOST or SPRYKER_BROKER_HOST, port SPRYKER_BROKER_API_PORT or 15672; user and
  * password from SPRYKER_BROKER_API_USERNAME / SPRYKER_BROKER_API_PASSWORD, else SPRYKER_BROKER_USERNAME /
  * SPRYKER_BROKER_PASSWORD). --broker-url overrides the base URL: http or https only; it gets the user
- * and password of its own user info, else those of the environment only when its host is the broker
- * host of the environment, else none. An answer that is not a non-empty JSON list of queues with a
+ * and password of its own user info, else those of the environment only when its host and port are the
+ * broker host and API port of the environment, else none. An answer that is not a non-empty JSON list of queues with a
  * count (`messages`, else `messages_ready` + `messages_unacknowledged`) is exit 2. A redirect is not
  * followed: it is exit 2, and the message names the host of the URL. It also records a
  * hash of data/import/**\/*.yml (any depth) and config/Shared/stores.php (the project root is two
@@ -170,8 +170,9 @@ function ssc_count_tables(PDO $pdo, string $engine): array
 
 /**
  * The broker URL without its user info and the "user:password" to send to it: the user info of the URL,
- * else the credentials from the environment, but only when the URL host is the broker host of the
- * environment. Null when the URL is not http or https.
+ * else the credentials from the environment, but only when the URL host and port are the broker host
+ * and API port of the environment (no port in the URL: 80 for http, 443 for https). Null when the URL
+ * is not http or https.
  *
  * @param array<string, string> $env
  *
@@ -189,7 +190,9 @@ function ssc_broker_target(array $env, string $baseUrl): ?array
         return ['url' => $url, 'credentials' => rawurldecode($parts['user']) . ':' . rawurldecode($parts['pass'] ?? '')];
     }
     $envHosts = array_filter([$env['SPRYKER_BROKER_API_HOST'] ?? '', $env['SPRYKER_BROKER_HOST'] ?? '']);
-    if (!in_array(strtolower($parts['host']), array_map('strtolower', $envHosts), true)) {
+    $port = (int)($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+    $envPort = (int)($env['SPRYKER_BROKER_API_PORT'] ?? 15672);
+    if (!in_array(strtolower($parts['host']), array_map('strtolower', $envHosts), true) || $port !== $envPort) {
         return ['url' => $url, 'credentials' => null];
     }
     $credentials = ($env['SPRYKER_BROKER_API_USERNAME'] ?? ($env['SPRYKER_BROKER_USERNAME'] ?? 'guest')) . ':' . ($env['SPRYKER_BROKER_API_PASSWORD'] ?? ($env['SPRYKER_BROKER_PASSWORD'] ?? 'guest'));

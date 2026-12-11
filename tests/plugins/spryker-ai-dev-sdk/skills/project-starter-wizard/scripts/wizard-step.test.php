@@ -527,6 +527,48 @@ file_put_contents($x . '/.ai-dev/project-setup.md', str_replace('| step | status
 [$code] = step($x, ['note', 'project-data', 'half mapped']);
 check('note: a `notes` column gets the note', $code === 0 && row($x, 'project-data') === '| project-data | in-progress | half mapped |');
 
+// --- the design acceptance that was not checked is a remaining item ---
+$x = project('no-git');
+rename($x . '/.git', $x . '/git-off');
+file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
+[$code, $out] = step($x, ['done', 'boot-and-verify', '--expect', '1']);
+check('design acceptance not checked (git status did not run): in-progress, named', $code === 1 && str_contains(row($x, 'boot-and-verify'), 'in-progress (design acceptance not checked (git status did not run))') && !str_contains(runlog($x), 'boot-and-verify | END'));
+
+// --- --hosts-declined belongs to done boot-and-verify only ---
+$x = project('hosts-flag-scope');
+$before = (string) file_get_contents($x . '/.ai-dev/project-setup.md');
+[$code, $out] = step($x, ['done', 'project-data', '--hosts-declined']);
+check('--hosts-declined on done project-data: usage error, exit 2, nothing written', $code === 2 && str_contains($out, '--hosts-declined') && file_get_contents($x . '/.ai-dev/project-setup.md') === $before && !is_dir($x . '/.ai-dev/evidence'));
+[$code, $out] = step($x, ['start', 'boot-and-verify', '--hosts-declined']);
+check('--hosts-declined with start: usage error, exit 2, nothing written', $code === 2 && str_contains($out, '--hosts-declined') && file_get_contents($x . '/.ai-dev/project-setup.md') === $before && runlog($x) === '');
+
+// --- the state file write holds a lock: parallel calls lose no row ---
+$x = project('parallel');
+$rows = ['wizard:interview', 'project-ci-generator', 'configure-codebase', 'brand-project', 'configure-services', 'define-stores', 'project-data', 'cypress-migration', 'boot-and-verify', 'translate-content'];
+$codes = [];
+for ($round = 1; $round <= 3; $round++) {
+    $running = [];
+    foreach ($rows as $i => $name) {
+        $env = ['PATH' => (string) getenv('PATH'), 'AIDEV_HOOK_TEST' => '1', 'HOME' => $x];
+        $running[] = proc_open([PHP_BINARY, SCRIPT_DIR . '/wizard-step.php', 'note', $name, "r{$round} n{$i}"], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $x, $env);
+    }
+    foreach ($running as $process) {
+        $codes[] = proc_close($process);
+    }
+}
+$lost = array_filter(array_keys($rows), static fn (int $i): bool => !str_contains(row($x, $rows[$i]), "r3 n{$i}"));
+check('30 parallel notes on 10 rows: every call exit 0, every row keeps its last note', array_unique($codes) === [0] && $lost === []);
+$lock = fopen($x . '/.ai-dev/project-setup.md.lock', 'c');
+flock($lock, LOCK_EX);
+$before = (string) file_get_contents($x . '/.ai-dev/project-setup.md');
+[$code, $out] = step($x, ['note', 'project-data', 'held'], 'ok', ['SPRYKER_WIZARD_STEP_LOCK_WAIT' => '1']);
+check('a lock that another call holds: exit 2 after the wait, a clear message, nothing written', $code === 2 && str_contains($out, 'project-setup.md.lock is held by another wizard-step call') && file_get_contents($x . '/.ai-dev/project-setup.md') === $before);
+$waiting = proc_open([PHP_BINARY, SCRIPT_DIR . '/wizard-step.php', 'note', 'project-data', 'after the wait'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $x, ['PATH' => (string) getenv('PATH'), 'AIDEV_HOOK_TEST' => '1', 'HOME' => $x]);
+usleep(500000);
+flock($lock, LOCK_UN);
+fclose($lock);
+check('a second writer waits for the lock, then writes', proc_close($waiting) === 0 && str_contains(row($x, 'project-data'), 'after the wait'));
+
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {
     $entry->isDir() && !$entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());

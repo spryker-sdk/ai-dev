@@ -72,8 +72,12 @@ install       Steps 1-2. The package version from composer.lock, and the compose
               the generated AiDev transfers; the console wiring. The wiring target: the one
               ConsoleDependencyProvider, or src/Pyz/... when every override above it calls
               parent::getConsoleCommands(); otherwise no target (pass --file after you ask).
+              The check reads PHP tokens: a registration in a comment does not count; an import
+              with an alias (`use ...\McpServerConsole as Mcp;`, then `new Mcp()`) does.
               --wire   add the missing `use` lines and the class_exists()-guarded registrations of
-                       McpServerConsole and AiToolSetupConsole, before the `return $<list>;` that is
+                       McpServerConsole and AiToolSetupConsole (under the alias of an existing
+                       import; with the full class name, and no import, when another import
+                       holds the short name), before the `return $<list>;` that is
                        the last statement of getConsoleCommands(). Another method end is refused:
                        the line names the file for a hand edit. Never adds or removes
                        GeneratePromptsConsole (it is reported).
@@ -82,6 +86,9 @@ mcp           Step 3. The MCP server name (default: the project folder name) and
               user-level entry of the harness (claude: `claude mcp list`; copilot: the user
               mcp-config.json), stale entries for this project's server under another name, the
               project files. Prints the exact user-level `mcp add` command; never runs it.
+              Exit 1 also after a write while a line asks the person: a failing entry (verify
+              decides after Step 4), a stale entry, another name for this server, no -q.
+              Prints whether git ignores the file (`git check-ignore`); never edits .gitignore.
               --write project  add the entry to .mcp.json (mcpServers key, both CLIs read it)
               --write vscode   add the entry to .vscode/mcp.json (servers key, VS Code only)
               Other entries of the file are kept; a different entry under the same name is refused.
@@ -669,15 +676,122 @@ function as_wiring_target(string $root, array $providers): array
     return ['target' => $base, 'reason' => 'leaf ' . $leaves[0] . (count($chain) > 1 ? ', every override above ' . $base . ' calls parent::getConsoleCommands()' : '') . ($outside !== [] ? '; not in the chain: ' . implode(', ', $outside) : '')];
 }
 
-/** @return array<string, array{imported: bool, registered: bool}> */
+/**
+ * @param array<string, array{0: string, 1: string}> $imports lower-case local name => [local name, class]
+ * @return array<string, array{0: string, 1: string}>
+ */
+function as_add_import(array $imports, bool $class, string $prefix, ?string $name, ?string $alias): array
+{
+    if ($class && $name !== null) {
+        $full = ltrim($prefix . $name, '\\');
+        $local = $alias ?? substr((string) strrchr('\\' . $full, '\\'), 1);
+        $imports[strtolower($local)] = [$local, $full];
+    }
+
+    return $imports;
+}
+
+/**
+ * The import and the registration (`new <class>`) of each console, read from PHP tokens: a comment or
+ * a string does not count. An import with an alias counts, and `name` is the class name that a new
+ * registration uses: the alias, else the short name. A short name without an import counts as
+ * registered; --wire then adds the import. `taken` is the other class that an import binds to the
+ * short name: then no import can be added, and `name` is the fully qualified name.
+ *
+ * @return array<string, array{imported: bool, registered: bool, name: string, taken: ?string}>
+ */
 function as_console_status(string $source): array
 {
+    $tokens = PhpToken::tokenize($source);
+    $skip = [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT];
+    $names = [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED, T_NAME_RELATIVE];
+    $namespace = '';
+    $imports = [];
+    $created = [];
+    $depth = 0;
+    $importDepth = 0;
+    for ($i = 0, $n = count($tokens); $i < $n; $i++) {
+        $token = $tokens[$i];
+        if ($token->is($skip)) {
+            continue;
+        }
+        if ($token->text === '{' || $token->is([T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES])) {
+            $depth++;
+        } elseif ($token->text === '}') {
+            $depth--;
+        } elseif ($token->is(T_NAMESPACE) && $depth === 0) {
+            for ($namespace = '', $i++; $i < $n && $tokens[$i]->text !== ';' && $tokens[$i]->text !== '{'; $i++) {
+                $namespace .= $tokens[$i]->is($names) ? $tokens[$i]->text : '';
+            }
+            $importDepth = ($tokens[$i]->text ?? '') === '{' ? ++$depth : 0;
+        } elseif ($token->is(T_USE) && $depth === $importDepth) {
+            // An import: `use A\B [as C], D;` or `use A\{B [as C], D};`. `use function`, `use const` and a closure `use (` name no class.
+            $prefix = '';
+            $name = null;
+            $alias = null;
+            $as = false;
+            $class = true;
+            for ($i++; $i < $n && $tokens[$i]->text !== ';'; $i++) {
+                $part = $tokens[$i];
+                if ($part->is($skip) || $part->is(T_NS_SEPARATOR)) {
+                    continue;
+                }
+                if (($part->is([T_FUNCTION, T_CONST]) || $part->text === '(') && $name === null && $prefix === '') {
+                    $class = false;
+                    if ($part->text === '(') {
+                        break;
+                    }
+                } elseif ($part->text === '{') {
+                    $prefix = (string) $name . '\\';
+                    $name = null;
+                } elseif ($part->is(T_AS)) {
+                    $as = true;
+                } elseif ($part->is($names)) {
+                    $as ? $alias = $part->text : $name = $part->text;
+                } elseif ($part->text === ',' || $part->text === '}') {
+                    $imports = as_add_import($imports, $class, $prefix, $name, $alias);
+                    [$name, $alias, $as] = [null, null, false];
+                }
+            }
+            $imports = as_add_import($imports, $class, $prefix, $name, $alias);
+        } elseif ($token->is(T_NEW)) {
+            for ($k = $i + 1; isset($tokens[$k]) && $tokens[$k]->is($skip); $k++) {
+            }
+            if (isset($tokens[$k]) && $tokens[$k]->is($names)) {
+                $created[] = $tokens[$k];
+            }
+        }
+    }
+    $resolve = static function (PhpToken $class) use ($imports, $namespace): string {
+        $text = $class->text;
+        if ($class->is(T_NAME_FULLY_QUALIFIED)) {
+            return ltrim($text, '\\');
+        }
+        if ($class->is(T_NAME_RELATIVE)) {
+            return $namespace . substr($text, strlen('namespace'));
+        }
+        $first = explode('\\', $text)[0];
+        $import = $imports[strtolower($first)] ?? null;
+
+        return $import !== null ? $import[1] . substr($text, strlen($first)) : ($namespace !== '' ? $namespace . '\\' : '') . $text;
+    };
     $status = [];
     foreach (AS_CONSOLES as $console) {
-        $status[$console] = [
-            'imported' => preg_match('/^use\s+\\\\?' . preg_quote(AS_CONSOLE_NS . $console, '/') . '\s*;/m', $source) === 1,
-            'registered' => preg_match('/new\s+\\\\?(?:' . preg_quote(AS_CONSOLE_NS, '/') . ')?' . $console . '\s*\(/', $source) === 1,
-        ];
+        $fqcn = strtolower(AS_CONSOLE_NS . $console);
+        $import = null;
+        foreach ($imports as $candidate) {
+            if (strtolower($candidate[1]) === $fqcn) {
+                $import = $candidate;
+            }
+        }
+        $registered = false;
+        foreach ($created as $class) {
+            $unimported = $class->is(T_STRING) && !isset($imports[strtolower($class->text)]) && strcasecmp($class->text, $console) === 0;
+            $registered = $registered || $unimported || strtolower($resolve($class)) === $fqcn;
+        }
+        $other = $imports[strtolower($console)] ?? null;
+        $taken = $import === null && $other !== null ? $other[1] : null;
+        $status[$console] = ['imported' => $import !== null, 'registered' => $registered, 'name' => $import[0] ?? ($taken !== null ? '\\' . AS_CONSOLE_NS . $console : $console), 'taken' => $taken];
     }
 
     return $status;
@@ -766,9 +880,19 @@ function as_final_return(string $source): array|string
 }
 
 /**
+ * An import is missing, and its short name is free (another import binding it would break the file).
+ *
+ * @param array{imported: bool, registered: bool, name: string, taken: ?string} $state
+ */
+function as_needs_import(array $state): bool
+{
+    return !$state['imported'] && $state['taken'] === null;
+}
+
+/**
  * Add the missing imports and registrations. Returns the new source, or an error text.
  *
- * @param array<string, array{imported: bool, registered: bool}> $status
+ * @param array<string, array{imported: bool, registered: bool, name: string, taken: ?string}> $status
  * @return array{source: ?string, error: ?string, added: list<string>}
  */
 function as_wire(string $source, array $status): array
@@ -776,7 +900,7 @@ function as_wire(string $source, array $status): array
     $added = [];
     $eol = str_contains($source, "\r\n") ? "\r\n" : "\n";
     foreach ($status as $console => $state) {
-        if ($state['imported']) {
+        if (!as_needs_import($state)) {
             continue;
         }
         $new = 'use ' . AS_CONSOLE_NS . $console . ';';
@@ -809,8 +933,9 @@ function as_wire(string $source, array $status): array
         $var = $return['var'];
         $block = '';
         foreach ($register as $console) {
-            $block .= "{$indent}if (class_exists({$console}::class)) {{$eol}{$indent}    {$var}[] = new {$console}();{$eol}{$indent}}{$eol}{$eol}";
-            $added[] = "{$var}[] = new {$console}() (class_exists guard)";
+            $class = $status[$console]['name'];
+            $block .= "{$indent}if (class_exists({$class}::class)) {{$eol}{$indent}    {$var}[] = new {$class}();{$eol}{$indent}}{$eol}{$eol}";
+            $added[] = "{$var}[] = new {$class}() (class_exists guard)";
         }
         $source = substr($source, 0, $return['at']) . $block . substr($source, $return['at']);
     }
@@ -896,9 +1021,10 @@ function as_mode_install(string $root, array $options): int
     } else {
         $source = (string) file_get_contents($root . '/' . $target['target']);
         $status = as_console_status($source);
-        $missing = array_filter($status, static fn (array $s): bool => !$s['imported'] || !$s['registered']);
+        $missing = array_filter($status, static fn (array $s): bool => as_needs_import($s) || !$s['registered']);
         foreach ($status as $console => $s) {
-            $detail[] = "- {$console}: " . ($s['imported'] ? 'imported' : 'not imported') . ', ' . ($s['registered'] ? 'registered' : 'not registered');
+            $imported = $s['imported'] ? 'imported' : ($s['taken'] !== null ? "not imported (the short name is {$s['taken']}: the registration uses the full name)" : 'not imported');
+            $detail[] = "- {$console}: {$imported}, " . ($s['registered'] ? 'registered' : 'not registered');
         }
         if (preg_match('/GeneratePromptsConsole/', $source) === 1) {
             $todo++;
@@ -922,7 +1048,7 @@ function as_mode_install(string $root, array $options): int
             $todo++;
             $parts = [];
             foreach ($missing as $console => $s) {
-                $parts[] = $console . ' (' . implode(', ', array_filter([$s['imported'] ? null : 'import', $s['registered'] ? null : 'registration'])) . ')';
+                $parts[] = $console . ' (' . implode(', ', array_filter([as_needs_import($s) ? 'import' : null, $s['registered'] ? null : 'registration'])) . ')';
             }
             $lines[] = "consoles: {$target['target']} lacks " . implode(', ', $parts) . ' — run with --wire (' . $target['reason'] . ')';
         }
@@ -948,6 +1074,18 @@ function as_encode_json(mixed $data): string
     return (string) preg_replace_callback('/^( +)/m', static fn (array $m): string => str_repeat(' ', intdiv(strlen($m[1]), 2)), $json) . "\n";
 }
 
+/** Whether git ignores a project MCP file, as one line. The script never edits .gitignore. */
+function as_ignore_line(string $root, string $file): string
+{
+    $check = as_probe('git-check-ignore', ['git', 'check-ignore', '-q', '--', $file], $root);
+
+    return match ($check['exit']) {
+        0 => "{$file}: git-ignored — the entry stays on this machine; the team gets it only after the ignore rule goes (the person decides)",
+        1 => "{$file}: not git-ignored — the file lands in the team's diff",
+        default => "{$file}: git-ignore state not read (no git or no repository)",
+    };
+}
+
 /**
  * @param array<string, string|bool> $options
  */
@@ -964,6 +1102,7 @@ function as_mode_mcp(string $root, string $harness, array $options): int
     $lines = [];
     $detail = [];
     $todo = 0;
+    $byWrite = 0; // open items that a project entry settles: no user-level entry, or none read
     $cli = AS_HARNESSES[$harness]['cli'];
     $lines[] = "server name: {$name}" . (isset($options['name']) ? '' : ' (the project folder name)');
     if ($cli !== null) {
@@ -971,9 +1110,11 @@ function as_mode_mcp(string $root, string $harness, array $options): int
         $command = $cli . ' mcp add ' . as_shell_quote($name) . ' -- ' . as_shell_quote($root . '/docker/sdk') . ' console ' . AS_MCP_COMMAND . ' -q';
         if (!$user['checked']) {
             $todo++;
+            $byWrite++;
             $lines[] = "user level: not checked ({$user['reason']})";
         } elseif (isset($user['entries'][$name])) {
             $entry = $user['entries'][$name];
+            $todo += $entry['status'] === 'failing' ? 1 : 0;
             $noQuiet = preg_match('/(^|\s)-q(\s|$)/', $entry['command']) !== 1;
             $lines[] = "user level: {$name} " . as_status_text($entry['status']) . match (true) {
                 $entry['status'] === 'connected' => ' — registered and reachable, nothing to add',
@@ -987,6 +1128,7 @@ function as_mode_mcp(string $root, string $harness, array $options): int
             $detail[] = as_entry_detail($name, $entry);
         } else {
             $todo++;
+            $byWrite++;
             $lines[] = "user level: no entry — to register for this developer only, run: {$command}";
         }
         foreach ($user['entries'] as $other => $entry) {
@@ -1042,7 +1184,7 @@ function as_mode_mcp(string $root, string $harness, array $options): int
             $sameEntry = ($existing['command'] ?? null) === $wanted['command'] && ($existing['args'] ?? null) === $wanted['args'];
             $lines[] = $sameEntry ? "{$file}: {$name} already present — nothing written" : "{$file}: {$name} exists with another definition — nothing written; show the person both and ask";
 
-            return as_finish_mcp($root, $lines, $detail, $sameEntry ? $todo : 1);
+            return as_finish_mcp($root, $lines, $detail, $sameEntry ? $todo - $byWrite : 1);
         }
         if (!$sameBytes) {
             $lines[] = "{$file}: a rewrite would change its format (indent, number forms such as 1.0) — nothing written. Add this entry under \"{$key}\" by hand:";
@@ -1055,13 +1197,15 @@ function as_mode_mcp(string $root, string $harness, array $options): int
         @mkdir(dirname($path), 0777, true);
         file_put_contents($path, as_encode_json($data));
         $lines[] = "{$file}: added {$name} (" . count((array) $data->{$key}) . ' server(s) in the file)';
+        $lines[] = as_ignore_line($root, $file);
         $others = array_values(array_diff(array_keys((array) $data->{$key}), [$name]));
         $detail[] = "- written {$file}, entry {$name}:\n\n```json\n" . trim(as_encode_json([$name => $wanted])) . "\n```";
         $detail[] = '- other entries kept as they were (not copied here): ' . ($others === [] ? 'none' : implode(', ', $others));
 
-        return as_finish_mcp($root, $lines, $detail, 0);
+        return as_finish_mcp($root, $lines, $detail, $todo - $byWrite);
     }
-    $lines[] = 'project scope: --write project adds to .mcp.json (both CLIs), --write vscode to .vscode/mcp.json; ask first, the file lands in the team\'s diff';
+    $lines[] = 'project scope: --write project adds to .mcp.json (both CLIs), --write vscode to .vscode/mcp.json; ask first';
+    $lines[] = as_ignore_line($root, $harness === 'vscode' ? '.vscode/mcp.json' : '.mcp.json');
     $detail[] = "- planned entry for {$name}:\n\n```json\n" . trim(as_encode_json([$name => $wanted])) . "\n```";
 
     return as_finish_mcp($root, $lines, $detail, $todo === 0 ? 0 : 1);

@@ -91,6 +91,10 @@ $expect = [
     'Overall Import status: Failed' => 'Boot aborts — data import',
     'Unable to parse URI: https:///oauth/token' => 'Codebase & tests (configure-codebase)',
     'spawn Xvfb ENOENT' => 'E2E / Cypress (cypress-migration)',
+    'Could not find store by name "FR"' => 'Boot aborts — data import',
+    'Could not find currency by code "CAD"' => 'Project data (project-data)',
+    'Command install finished in 412.5s, exit code: 137' => 'Boot aborts — environment limits',
+    'the input device is not a TTY' => 'Post-boot — read-model / recovery / iteration ladder',
 ];
 foreach ($expect as $error => $sectionStart) {
     $hit = pf_match($real, validate_clean_log($error));
@@ -126,6 +130,10 @@ check('CLI --log on a missing file: exit 2', $code === 2);
 check('CLI --help: exit 0, the modes and exit codes', $code === 0 && str_contains($out, '--section') && str_contains($out, 'Exit codes'));
 [$code] = pitfalls($tmp, []);
 check('CLI without arguments: exit 2', $code === 2);
+[$code, $out] = pitfalls($tmp, ['--file', $catalog, 'port is already allocated', '--limit', 'abc']);
+check('CLI --limit abc: exit 2, a usage message, no entry', $code === 2 && str_contains($out, '--limit') && str_contains($out, 'abc') && !str_contains($out, 'the developer stops it'));
+[$code] = pitfalls($tmp, ['--file', $catalog, 'port is already allocated', '--limit', '-1']);
+check('CLI --limit -1: exit 2', $code === 2);
 
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {

@@ -11,7 +11,7 @@
  *   php migrate.php remove-dir --path <dir> [--confirmed]
  *   php migrate.php vendor (--from <clone-dir> | --clone [--branch <branch>]) [--dest <dir>]
  *   php migrate.php check [--dir <dir>]
- *   php migrate.php render-skill --harness <claude|copilot> --locator <attribute> --ci-jobs <a,b> [--dir <dir>]
+ *   php migrate.php render-skill --harness <claude|copilot|vscode> --locator <attribute> [--ci-jobs <a,b>] [--dir <dir>]
  *
  * The script writes only inside the project: composer.json (composer --write), the deleted leftover
  * folder (remove-dir --confirmed), the vendored folder
@@ -53,7 +53,7 @@ Usage (from the project root):
   php migrate.php remove-dir --path <dir> [--confirmed]
   php migrate.php vendor (--from <clone-dir> | --clone [--branch <branch>]) [--dest <dir>]
   php migrate.php check [--dir <dir>]
-  php migrate.php render-skill --harness <claude|copilot> --locator <attribute> --ci-jobs <a,b> [--dir <dir>]
+  php migrate.php render-skill --harness <claude|copilot|vscode> --locator <attribute> [--ci-jobs <a,b>] [--dir <dir>]
 
 scope         Steps 1, 3, 5, 6, read-only: spryker/cypress-tests and spryker/robotframework-suite-tests
               in composer.json (require, require-dev, repositories, installer-types, installer-paths),
@@ -66,7 +66,8 @@ composer      Step 2. The composer.json entries of the two packages: the require
               the repositories entries whose url names them, their installer-paths, and an
               installer-type no other package in composer.lock uses. --write removes them (only when
               composer.json is in Composer's own format) and prints the sync commands; it never runs
-              Composer.
+              Composer. With vendor/ present the sync is a pending step: exit 1 until composer.lock
+              and vendor/ no longer hold the packages.
 remove-dir    Step 2, a leftover installer folder. Without --confirmed it deletes nothing: it lists
               every file of --path with its git state (untracked or ignored). Show the list to the
               developer; after the developer's yes, run it again with --confirmed. It refuses a folder
@@ -87,11 +88,13 @@ check         Step 7, adapt: package.json name and description changed from the 
               CURRENCY_CODE and LOCALE_NAME, passes currencyDisplay 'narrowSymbol'; the CurrencyDataHelper
               file and its enable line exist together; the folder is not git-ignored.
 render-skill  Step 10. Renders cypress-tests/SKILL.md into the project skills folder (an existing
-              .claude/skills or .github/skills, else the one of --harness) from the skill's template and
-              the values it reads: the folder, the e2e areas and spec suffix, the npm scripts, the .envs
-              files and key names. --locator is the convention of Step 6, --ci-jobs the jobs of Step 9
-              (each must exist in .github/workflows). An existing file with other content is kept; the
-              rendered file goes to .ai-dev/cypress-migration/ for comparison.
+              .claude/skills or .github/skills, else the one of --harness; vscode uses the copilot
+              folder) from the skill's template and the values it reads: the folder, the e2e areas and
+              spec suffix, the npm scripts, the .envs files and key names. --locator is the convention
+              of Step 6, --ci-jobs the jobs of Step 9: required when .github/workflows has a workflow
+              file, and each must exist there; without a workflow file --ci-jobs is optional and its
+              ids are rendered as given. An existing file with other content is kept; the rendered
+              file goes to .ai-dev/cypress-migration/ for comparison.
 
 Output: at most 12 lines; the detail goes to .ai-dev/cypress-migration/<mode>.md.
 
@@ -461,12 +464,26 @@ function cm_mode_composer(string $root, bool $write): int
         $plan[] = "remove extra.installer-types \"{$type}\" (no other package in composer.lock has it)";
     }
     $lines = [];
+    $sync = 'next (standalone, network): composer update --lock, then composer install — the lock and vendor/ still hold the packages';
     if ($plan === []) {
         $lines[] = 'composer.json: nothing of the two packages left';
+        $pending = false;
+        foreach (CM_PACKAGES as $package) {
+            $pending = $pending || is_dir($root . '/vendor/' . $package);
+        }
+        foreach (['packages', 'packages-dev'] as $section) {
+            foreach ((array) ($lock[$section] ?? []) as $locked) {
+                $pending = $pending || (is_array($locked) && in_array($locked['name'] ?? '', CM_PACKAGES, true));
+            }
+        }
+        $pending = $pending && is_dir($root . '/vendor');
+        if ($pending) {
+            $lines[] = $sync;
+        }
         $path = cm_write_detail($root, 'composer', $lines);
         cm_print($lines, $path);
 
-        return 0;
+        return $pending ? 1 : 0;
     }
     $notes = [];
     foreach ($inv['keepTypes'] as $type) {
@@ -543,15 +560,12 @@ function cm_mode_composer(string $root, bool $write): int
     foreach ($notes as $note) {
         $lines[] = $note;
     }
-    if (is_dir($root . '/vendor')) {
-        $lines[] = 'next (standalone, network): composer update --lock, then composer install — the lock and vendor/ still hold the packages';
-    } else {
-        $lines[] = 'next: nothing now — pre-boot, the first boot\'s composer install syncs composer.lock and vendor/';
-    }
+    $pending = is_dir($root . '/vendor');
+    $lines[] = $pending ? $sync : 'next: nothing now — pre-boot, the first boot\'s composer install syncs composer.lock and vendor/';
     $path = cm_write_detail($root, 'composer', array_merge($lines, $plan));
     cm_print($lines, $path);
 
-    return 0;
+    return $pending ? 1 : 0;
 }
 
 // --- remove-dir ------------------------------------------------------------------------------------
@@ -879,11 +893,13 @@ function cm_job_ids(string $workflow): array
  */
 function cm_mode_render(string $root, string $dir, array $options): int
 {
-    $harness = $options['harness'] ?? null;
+    // VS Code Copilot reads the same skills folder as GitHub Copilot.
+    $harness = ($options['harness'] ?? null) === 'vscode' ? 'copilot' : ($options['harness'] ?? null);
     $locator = $options['locator'] ?? null;
     $jobs = is_string($options['ci-jobs'] ?? null) ? array_values(array_filter(array_map('trim', explode(',', (string) $options['ci-jobs'])))) : [];
-    if (!is_string($harness) || !isset(CM_SKILL_DIRS[$harness]) || !is_string($locator) || preg_match('/^data-[a-z0-9-]+$/', $locator) !== 1 || $jobs === []) {
-        fwrite(STDERR, "render-skill needs --harness claude|copilot, --locator data-<name> and --ci-jobs <a,b>.\n");
+    $workflows = cm_files($root, '.github/workflows', '/\.ya?ml$/');
+    if (!is_string($harness) || !isset(CM_SKILL_DIRS[$harness]) || !is_string($locator) || preg_match('/^data-[a-z0-9-]+$/', $locator) !== 1 || ($jobs === [] && $workflows !== [])) {
+        fwrite(STDERR, "render-skill needs --harness claude|copilot|vscode, --locator data-<name> and, when .github/workflows has a workflow file, --ci-jobs <a,b>.\n");
 
         return 2;
     }
@@ -896,10 +912,11 @@ function cm_mode_render(string $root, string $dir, array $options): int
     }
     $lines = [];
     $known = [];
-    foreach (cm_files($root, '.github/workflows', '/\.ya?ml$/') as $file) {
+    foreach ($workflows as $file) {
         $known = array_merge($known, cm_job_ids((string) file_get_contents($root . '/' . $file)));
     }
-    $unknown = array_values(array_diff($jobs, $known));
+    // Without a workflow file the job ids belong to another CI system: they are rendered as given.
+    $unknown = $workflows === [] ? [] : array_values(array_diff($jobs, $known));
     if ($unknown !== []) {
         $lines[] = 'not rendered: no job ' . implode(', ', $unknown) . ' in .github/workflows — pass the job ids of Step 9';
         $path = cm_write_detail($root, 'render-skill', $lines);
@@ -938,7 +955,9 @@ function cm_mode_render(string $root, string $dir, array $options): int
         '{{SCRIPTS}}' => rtrim($scriptRows, "\n"),
         '{{ENV_FILES}}' => $envFiles === [] ? '(none)' : implode(', ', array_map(static fn (string $f): string => "`.envs/{$f}`", $envFiles)),
         '{{ENV_KEYS}}' => $keys === [] ? '(none)' : implode(', ', array_map(static fn (string $k): string => "`{$k}`", $keys)),
-        '{{CI_JOBS}}' => implode(', ', array_map(static fn (string $j): string => "`{$j}`", $jobs)),
+        '{{CI}}' => $jobs === []
+            ? 'No CI job runs this suite yet. When a CI job runs it, name the job here.'
+            : 'The jobs ' . implode(', ', array_map(static fn (string $j): string => "`{$j}`", $jobs)) . " run the lint and format checks and the E2E suite. A failure in one of them blocks\nthe pull request.",
         '{{GATE}}' => $gateText,
         '{{RUN}}' => isset($scripts['cy:run']) ? 'npm run cy:run' : 'npx cypress run',
     ];
@@ -960,7 +979,7 @@ function cm_mode_render(string $root, string $dir, array $options): int
     }
     @mkdir(dirname($root . '/' . $target), 0777, true);
     file_put_contents($root . '/' . $target, $content);
-    $lines[] = "rendered: {$target} — locator {$locator}, " . count($scripts) . ' npm script(s), ' . count($areas) . ' e2e area(s), CI jobs ' . implode(', ', $jobs);
+    $lines[] = "rendered: {$target} — locator {$locator}, " . count($scripts) . ' npm script(s), ' . count($areas) . ' e2e area(s), CI jobs ' . ($jobs === [] ? 'none' : implode(', ', $jobs));
     $lines[] = 'if the other skills of ' . $folder . '/ use another frontmatter or layout, align the file to them';
     $path = cm_write_detail($root, 'render-skill', $lines);
     cm_print($lines, $path);

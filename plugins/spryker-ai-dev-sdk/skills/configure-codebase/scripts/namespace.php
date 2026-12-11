@@ -6,20 +6,22 @@
  * check the registration and the test scoping (§ Verify).
  *
  * Usage (from the project root):
- *   php namespace.php register [--namespace <Ns>]
- *   php namespace.php seed [--namespace <Ns>]
+ *   php namespace.php register [--namespace <Ns>] [--plan]
+ *   php namespace.php seed [--namespace <Ns>] [--plan]
  *   php namespace.php check [--namespace <Ns>]
  *
  * Without --namespace the script reads `namespace: { mode: …, name: … }` from .ai-dev/project-setup.md.
- * mode keep-shipped (alias keep-pyz) prints the skip line and exits 0.
+ * mode keep-shipped (alias keep-pyz) prints the skip line and exits 0. The namespace the clone ships
+ * (<Shipped>, Pyz on a stock demoshop) is read from config_default.php and composer.json.
  *
  * register and seed write only inside the project and only additively; a file of an unknown shape is
- * left as it is and listed for a hand edit. check only reads. Each mode writes its detail to
+ * left as it is and listed for a hand edit. With --plan they write nothing and print the edits they
+ * would make. check only reads. Each mode, except with --plan, writes its detail to
  * .ai-dev/configure-codebase/<mode>.md.
  *
- * Exit codes: 0 good (register, seed: every edit in place; check: no finding); 1 findings, or an edit
- * left for a hand edit; 2 the script could not run (usage, no composer.json in the working folder, no
- * namespace, an invalid namespace).
+ * Exit codes: 0 good (register, seed: every edit in place; check: no finding); 1 findings, an edit
+ * left for a hand edit, a kept seed file with other content, or (--plan) an edit to make; 2 the script
+ * could not run (usage, no composer.json in the working folder, no namespace, an invalid namespace).
  */
 
 declare(strict_types=1);
@@ -36,34 +38,43 @@ const CC_TEST_LAYERS = ['Zed', 'Yves', 'Glue', 'Shared'];
 const CC_SEED_DIR = 'tests/%sTest/Shared/Example';
 const CC_SEED_FILES = ['codeception.yml' => 'codeception.yml.tpl', 'Example/ExampleCest.php' => 'ExampleCest.php.tpl', 'Example/ProjectNamespaceCest.php' => 'ProjectNamespaceCest.php.tpl'];
 const CC_CORE_STORE_HELPER = '\\SprykerTest\\Shared\\Store\\Helper\\StoreDependencyHelper';
-const CC_PROJECT_STORE_HELPER = 'tests/PyzTest/Shared/Store/_support/Helper/StoreDependencyHelper.php';
+const CC_PROJECT_STORE_HELPER = 'tests/%sTest/Shared/Store/_support/Helper/StoreDependencyHelper.php';
 const CC_MAX_LINES = 12;
 
 const CC_HELP = <<<'HELP'
 Usage (from the project root):
-  php namespace.php register [--namespace <Ns>]
-  php namespace.php seed [--namespace <Ns>]
+  php namespace.php register [--namespace <Ns>] [--plan]
+  php namespace.php seed [--namespace <Ns>] [--plan]
   php namespace.php check [--namespace <Ns>]
 
 The namespace: --namespace, else `namespace: { mode: custom, name: <Ns> }` in .ai-dev/project-setup.md.
 mode keep-shipped (alias keep-pyz): prints `skipped (keep-shipped: <name>)` and exits 0. <Ns> is
-CamelCase and is not Pyz or a core namespace.
+CamelCase and is not Pyz, the shipped namespace or a core namespace.
+
+<Shipped> is the namespace the clone ships (Pyz on a stock demoshop): the first KernelConstants::
+PROJECT_NAMESPACES item of config/Shared/config_default.php, other than <Ns>, that composer.json
+autoloads from src/<Shipped>/; else the first such autoload psr-4 key; else that first item; else Pyz.
+
+--plan     register and seed: write nothing, not even the detail file; print every edit the mode
+           would make. Exit 0 when nothing is left to do, else 1.
 
 register  Edits 1-3, additive and idempotent:
           - every PROJECT_NAMESPACES assignment in config/Shared/config_default*.php (the base file and
-            each -<env> overlay) gets <Ns> first: ['<Ns>', 'Pyz']; KernelConstants::PROJECT_NAMESPACE
-            becomes '<Ns>';
-          - 'src/<Ns>' after 'src/Pyz' in sourceDirectories() of config/{Glue,GlueBackend,
+            each -<env> overlay) gets <Ns> first: ['<Ns>', '<Shipped>']; KernelConstants::
+            PROJECT_NAMESPACE becomes '<Ns>';
+          - 'src/<Ns>' after 'src/<Shipped>' in sourceDirectories() of config/{Glue,GlueBackend,
             GlueStorefront}/packages/spryker_api_platform.php;
           - composer.json: autoload psr-4 "<Ns>\\": "src/<Ns>/", autoload-dev "<Ns>Test\\":
             "tests/<Ns>Test/" (only when composer.json is in Composer's own format);
           - .gitkeep skeletons: src/<Ns>/{Client,Glue,Service,Shared,Yves,Zed,Zed/Translator/data},
             tests/<Ns>Test/{Zed,Yves,Glue,Shared}.
 seed      Edit 4, the seed module: tests/<Ns>Test/Shared/Example/ (codeception.yml, ExampleCest,
-          ProjectNamespaceCest) from the skill's templates/seed/, then <Ns>Test/*/* in the include and
-          src/<Ns>/*.php in the coverage whitelist of codeception.yml and of every
-          tests/codeception.*.yml. The include lines are added only when a module codeception.yml
-          exists under tests/<Ns>Test/*/*. An existing seed file with other content is kept.
+          ProjectNamespaceCest) from the skill's templates/seed/, then <Ns>Test/*/* next to
+          <Shipped>Test/*/* in the include and src/<Ns>/*.php next to src/<Shipped>/*.php in the
+          coverage whitelist of codeception.yml and of every tests/codeception.*.yml. The include
+          lines are added only when a module codeception.yml exists under tests/<Ns>Test/*/*. An
+          existing seed file with other content is kept and listed (exit 1): compare it with the
+          template by hand.
 check     § Verify, read-only: <Ns> first in every PROJECT_NAMESPACES assignment; the API Platform
           source directories; composer autoload; the skeletons; BOTH namespaces in the include and the
           whitelist of every codeception config; a module under each <Ns>Test include; the seed
@@ -71,10 +82,12 @@ check     § Verify, read-only: <Ns> first in every PROJECT_NAMESPACES assignmen
           StoreDependencyHelper; the <Ns>Test branch of test-autoload.php; the edited PHP parses;
           composer.json, package.json and tsconfig*.json parse.
 
-Output: at most 12 lines; the detail goes to .ai-dev/configure-codebase/<mode>.md.
+Output: at most 12 lines; the detail goes to .ai-dev/configure-codebase/<mode>.md (--plan: every line,
+no file).
 
-Exit codes: 0 good; 1 findings, or an edit left for a hand edit; 2 the script could not run (usage, no
-composer.json in the working folder, no namespace, an invalid namespace).
+Exit codes: 0 good; 1 findings, an edit left for a hand edit, a kept seed file with other content, or
+(--plan) an edit to make; 2 the script could not run (usage, no composer.json in the working folder, no
+namespace, an invalid namespace).
 
 HELP;
 
@@ -106,6 +119,59 @@ function cc_print(array $lines, string $detail): void
         echo $line . "\n";
     }
     echo "detail: {$detail}\n";
+}
+
+/**
+ * The output of register and seed: the detail file and the short output, or with --plan every line
+ * and no file. The last line of $lines is the status line; with --plan the detail goes before it.
+ *
+ * @param list<string> $lines
+ * @param list<string> $detail
+ */
+function cc_finish(string $root, string $mode, string $ns, array $lines, array $detail, bool $plan): void
+{
+    if (!$plan) {
+        cc_print($lines, cc_write_detail($root, $mode, $ns, array_merge($lines, $detail)));
+
+        return;
+    }
+    $status = (string) array_pop($lines);
+    $planned = array_filter($detail, static fn (string $l): bool => !str_starts_with($l, 'already') && !str_ends_with($l, ': ok'));
+    foreach (array_merge($lines, $planned, [$status]) as $line) {
+        echo $line . "\n";
+    }
+}
+
+/**
+ * The namespace the clone ships: the first KernelConstants::PROJECT_NAMESPACES item of the base config,
+ * other than $ns, that composer.json autoloads from src/<name>/; else the first such autoload key; else
+ * that first item; else null.
+ */
+function cc_shipped(string $root, string $ns): ?string
+{
+    $autoload = [];
+    $composer = json_decode((string) file_get_contents($root . '/composer.json'), true);
+    foreach ((array) ($composer['autoload']['psr-4'] ?? []) as $prefix => $path) {
+        $name = rtrim((string) $prefix, '\\');
+        $generated = in_array($name, CC_RESERVED, true) && $name !== 'Pyz';
+        if ($name !== $ns && !$generated && is_string($path) && rtrim($path, '/') === "src/{$name}" && preg_match('/^[A-Z][A-Za-z0-9]*$/', $name) === 1 && !str_starts_with($name, 'Spryker')) {
+            $autoload[] = $name;
+        }
+    }
+    $configured = [];
+    $base = $root . '/' . CC_BASE_CONFIG;
+    foreach (is_file($base) ? cc_assignments((string) file_get_contents($base)) : [] as $a) {
+        if ($a['const'] === 'KernelConstants::PROJECT_NAMESPACES' && $a['items'] !== null) {
+            $configured = array_values(array_diff($a['items'], [$ns]));
+        }
+    }
+    foreach ($configured as $name) {
+        if (in_array($name, $autoload, true)) {
+            return $name;
+        }
+    }
+
+    return $autoload[0] ?? $configured[0] ?? null;
 }
 
 function cc_line(string $source, int $offset): int
@@ -268,8 +334,9 @@ function cc_patch_config(string $source, string $file, string $ns): array
 /**
  * @return array{source: string, status: string}
  */
-function cc_patch_api_platform(string $source, string $ns): array
+function cc_patch_api_platform(string $source, string $ns, string $shipped): array
 {
+    $quoted = preg_quote($shipped, '/');
     if (!preg_match('/sourceDirectories\(\s*\[(.*?)\]\s*\)/s', $source, $m, PREG_OFFSET_CAPTURE)) {
         return ['source' => $source, 'status' => 'manual: no sourceDirectories([...]) call'];
     }
@@ -278,20 +345,20 @@ function cc_patch_api_platform(string $source, string $ns): array
         return ['source' => $source, 'status' => 'ok'];
     }
     $start = $m[1][1];
-    if (preg_match('/^([ \t]*)([\'"])src\/Pyz\/?\2(,?)[ \t]*$/m', $inner, $pyz, PREG_OFFSET_CAPTURE)) {
+    if (preg_match('/^([ \t]*)([\'"])src\/' . $quoted . '\/?\2(,?)[ \t]*$/m', $inner, $pyz, PREG_OFFSET_CAPTURE)) {
         $lineEnd = $start + $pyz[0][1] + strlen($pyz[0][0]);
         $comma = $pyz[3][0] === '' ? ',' : '';
         $insert = $comma . "\n" . $pyz[1][0] . "'src/{$ns}'" . ($pyz[3][0] === '' ? '' : ',');
 
         return ['source' => substr($source, 0, $lineEnd) . $insert . substr($source, $lineEnd), 'status' => 'changed'];
     }
-    if (preg_match('/([\'"])src\/Pyz\/?\1/', $inner, $pyz, PREG_OFFSET_CAPTURE)) {
+    if (preg_match('/([\'"])src\/' . $quoted . '\/?\1/', $inner, $pyz, PREG_OFFSET_CAPTURE)) {
         $at = $start + $pyz[0][1] + strlen($pyz[0][0]);
 
         return ['source' => substr($source, 0, $at) . ", 'src/{$ns}'" . substr($source, $at), 'status' => 'changed'];
     }
 
-    return ['source' => $source, 'status' => "manual: no 'src/Pyz' entry to place 'src/{$ns}' next to"];
+    return ['source' => $source, 'status' => "manual: no 'src/{$shipped}' entry to place 'src/{$ns}' next to"];
 }
 
 /** @return array{status: string, text: ?string} */
@@ -338,8 +405,9 @@ function cc_patch_composer(string $root, string $ns): array
     return ['status' => 'changed', 'text' => json_encode($data, $flags) . "\n"];
 }
 
-function cc_mode_register(string $root, string $ns): int
+function cc_mode_register(string $root, string $ns, string $shipped, bool $plan): int
 {
+    $verb = $plan ? 'to change' : 'changed';
     $lines = [];
     $detail = [];
     $manual = [];
@@ -355,7 +423,7 @@ function cc_mode_register(string $root, string $ns): int
         $assignmentCount += count($result['changed']) + count($result['ok']);
         $manual = array_merge($manual, $result['manual']);
         foreach ($result['changed'] as $c) {
-            $detail[] = "changed: {$c}";
+            $detail[] = "{$verb}: {$c}";
         }
         foreach ($result['ok'] as $c) {
             $detail[] = "already: {$c}";
@@ -365,41 +433,60 @@ function cc_mode_register(string $root, string $ns): int
                 $manual[] = "{$file}: the edit would not parse — nothing written";
                 continue;
             }
-            file_put_contents($root . '/' . $file, $result['source']);
+            if (!$plan) {
+                file_put_contents($root . '/' . $file, $result['source']);
+            }
             $changedFiles[] = $file;
         }
     }
-    $lines[] = 'config: ' . count($configs) . ' file(s), ' . $assignmentCount . ' namespace assignment(s); changed: ' . ($changedFiles === [] ? 'none' : implode(', ', array_map('basename', $changedFiles)));
+    $lines[] = 'config: ' . count($configs) . ' file(s), ' . $assignmentCount . " namespace assignment(s); {$verb}: " . ($changedFiles === [] ? 'none' : implode(', ', array_map('basename', $changedFiles)));
 
     $api = [];
+    $apiChanged = 0;
     foreach (CC_API_PLATFORM as $file) {
         if (!is_file($root . '/' . $file)) {
             $api[] = basename(dirname($file, 2)) . ' absent';
             continue;
         }
         $source = (string) file_get_contents($root . '/' . $file);
-        $result = cc_patch_api_platform($source, $ns);
-        if (str_starts_with($result['status'], 'manual')) {
-            $manual[] = "{$file}: " . substr($result['status'], 8);
+        $result = cc_patch_api_platform($source, $ns, $shipped);
+        $status = $result['status'] === 'changed' ? $verb : $result['status'];
+        if (str_starts_with($status, 'manual')) {
+            $manual[] = "{$file}: " . substr($status, 8);
         } elseif ($result['status'] === 'changed') {
-            file_put_contents($root . '/' . $file, $result['source']);
+            $apiChanged++;
+            if (!$plan) {
+                file_put_contents($root . '/' . $file, $result['source']);
+            }
         }
-        $api[] = basename(dirname($file, 2)) . ' ' . (str_starts_with($result['status'], 'manual') ? 'by hand' : $result['status']);
-        $detail[] = "{$file}: {$result['status']}";
+        $api[] = basename(dirname($file, 2)) . ' ' . (str_starts_with($status, 'manual') ? 'by hand' : $status);
+        $detail[] = "{$file}: {$status}";
     }
-    $lines[] = "api platform sourceDirectories 'src/{$ns}': " . implode(', ', $api);
+    $lines[] = "api platform sourceDirectories 'src/{$ns}' after 'src/{$shipped}': " . implode(', ', $api);
 
     $composer = cc_patch_composer($root, $ns);
-    if ($composer['text'] !== null) {
+    if ($composer['text'] !== null && !$plan) {
         file_put_contents($root . '/composer.json', $composer['text']);
     }
     if (str_starts_with($composer['status'], 'manual')) {
         $manual[] = substr($composer['status'], 8);
     }
-    $lines[] = 'composer.json autoload: ' . (str_starts_with($composer['status'], 'manual') ? 'by hand' : $composer['status']) . " ({$ns}\\ → src/{$ns}/, {$ns}Test\\ → tests/{$ns}Test/; the dump runs at boot)";
+    $composerStatus = match (true) {
+        str_starts_with($composer['status'], 'manual') => 'by hand',
+        $composer['status'] === 'changed' => $verb,
+        default => $composer['status'],
+    };
+    $lines[] = "composer.json autoload: {$composerStatus} ({$ns}\\ → src/{$ns}/, {$ns}Test\\ → tests/{$ns}Test/; the dump runs at boot)";
 
     $created = 0;
-    foreach (array_merge(array_map(static fn (string $l): string => "src/{$ns}/{$l}", CC_SRC_LAYERS), array_map(static fn (string $l): string => "tests/{$ns}Test/{$l}", CC_TEST_LAYERS)) as $dir) {
+    $dirs = array_merge(array_map(static fn (string $l): string => "src/{$ns}/{$l}", CC_SRC_LAYERS), array_map(static fn (string $l): string => "tests/{$ns}Test/{$l}", CC_TEST_LAYERS));
+    foreach ($dirs as $dir) {
+        if ($plan) {
+            $empty = !is_dir($root . '/' . $dir) || (scandir($root . '/' . $dir) ?: []) === ['.', '..'];
+            $child = array_filter($dirs, static fn (string $d): bool => str_starts_with($d, $dir . '/')) !== [];
+            $created += $empty && !$child ? 1 : 0;
+            continue;
+        }
         if (!is_dir($root . '/' . $dir)) {
             mkdir($root . '/' . $dir, 0777, true);
         }
@@ -408,51 +495,57 @@ function cc_mode_register(string $root, string $ns): int
             $created++;
         }
     }
-    $lines[] = "skeletons: {$created} .gitkeep created (src/{$ns}/…, tests/{$ns}Test/…)";
+    $lines[] = "skeletons: {$created} .gitkeep " . ($plan ? 'to create' : 'created') . " (src/{$ns}/…, tests/{$ns}Test/…)";
     foreach ($manual as $m) {
         $lines[] = "by hand: {$m}";
     }
-    $lines[] = $manual === [] ? "register: {$ns} registered — run check after the seed" : 'register: ' . count($manual) . ' edit(s) left for a hand edit';
-    $path = cc_write_detail($root, 'register', $ns, array_merge($lines, $detail));
-    cc_print($lines, $path);
+    $todo = count($changedFiles) + $apiChanged + ($composer['status'] === 'changed' ? 1 : 0) + $created;
+    if ($plan) {
+        $lines[] = $todo + count($manual) === 0 ? "plan: {$ns} is registered — nothing to change" : "plan: nothing written; {$todo} edit(s) to make, " . count($manual) . ' for a hand edit — run register without --plan to apply';
+    } else {
+        $lines[] = $manual === [] ? "register: {$ns} registered — run check after the seed" : 'register: ' . count($manual) . ' edit(s) left for a hand edit';
+    }
+    cc_finish($root, 'register', $ns, $lines, $detail, $plan);
 
-    return $manual === [] ? 0 : 1;
+    return $manual === [] && (!$plan || $todo === 0) ? 0 : 1;
 }
 
 // --- seed: the seed module and the include lines ---------------------------------------------------
 
 /**
- * Add <Ns>Test/*\/* next to PyzTest/*\/* (include) and src/<Ns>/*.php next to src/Pyz/*.php (whitelist).
+ * Add <Ns>Test/*\/* next to <Shipped>Test/*\/* (include) and src/<Ns>/*.php next to src/<Shipped>/*.php
+ * (whitelist).
  *
  * @return array{source: string, include: string, whitelist: string}
  */
-function cc_patch_codeception(string $source, string $ns): array
+function cc_patch_codeception(string $source, string $ns, string $shipped): array
 {
     $result = ['source' => $source, 'include' => 'ok', 'whitelist' => 'ok'];
+    $quoted = preg_quote($shipped, '/');
     if (!str_contains($source, "{$ns}Test/*/*")) {
-        if (preg_match('/^([ \t]*-[ \t]*)([\'"]?)((?:tests\/)?)PyzTest\/\*\/\*\2[ \t]*$/m', $source, $m, PREG_OFFSET_CAPTURE)) {
+        if (preg_match('/^([ \t]*-[ \t]*)([\'"]?)((?:tests\/)?)' . $quoted . 'Test\/\*\/\*\2[ \t]*$/m', $source, $m, PREG_OFFSET_CAPTURE)) {
             $line = "{$m[1][0]}{$m[2][0]}{$m[3][0]}{$ns}Test/*/*{$m[2][0]}\n";
             $source = substr($source, 0, $m[0][1]) . $line . substr($source, $m[0][1]);
             $result['include'] = 'changed';
-        } elseif (preg_match('/([\'"]?)((?:tests\/)?)PyzTest\/\*\/\*\1/', $source, $m, PREG_OFFSET_CAPTURE)) {
+        } elseif (preg_match('/([\'"]?)((?:tests\/)?)' . $quoted . 'Test\/\*\/\*\1/', $source, $m, PREG_OFFSET_CAPTURE)) {
             $insert = "{$m[1][0]}{$m[2][0]}{$ns}Test/*/*{$m[1][0]}, ";
             $source = substr($source, 0, $m[0][1]) . $insert . substr($source, $m[0][1]);
             $result['include'] = 'changed';
         } else {
-            $result['include'] = 'manual: no PyzTest/*/* include entry';
+            $result['include'] = "manual: no {$shipped}Test/*/* include entry";
         }
     }
     if (!str_contains($source, "src/{$ns}/*.php")) {
-        if (preg_match('/^([ \t]*-[ \t]*)([\'"]?)((?:\.\.\/)*)src\/Pyz\/\*\.php\2[ \t]*$/m', $source, $m, PREG_OFFSET_CAPTURE)) {
+        if (preg_match('/^([ \t]*-[ \t]*)([\'"]?)((?:\.\.\/)*)src\/' . $quoted . '\/\*\.php\2[ \t]*$/m', $source, $m, PREG_OFFSET_CAPTURE)) {
             $line = "{$m[1][0]}{$m[2][0]}{$m[3][0]}src/{$ns}/*.php{$m[2][0]}\n";
             $source = substr($source, 0, $m[0][1]) . $line . substr($source, $m[0][1]);
             $result['whitelist'] = 'changed';
-        } elseif (preg_match('/([\'"]?)((?:\.\.\/)*)src\/Pyz\/\*\.php\1/', $source, $m, PREG_OFFSET_CAPTURE)) {
+        } elseif (preg_match('/([\'"]?)((?:\.\.\/)*)src\/' . $quoted . '\/\*\.php\1/', $source, $m, PREG_OFFSET_CAPTURE)) {
             $insert = "{$m[1][0]}{$m[2][0]}src/{$ns}/*.php{$m[1][0]}, ";
             $source = substr($source, 0, $m[0][1]) . $insert . substr($source, $m[0][1]);
             $result['whitelist'] = 'changed';
         } else {
-            $result['whitelist'] = 'manual: no src/Pyz/*.php whitelist entry';
+            $result['whitelist'] = "manual: no src/{$shipped}/*.php whitelist entry";
         }
     }
     $result['source'] = $source;
@@ -460,61 +553,74 @@ function cc_patch_codeception(string $source, string $ns): array
     return $result;
 }
 
-function cc_mode_seed(string $root, string $ns): int
+function cc_mode_seed(string $root, string $ns, string $shipped, bool $plan): int
 {
+    $verb = $plan ? 'to change' : 'changed';
     $lines = [];
     $detail = [];
     $manual = [];
+    $kept = [];
     $seedDir = sprintf(CC_SEED_DIR, $ns);
     $written = [];
     foreach (CC_SEED_FILES as $target => $template) {
-        $content = str_replace('{{NS}}', $ns, (string) file_get_contents(CC_TEMPLATES . '/' . $template));
+        $content = str_replace(['{{NS}}', '{{SHIPPED}}'], [$ns, $shipped], (string) file_get_contents(CC_TEMPLATES . '/' . $template));
         $path = $root . '/' . $seedDir . '/' . $target;
         if (is_file($path)) {
             if ((string) file_get_contents($path) !== $content) {
-                $detail[] = "kept: {$seedDir}/{$target} (other content than the template)";
+                $kept[] = "{$seedDir}/{$target}";
             } else {
                 $detail[] = "already: {$seedDir}/{$target}";
             }
             continue;
         }
-        @mkdir(dirname($path), 0777, true);
-        if (!is_dir(dirname($path)) || @file_put_contents($path, $content) === false) {
-            $manual[] = "could not write {$seedDir}/{$target}";
-            continue;
+        if (!$plan) {
+            @mkdir(dirname($path), 0777, true);
+            if (!is_dir(dirname($path)) || @file_put_contents($path, $content) === false) {
+                $manual[] = "could not write {$seedDir}/{$target}";
+                continue;
+            }
         }
         $written[] = $target;
-        $detail[] = "written: {$seedDir}/{$target}";
+        $detail[] = ($plan ? 'to write' : 'written') . ": {$seedDir}/{$target}";
     }
-    $lines[] = "seed: {$seedDir}/ — " . ($written === [] ? 'already in place' : 'written: ' . implode(', ', $written));
+    $lines[] = "seed: {$seedDir}/ — " . ($written === [] ? 'already in place' : ($plan ? 'to write: ' : 'written: ') . implode(', ', $written));
+    foreach ($kept as $k) {
+        $lines[] = "kept: {$k} (other content than the template) — compare it with templates/seed/ by hand";
+    }
     $modules = glob($root . "/tests/{$ns}Test/*/*/codeception.yml") ?: [];
-    if ($modules === []) {
+    $changed = [];
+    if ($modules === [] && !($plan && in_array('codeception.yml', $written, true))) {
         $manual[] = "no module codeception.yml under tests/{$ns}Test/*/* — no include line added (an include that matches nothing stops codecept for the whole project)";
     } else {
-        $changed = [];
         foreach (cc_codeception_configs($root) as $file) {
-            $result = cc_patch_codeception((string) file_get_contents($root . '/' . $file), $ns);
+            $result = cc_patch_codeception((string) file_get_contents($root . '/' . $file), $ns, $shipped);
             foreach (['include', 'whitelist'] as $part) {
-                $detail[] = "{$file} {$part}: {$result[$part]}";
+                $detail[] = "{$file} {$part}: " . ($result[$part] === 'changed' ? $verb : $result[$part]);
                 if (str_starts_with($result[$part], 'manual')) {
                     $manual[] = "{$file}: " . substr($result[$part], 8) . ' — add the ' . ($part === 'include' ? "{$ns}Test/*/* include" : "src/{$ns}/*.php whitelist entry") . ' by hand';
                 }
             }
             if ($result['include'] === 'changed' || $result['whitelist'] === 'changed') {
-                file_put_contents($root . '/' . $file, $result['source']);
+                if (!$plan) {
+                    file_put_contents($root . '/' . $file, $result['source']);
+                }
                 $changed[] = $file;
             }
         }
-        $lines[] = 'codeception include and whitelist: ' . count(cc_codeception_configs($root)) . ' config(s); changed: ' . ($changed === [] ? 'none' : implode(', ', $changed));
+        $lines[] = 'codeception include and whitelist: ' . count(cc_codeception_configs($root)) . " config(s); {$verb}: " . ($changed === [] ? 'none' : implode(', ', $changed));
     }
     foreach ($manual as $m) {
         $lines[] = "by hand: {$m}";
     }
-    $lines[] = 'next: the store helper, the projectNamespaces sweep and the test-autoload.php branch (SKILL.md Edit 4); then check. The green run is post-boot (boot-and-verify).';
-    $path = cc_write_detail($root, 'seed', $ns, array_merge($lines, $detail));
-    cc_print($lines, $path);
+    $todo = count($written) + count($changed);
+    if ($plan) {
+        $lines[] = $todo + count($manual) + count($kept) === 0 ? "plan: the seed of {$ns} is in place — nothing to change" : "plan: nothing written; {$todo} file(s) to write or change, " . count($manual) . ' for a hand edit, ' . count($kept) . ' kept — run seed without --plan to apply';
+    } else {
+        $lines[] = 'next: the store helper, the projectNamespaces sweep and the test-autoload.php branch (SKILL.md Edit 4); then check. The green run is post-boot (boot-and-verify).';
+    }
+    cc_finish($root, 'seed', $ns, $lines, $detail, $plan);
 
-    return $manual === [] ? 0 : 1;
+    return $manual === [] && $kept === [] && (!$plan || $todo === 0) ? 0 : 1;
 }
 
 // --- check -----------------------------------------------------------------------------------------
@@ -538,7 +644,7 @@ function cc_test_yml(string $root): array
     return $found;
 }
 
-function cc_mode_check(string $root, string $ns): int
+function cc_mode_check(string $root, string $ns, string $shipped): int
 {
     $findings = [];
     $passed = [];
@@ -565,7 +671,7 @@ function cc_mode_check(string $root, string $ns): int
     foreach (CC_API_PLATFORM as $file) {
         if (is_file($root . '/' . $file)) {
             $source = (string) file_get_contents($root . '/' . $file);
-            if (cc_patch_api_platform($source, $ns)['status'] !== 'ok') {
+            if (cc_patch_api_platform($source, $ns, $shipped)['status'] !== 'ok') {
                 $findings[] = "{$file}: sourceDirectories() lacks 'src/{$ns}'";
             }
             if (!cc_parses($source)) {
@@ -604,12 +710,12 @@ function cc_mode_check(string $root, string $ns): int
     foreach (cc_codeception_configs($root) as $file) {
         $source = (string) file_get_contents($root . '/' . $file);
         $missing = [];
-        foreach (["{$ns}Test/*/*", 'PyzTest/*/*'] as $include) {
+        foreach (["{$ns}Test/*/*", "{$shipped}Test/*/*"] as $include) {
             if (!str_contains($source, $include)) {
                 $missing[] = "include {$include}";
             }
         }
-        foreach (["src/{$ns}/*.php", 'src/Pyz/*.php'] as $entry) {
+        foreach (["src/{$ns}/*.php", "src/{$shipped}/*.php"] as $entry) {
             if (!str_contains($source, $entry)) {
                 $missing[] = "whitelist {$entry}";
             }
@@ -630,8 +736,8 @@ function cc_mode_check(string $root, string $ns): int
         if (preg_match('/^namespace:\s*' . preg_quote("{$ns}Test\\Shared\\Example", '/') . '\s*$/m', $seedConfig) !== 1) {
             $findings[] = "{$seed}/codeception.yml: namespace is not {$ns}Test\\Shared\\Example";
         }
-        if (preg_match('/projectNamespaces:\s*\[\s*[\'"]' . $ns . '[\'"]\s*,\s*[\'"]Pyz[\'"]\s*\]/', $seedConfig) !== 1) {
-            $findings[] = "{$seed}/codeception.yml: LocatorHelper projectNamespaces is not ['{$ns}', 'Pyz']";
+        if (preg_match('/projectNamespaces:\s*\[\s*[\'"]' . $ns . '[\'"]\s*,\s*[\'"]' . preg_quote($shipped, '/') . '[\'"]\s*\]/', $seedConfig) !== 1) {
+            $findings[] = "{$seed}/codeception.yml: LocatorHelper projectNamespaces is not ['{$ns}', '{$shipped}']";
         }
         foreach (['ExampleCest.php', 'ProjectNamespaceCest.php'] as $cest) {
             $path = $root . "/{$seed}/Example/{$cest}";
@@ -659,27 +765,29 @@ function cc_mode_check(string $root, string $ns): int
         if (str_contains($source, CC_CORE_STORE_HELPER)) {
             $coreHelper[] = $file;
         }
-        $projectHelperUsed = $projectHelperUsed || str_contains($source, '\\PyzTest\\Shared\\Store\\Helper\\StoreDependencyHelper');
+        $projectHelperUsed = $projectHelperUsed || str_contains($source, "\\{$shipped}Test\\Shared\\Store\\Helper\\StoreDependencyHelper");
     }
     if ($pinned !== []) {
-        $findings[] = count($pinned) . " suite config(s) with a projectNamespaces list that does not start with '{$ns}' (e.g. " . $pinned[0] . ') — set [\'' . $ns . "', 'Pyz']";
+        $findings[] = count($pinned) . " suite config(s) with a projectNamespaces list that does not start with '{$ns}' (e.g. " . $pinned[0] . ") — set ['{$ns}', '{$shipped}']";
     }
     if ($coreHelper !== []) {
         $findings[] = count($coreHelper) . ' suite config(s) on the core StoreDependencyHelper (e.g. ' . $coreHelper[0] . ') — create the project helper and repoint them';
     }
-    if ($projectHelperUsed && !is_file($root . '/' . CC_PROJECT_STORE_HELPER)) {
-        $findings[] = 'suites enable \\PyzTest\\Shared\\Store\\Helper\\StoreDependencyHelper but ' . CC_PROJECT_STORE_HELPER . ' is absent';
+    $storeHelper = sprintf(CC_PROJECT_STORE_HELPER, $shipped);
+    if ($projectHelperUsed && !is_file($root . '/' . $storeHelper)) {
+        $findings[] = "suites enable \\{$shipped}Test\\Shared\\Store\\Helper\\StoreDependencyHelper but {$storeHelper} is absent";
     }
     // 8. test-autoload.php.
     $autoload = is_file($root . '/test-autoload.php') ? (string) file_get_contents($root . '/test-autoload.php') : null;
     if ($autoload !== null && !str_contains($autoload, "'{$ns}Test'")) {
         $findings[] = "test-autoload.php has no '{$ns}Test' branch";
     }
-    // Info: files under tests/PyzTest newer than composer.json (each must be a repointed suite or the store helper).
+    // Info: files under tests/<Shipped>Test newer than composer.json (each must be a repointed suite or the store helper).
     $newer = [];
-    if (is_dir($root . '/tests/PyzTest')) {
+    $shippedTests = "tests/{$shipped}Test";
+    if (is_dir($root . '/' . $shippedTests)) {
         $since = (int) filemtime($root . '/composer.json');
-        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/tests/PyzTest', FilesystemIterator::SKIP_DOTS)) as $file) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/' . $shippedTests, FilesystemIterator::SKIP_DOTS)) as $file) {
             if ($file->isFile() && $file->getMTime() > $since && !str_contains($file->getPathname(), '/_generated/') && !str_contains($file->getPathname(), '/_output/')) {
                 $newer[] = substr($file->getPathname(), strlen($root) + 1);
             }
@@ -698,11 +806,11 @@ function cc_mode_check(string $root, string $ns): int
         $detail[] = "core StoreDependencyHelper enabled: {$file}";
     }
     foreach ($newer as $n) {
-        $detail[] = "under tests/PyzTest, newer than composer.json (project-authored test code belongs in tests/{$ns}Test/): {$n}";
+        $detail[] = "under {$shippedTests}, newer than composer.json (project-authored test code belongs in tests/{$ns}Test/): {$n}";
     }
     $path = cc_write_detail($root, 'check', $ns, $detail);
     if ($newer !== []) {
-        $lines[] = count($newer) . ' file(s) under tests/PyzTest newer than composer.json — listed in the detail file; each must be a repointed suite config or the store helper';
+        $lines[] = count($newer) . " file(s) under {$shippedTests} newer than composer.json — listed in the detail file; each must be a repointed suite config or the store helper";
     }
     cc_print($lines, $path);
 
@@ -724,16 +832,19 @@ function cc_main(array $argv): int
     }
     $mode = array_shift($args);
     if (!in_array($mode, ['register', 'seed', 'check'], true)) {
-        fwrite(STDERR, "Unknown mode {$mode}. Run: php namespace.php --help\n");
+        fwrite(STDERR, "Unknown mode {$mode}. Valid modes: register, seed, check. Run: php namespace.php --help\n");
 
         return 2;
     }
     $option = null;
+    $plan = false;
     for ($i = 0, $n = count($args); $i < $n; $i++) {
         if ($args[$i] === '--namespace' && isset($args[$i + 1])) {
             $option = $args[++$i];
+        } elseif ($args[$i] === '--plan' && $mode !== 'check') {
+            $plan = true;
         } else {
-            fwrite(STDERR, "Unknown argument {$args[$i]}. Run: php namespace.php --help\n");
+            fwrite(STDERR, "Unknown argument {$args[$i]} for {$mode}. Valid flags: --namespace <Ns>; --plan (register and seed only). Run: php namespace.php --help\n");
 
             return 2;
         }
@@ -755,11 +866,18 @@ function cc_main(array $argv): int
 
         return 2;
     }
+    $shipped = cc_shipped($root, $resolved['ns']);
+    if ($shipped === null && cc_shipped($root, '') === $resolved['ns']) {
+        fwrite(STDERR, "namespace \"{$resolved['ns']}\" is the namespace the clone ships: set namespace mode keep-shipped instead\n");
+
+        return 2;
+    }
+    $shipped ??= 'Pyz';
 
     return match ($mode) {
-        'register' => cc_mode_register($root, $resolved['ns']),
-        'seed' => cc_mode_seed($root, $resolved['ns']),
-        'check' => cc_mode_check($root, $resolved['ns']),
+        'register' => cc_mode_register($root, $resolved['ns'], $shipped, $plan),
+        'seed' => cc_mode_seed($root, $resolved['ns'], $shipped, $plan),
+        'check' => cc_mode_check($root, $resolved['ns'], $shipped),
     };
 }
 

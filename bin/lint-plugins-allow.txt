@@ -107,9 +107,7 @@ plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/references/tooling-disc
 # --- The "Locations" paragraphs: where the skill folder is ------------------
 # The paragraph quotes the header that Claude Code prints when it loads a skill. The count pins
 # the current uses; a new use fails the lint and gets a review.
-plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/SKILL.md|Base directory for this skill|2
-plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/references/artifact-rules.md|Base directory for this skill|1
-plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/references/bundled-content.md|Base directory for this skill|1
+plugins/spryker-ai-dev-sdk/skills/ai-dev-setup/SKILL.md|Base directory for this skill|1
 plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/SKILL.md|Base directory for this skill|1
 plugins/spryker-ai-dev-sdk/skills/boot-and-verify/SKILL.md|Base directory for this skill|1
 plugins/spryker-ai-dev-sdk/skills/code-review/SKILL.md|Base directory for this skill|1

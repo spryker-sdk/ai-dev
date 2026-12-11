@@ -8,7 +8,7 @@
  * gate baseline through validate.php.
  *
  * Usage (from the project root):
- *   php preflight.php [--only <check,...>] [--namespace <ns>] [--deploy-file <file>]
+ *   php preflight.php [--only <check,...>] [--namespace <ns>] [--deploy-file <file>] [--full-detail]
  *   php preflight.php baseline
  *
  * Checks: flavor, state, docker (daemon, this project's containers, volume collision, ports), php,
@@ -19,8 +19,12 @@
  * with characters other than letters, digits, `.`, `_` and `-` never goes into a printed command.
  *
  * Each finding goes to one bucket: stop, fix-myself, developer (before boot-and-verify, with the
- * exact command). Facts go to info, checks that cannot run (no Docker CLI, no network) to "not
- * checked" with the reason.
+ * exact command). Facts go to info, checks that cannot run (no network, no git) to "not checked" with
+ * the reason. No Docker CLI is a developer finding: the developer installs Docker. Inside a container
+ * (/.dockerenv: the Docker PHP fallback) the docker check is "not checked".
+ *
+ * The report holds at most 20 lines of each detail list and names the rest; --full-detail writes
+ * every line.
  *
  * baseline: on an unmodified clone with no state file, runs `validate.php gate --save
  * .ai-dev/gate-baseline.json` and checks the saved file. An existing baseline is checked, never
@@ -51,6 +55,8 @@ const PC_CHECKS = ['flavor', 'state', 'docker', 'php', 'composer', 'disk', 'plat
 const PC_MIN_FREE_GB = 20;
 const PC_TIMEOUT = 15;
 const PC_LINES_PER_BUCKET = 10;
+/** The lines of one detail list in the report, without --full-detail. */
+const PC_DETAIL_LINES = 20;
 const PC_SDK_REPO = 'https://github.com/spryker/docker-sdk.git';
 
 /** The AI Dev SDK onboarding delta: tracked files the SDK install changes, not a customization. */
@@ -70,7 +76,7 @@ const PC_BUCKETS = [
 
 const PC_HELP = <<<'HELP'
 Usage (from the project root):
-  php preflight.php [--only <check,...>] [--namespace <ns>] [--deploy-file <file>]
+  php preflight.php [--only <check,...>] [--namespace <ns>] [--deploy-file <file>] [--full-detail]
   php preflight.php baseline
 
 Checks (all by default; --only picks some): flavor, state, docker, php, composer, disk, platform,
@@ -92,7 +98,10 @@ remote, sdk, hosts, inventory, evidence, baseline.
 
 Output: one line per finding in its bucket — STOP, FIX MYSELF, DEVELOPER (before boot-and-verify, with
 the exact command), INFO, NOT CHECKED (with the reason), EVIDENCE. At most 10 lines per bucket; the full
-detail is in .ai-dev/preflight-report.md.
+detail is in .ai-dev/preflight-report.md. The report holds at most 20 lines of each detail list (for
+example the changed files) and names the count of the rest; --full-detail writes every line.
+No Docker CLI is a DEVELOPER finding: the developer installs Docker. Inside a container (/.dockerenv:
+the Docker PHP fallback), the docker check is NOT CHECKED.
 
 baseline  Captures the gate baseline on an unmodified clone: validate.php gate --save
           .ai-dev/gate-baseline.json, then checks the file. Refuses while a state file exists (the
@@ -257,6 +266,11 @@ function pc_check_state(string $root, array &$f): void
 function pc_check_docker(string $root, ?array $deploy, ?string $namespaceOption, array &$f, ?string $deployProblem = null): void
 {
     $version = pc_probe('docker-version', ['docker', '-v'], $root);
+    if (pc_not_available($version) && pc_host_file('/.dockerenv', '/.dockerenv') !== null) {
+        pc_add($f, 'docker', 'not-checked', 'docker: the script runs inside a container (the Docker PHP fallback), where the host Docker is not visible');
+
+        return;
+    }
     if (pc_not_available($version)) {
         pc_add($f, 'docker', 'developer', 'docker: the Docker CLI is not installed. Ask: install Docker Desktop or OrbStack (macOS), Docker Engine (Linux).');
 
@@ -763,7 +777,7 @@ function pc_check_baseline(string $root, array &$f): void
 /**
  * @param list<array{check: string, bucket: string, text: string, commands: list<string>, detail: string}> $findings
  */
-function pc_report(array $findings, string $root, string $reportRel): string
+function pc_report(array $findings, string $root, string $reportRel, bool $fullDetail = false): string
 {
     $counts = array_count_values(array_column($findings, 'bucket'));
     $out = sprintf(
@@ -787,7 +801,12 @@ function pc_report(array $findings, string $root, string $reportRel): string
                 $file .= "\n  ```bash\n  {$command}\n  ```\n";
             }
             if ($item['detail'] !== '') {
-                $file .= "\n  ```text\n  " . str_replace("\n", "\n  ", $item['detail']) . "\n  ```\n";
+                $detail = explode("\n", $item['detail']);
+                $more = $fullDetail ? 0 : count($detail) - PC_DETAIL_LINES;
+                $file .= "\n  ```text\n  " . implode("\n  ", $more > 0 ? array_slice($detail, 0, PC_DETAIL_LINES) : $detail) . "\n  ```\n";
+                if ($more > 0) {
+                    $file .= "\n  … {$more} more lines: run again with --full-detail\n";
+                }
             }
             if ($i >= PC_LINES_PER_BUCKET) {
                 continue;
@@ -885,6 +904,8 @@ function pc_main(array $argv): int
     for ($i = 0, $n = count($args); $i < $n; $i++) {
         if (in_array($args[$i], ['--only', '--namespace', '--deploy-file'], true) && isset($args[$i + 1])) {
             $options[substr($args[$i], 2)] = $args[++$i];
+        } elseif ($args[$i] === '--full-detail') {
+            $options['full-detail'] = true;
         } elseif ($args[$i] === 'baseline' && $mode === 'check') {
             $mode = 'baseline';
         } else {
@@ -928,7 +949,7 @@ function pc_main(array $argv): int
             'baseline' => pc_check_baseline($root, $findings),
         };
     }
-    echo pc_report($findings, $root, PC_REPORT);
+    echo pc_report($findings, $root, PC_REPORT, isset($options['full-detail']));
     $blocking = array_filter($findings, static fn (array $x): bool => in_array($x['bucket'], ['stop', 'fix', 'developer'], true));
 
     return $blocking === [] ? 0 : 1;

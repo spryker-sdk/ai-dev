@@ -160,6 +160,28 @@ jobs:
             - name: Rebuild guard, under both harnesses
               run: php tests/plugins/spryker-ai-dev-sdk/hooks/guard-rebuild.test.php
 
+    limits-growth:
+        name: Size allowances do not grow
+        runs-on: ubuntu-latest
+
+        steps:
+            - uses: actions/checkout@v3
+
+            - name: Setup PHP
+              uses: shivammathur/setup-php@v2
+              with:
+                  php-version: '8.5'
+                  coverage: none
+
+            - name: Growth check script
+              run: php tests/plugins/lint-plugins-limits-growth.test.php
+
+            - name: Size allowances against the base branch
+              if: github.event_name == 'pull_request'
+              run: |
+                  git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
+                  php bin/lint-plugins-limits-growth.php --base=FETCH_HEAD
+
     php74-lint:
         name: PHP 7.4 lint
         runs-on: ubuntu-latest

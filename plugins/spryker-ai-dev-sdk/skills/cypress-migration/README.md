@@ -179,7 +179,7 @@ doesn't take them with it.
   at CI or runtime.
 - Two CI jobs: a fast Docker-independent lint/format job, and an E2E job that `needs:` it.
 - `cypress-tests/SKILL.md` in the target project's skills folder for the harness in use
-  (`.claude/skills/` under Claude Code, `.github/skills/` under GitHub Copilot), documenting the *actual* discovered
+  (`.claude/skills/` under Claude Code, `.github/skills/` under Copilot or VS Code), documenting the *actual* discovered
   paths, locator convention, npm scripts, and CI job names — plus an executable quality gate (tests
   pass, lint/format clean, no raw `cy.get()` outside page objects, no positional/XPath selectors,
   deterministic setup/cleanup, specific assertions).

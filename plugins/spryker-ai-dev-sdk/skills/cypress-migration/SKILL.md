@@ -50,7 +50,7 @@ maps other packages too keeps those), and an `extra.installer-types` value that 
 `composer.lock` uses. It refuses to rewrite a `composer.json` that is not in Composer's own format and
 lists the changes to make by hand.
 
-> **Under the project-starter wizard this is pre-boot, where there is no `vendor/` yet.** So Step 2 there **edits `composer.json` only**; the lock-file + `vendor/` sync happens at the first boot's in-container `composer install`. On a **standalone, already-installed** project the script prints the sync: `composer update --lock` rewrites only `composer.lock`, and `composer install` removes the packages from `vendor/`. (`composer remove --dev spryker/cypress-tests spryker/robotframework-suite-tests` does the edit, the lock and `vendor/` in one step instead.) Don't run them pre-boot when `composer`/`vendor/` isn't there. If `composer`/PHP isn't available in your environment, tell the user this step still needs to be run and why (the lock file must reflect the require-dev removal).
+> **Under the project-starter wizard this is pre-boot, where there is no `vendor/` yet.** So Step 2 there **edits `composer.json` only**; the lock-file + `vendor/` sync happens at the first boot's in-container `composer install`. On a **standalone, already-installed** project the script prints the sync and exits 1 until it is done: `composer update --lock` rewrites only `composer.lock`, and `composer install` removes the packages from `vendor/`. (`composer remove --dev spryker/cypress-tests spryker/robotframework-suite-tests` does the edit, the lock and `vendor/` in one step instead.) Don't run them pre-boot when `composer`/`vendor/` isn't there. If `composer`/PHP isn't available in your environment, tell the user this step still needs to be run and why (the lock file must reflect the require-dev removal).
 
 A leftover install directory from a custom installer path (e.g. `tests/cypress-tests/`, checked out
 by Composer via `installer-paths`) is on the `installer dir:` line of `scope`. **Tracked** — investigate
@@ -252,17 +252,16 @@ python3 -c "import yaml; yaml.safe_load(open('<workflow-file>')); print('OK')"
 ## Step 10 — Generate the companion day-to-day skill
 
 ```bash
-php <MIGRATE> render-skill --harness <claude|copilot> --locator <the attribute of Step 6> --ci-jobs <the job ids of Step 9>
+php <MIGRATE> render-skill --harness <claude|copilot|vscode> --locator <the attribute of Step 6> [--ci-jobs <the job ids of Step 9>]
 ```
 
 It writes `cypress-tests/SKILL.md` into the target project's skills folder for the harness in use
-(`.claude/skills/` under Claude Code, `.github/skills/` under GitHub Copilot; an existing one of those
+(`.claude/skills/` under Claude Code, `.github/skills/` under Copilot or VS Code; an existing one of those
 folders wins) from the skill's `templates/cypress-tests-skill.md.tpl`, with the values actually
 discovered/decided in this migration: the vendored folder, its e2e areas and spec suffix, the
 **actual** locator convention, the npm scripts of the vendored `package.json`, the `.envs` files and
-key names, the CI jobs (each must exist in `.github/workflows`), and the quality gate CI enforces
-(tests pass; `lint:check` and `prettier:check` as two commands; no raw `cy.get()` outside page objects,
-no positional/XPath selectors; deterministic setup/cleanup; clear/specific assertions). An existing
+key names, the CI jobs, and the quality gate CI enforces. `--ci-jobs` is required when `.github/workflows`
+has a workflow file, and each job must exist there; without one it is optional. An existing
 file with other content is kept and the rendered one goes to `.ai-dev/cypress-migration/` for a
 comparison. If the other skills of the folder use another frontmatter or structure convention, align
 the file to them.

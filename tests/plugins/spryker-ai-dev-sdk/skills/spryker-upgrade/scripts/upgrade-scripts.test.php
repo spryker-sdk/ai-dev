@@ -924,6 +924,12 @@ ssc_queue_lengths($brokerEnv, 'https://own:pw@other-host', $recordFetch);
 check('counts: env credentials go to the env broker host only', ($sentTo[0] ?? null) === ['http://rabbit:15672/api/queues', 'spryker:secret'] && ($sentTo[1] ?? null) === ['http://other-host:15672/api/queues', null]);
 check('counts: --broker-url user info is sent instead of the env credentials, not in the URL', ($sentTo[2] ?? null) === ['https://other-host/api/queues', 'own:pw']);
 $sentTo = [];
+ssc_queue_lengths($brokerEnv, 'http://rabbit:15672/', $recordFetch);
+ssc_queue_lengths($brokerEnv, 'http://RABBIT:9999', $recordFetch);
+ssc_queue_lengths($brokerEnv, 'http://rabbit', $recordFetch);
+ssc_queue_lengths($brokerEnv + ['SPRYKER_BROKER_API_PORT' => '8080'], 'http://rabbit:8080', $recordFetch);
+check('counts: env credentials go to the env broker host and port only', array_column($sentTo, 1) === ['spryker:secret', null, null, 'spryker:secret']);
+$sentTo = [];
 foreach (['file://' . $brokerDir, 'ftp://rabbit', 'php://input'] as $badUrl) {
     check("counts: broker URL '$badUrl' is refused without a request", ssc_queue_lengths($brokerEnv, $badUrl, $recordFetch) === null && $sentTo === []);
 }
@@ -1320,6 +1326,9 @@ check('run-tools: --force replaces the baseline', $rtForced === 0);
 write_file($runnerState . '/evaluator-baseline.txt', "Error response from daemon: container cli is not running\nexit 1\n");
 [$rtNoResult] = run_script('run-tools.php', ['baseline', 'evaluator'], $runner, $runnerState, $stubEnv);
 check('run-tools: a baseline log without a result is replaced without --force', $rtNoResult !== 2);
+$pinBefore = (string)file_get_contents($runnerState . '/tool-invocation.json');
+[$rtRepin, $rtRepinOut] = run_script('run-tools.php', ['baseline', 'codecept-build', '--sniffer', 'vendor/bin/phpcs', '--env', 'SPRYKER_TESTING_ENABLED=0'], $runner, $runnerState, $stubEnv);
+check('run-tools: a baseline run with a sniffer or environment that differs from the pin -> exit 2, the pin stays', $rtRepin === 2 && str_contains($rtRepinOut, '--force') && (string)file_get_contents($runnerState . '/tool-invocation.json') === $pinBefore);
 
 // A tool's earlier log and record are removed before it starts.
 $stale = $tmp . '/runner-stale';

@@ -127,8 +127,11 @@ the namespace. All four are required — the first three pre-boot, the fourth ve
 `scripts/namespace.php` does the fixed part: `register` (Edits 1–3: every `PROJECT_NAMESPACES`
 assignment of the base file and the overlays, the API Platform source directories, the composer
 autoload, the skeletons), `seed` (the seed module from `templates/seed/`, and the include and
-whitelist lines, only when a module exists) and `check` (§ Verify, read-only). Edits are additive; a
-file of an unknown shape is listed for a hand edit, never guessed. The judgment edits stay with the
+whitelist lines, only when a module exists) and `check` (§ Verify, read-only). `--plan` makes
+`register` and `seed` print their edits and write nothing. Edits are additive; a
+file of an unknown shape is listed for a hand edit, never guessed. The script reads the namespace the
+clone ships (`Pyz` on a stock demoshop) from `config/Shared/config_default.php` and the `composer.json`
+autoload, so a clone that ships another namespace works the same way. The judgment edits stay with the
 model: the store helper, the `projectNamespaces` sweep, `test-autoload.php`, the frontend build, the
 lint configs. `tests/plugins/spryker-ai-dev-sdk/skills/configure-codebase/scripts/namespace.test.php` covers it with a fixture project.
 

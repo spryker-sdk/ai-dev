@@ -206,9 +206,11 @@ check('--namespace: the interview\'s namespace is checked instead', str_contains
 $n = project('offline');
 [$code, $out] = preflight($n, ['commands' => [], 'files' => [], 'env' => [], 'platform' => ['os' => 'Linux', 'wsl' => true]], ['--only', 'docker,composer,disk,platform,remote,evidence']);
 $notChecked = bucket($out, 'NOT CHECKED');
-check('no Docker CLI: an up-front ask to install it', str_contains(bucket($out, 'DEVELOPER'), 'the Docker CLI is not installed'));
+check('no Docker CLI: an up-front ask to install it, for the developer only', str_contains(bucket($out, 'DEVELOPER'), 'the Docker CLI is not installed') && !str_contains(bucket($out, 'FIX MYSELF') . $notChecked, 'Docker CLI'));
 check('no network, no df, no git: "not checked" with the reason, not a script failure', str_contains($notChecked, 'github rate limit: curl exit 127') && str_contains($notChecked, 'disk: df -Pk / gave no free space') && str_contains($notChecked, 'git remote:') && str_contains($notChecked, 'evidence: git status failed'));
 check('WSL2: the Windows hosts file is named', str_contains($out, 'platform: WSL2'));
+[$code, $out] = preflight($n, ['commands' => [], 'files' => ['/.dockerenv' => ''], 'env' => [], 'platform' => ['os' => 'Linux', 'wsl' => false]], ['--only', 'docker']);
+check('no Docker CLI inside the Docker PHP fallback container: not checked, no ask to install Docker', $code === 0 && str_contains(bucket($out, 'NOT CHECKED'), 'runs inside a container') && !str_contains($out, 'not installed'));
 
 // --- the evidence of a customized clone ---
 $c = project('customized');
@@ -290,6 +292,17 @@ check('--only baseline: a sound preflight-baseline.json is accepted', $code === 
 file_put_contents($g . '/.ai-dev/preflight-baseline.json', json_encode(['check' => 'preflight', 'problemCount' => 0, 'warningCount' => 0, 'errors' => []]));
 [$code, $out] = preflight($g, good_probes($g), ['--only', 'baseline']);
 check('--only baseline: an all-empty preflight-baseline.json is unsound, named', $code === 0 && str_contains($out, 'gate baseline: .ai-dev/preflight-baseline.json: 0 findings in every group') && str_contains($out, 'do not capture one now'));
+
+// --- the detail lists of the report are capped; --full-detail writes every line ---
+$l = project('long-detail');
+$probes = good_probes($l);
+$probes['commands']['git-status'] = ['out' => implode('', array_map(static fn (int $i): string => sprintf(" M src/Pyz/Zed/F%02d.php\n", $i), range(1, 30)))];
+preflight($l, $probes, ['--only', 'evidence']);
+$report = (string) @file_get_contents($l . '/.ai-dev/preflight-report.md');
+check('report: a detail list stops at 20 lines and says how to get the rest', str_contains($report, 'src/Pyz/Zed/F20.php') && !str_contains($report, 'src/Pyz/Zed/F21.php') && str_contains($report, '… 10 more lines: run again with --full-detail'));
+[$code, $out] = preflight($l, $probes, ['--only', 'evidence', '--full-detail']);
+$report = (string) @file_get_contents($l . '/.ai-dev/preflight-report.md');
+check('--full-detail: every detail line in the report', $code === 0 && str_contains($report, 'src/Pyz/Zed/F30.php') && !str_contains($report, 'more lines'));
 
 // --- usage ---
 [$code] = preflight($tmp, good_probes($tmp));

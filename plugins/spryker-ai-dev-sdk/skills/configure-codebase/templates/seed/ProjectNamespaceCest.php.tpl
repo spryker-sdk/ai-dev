@@ -16,8 +16,8 @@ use {{NS}}Test\Shared\Example\ExampleTester;
  *
  * Once the project has a real override, add a precedence test here, for example:
  * (new \Spryker\Zed\Kernel\ClassResolver\Config\BundleConfigResolver())
- *     ->resolve(\Pyz\Zed\<Module>\<Module>Config::class)
- * must be an instance of \{{NS}}\Zed\<Module>\<Module>Config, the override must extend the Pyz
+ *     ->resolve(\{{SHIPPED}}\Zed\<Module>\<Module>Config::class)
+ * must be an instance of \{{NS}}\Zed\<Module>\<Module>Config, the override must extend the {{SHIPPED}}
  * class (not core), and its payload must hold the project values.
  *
  * @group {{NS}}Test

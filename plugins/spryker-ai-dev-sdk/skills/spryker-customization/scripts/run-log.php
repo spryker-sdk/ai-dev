@@ -27,6 +27,12 @@
  *
  * Put free text in single quotes, so the shell expands no `$` and no backtick; write a `'` as `'\''`.
  *
+ * A writing mode prints no copy of the line it wrote; --verbose prints it (`logged: <line>`). A
+ * redacted secret is always reported. iter and attempt print the counter, status the new value.
+ *
+ * <ac> (iter, `verify AC=<ac>`) has one normal form: a leading `AC` and leading zeros are dropped, so
+ * `3`, `AC3` and `03` are the same AC; iter writes `AC=3`.
+ *
  * <run> is spryker-customization/<feature-slug> or spryker-bugfix/<bugfix-id>; the folder is
  * .ai-dev/<run>/ under the project root. The script writes only inside .ai-dev/; a run folder that
  * resolves outside the project root (a symlinked .ai-dev) is refused with exit 2.
@@ -49,7 +55,7 @@
  *           `| <event> <text>` for another word (for example `probe`). <n> is a number with an
  *           optional letter (0c, 7b). Each further line of the text becomes `   - <line>`.
  * iter      A self-correct iteration: appends `STEP 7 — self-correct iter=<k> AC=<ac> | END <outcome>`;
- *           <k> counts on from the last iteration of that AC. Exit 1 at iteration 10 (the failsafe).
+ *           <k> counts on from the last iteration of that AC (in the normal form). Exit 1 at iteration 10 (the failsafe).
  *           With --cause (the diagnoser's root-cause id, `insufficient-signal` when it found none),
  *           --files (the files edited, comma list), --edit (the edit type) and --verdict (PASS|FAIL|
  *           BLOCKED) the line gets a detail line `meta cause=… files=… edit=… verdict=…`, and the call
@@ -64,7 +70,9 @@
  * attempt   A loopback to the root-cause step: appends `LOOPBACK attempt=<n> | from STEP <k> — <reason>`;
  *           <n> counts on from the last loopback (the first is attempt=2). Exit 1 when <n> > 3.
  * decision  Appends `- <text>` to decisions.md and the first line to run.log as `DECISION`.
- *           --open: the OPEN QUESTIONS / RISKS section and an `OPEN` line instead.
+ *           --open: the OPEN QUESTIONS / RISKS section and an `OPEN` line instead. The read and the
+ *           write of decisions.md hold one exclusive lock (flock), so parallel calls lose no bullet;
+ *           status uses the same lock.
  * status    spryker-customization only: sets the `status:` header line to one of in-progress, built,
  *           checked, `partly: <what is missing>`, `failed: <where it stopped>`; appends `STATUS <status>`.
  *           `checked` is refused (exit 2) unless the run has `ACs=<N>` with N >= 1 and each AC has a
@@ -81,8 +89,9 @@
  *           Exit 0 no finding, 1 findings, 2 cannot run.
  * note      Appends `NOTE <text>`.
  * rename    Renames the folder to <new-id> (same skill) and appends a NOTE line.
- * show      Prints the folder, the status, the steps with a START and no END (an END closes the START
- *           with the same number and name), the iterations per AC, the attempt, and the last lines of run.log (--lines, default 10).
+ * show      Prints the folder, the title, the status, the current git branch, the steps with a START and
+ *           no END (an END closes the START with the same number and name), the OPEN QUESTIONS / RISKS
+ *           bullets, the iterations per AC, the attempt, and the last lines of run.log (--lines, default 10).
  *
  * Values that look like a password, a token, a key, a cookie or URL credentials are written as ***:
  * `NAME_PASSWORD=x`, `*_TOKEN=x`, `*_KEY=x`, `pw=x`, `password: x`, `password x`, `"password": <any JSON
@@ -134,7 +143,7 @@ Usage (from the project root): php run-log.php <mode> <run> ...
   status <run> <status>                          in-progress | built | checked | "partly: <...>" | "failed: <...>"
   note <run> "<text>"
   rename <run> <new-id>
-  show <run> [--lines <n>]                       open steps, iterations, last lines
+  show <run> [--lines <n>]                       re-orient: title, branch, open steps, OPEN items, iterations, last lines
   report <run>                                   prints the Implementation Report, writes <run>/report.md
   check-report <run> <report-file>               exit 1: the report differs from run.log
 Lines the report modes read:
@@ -142,6 +151,7 @@ Lines the report modes read:
   step <run> 5 refresh end "exit 0"                         `status built` needs it
   step <run> 6 "verify AC=<ac>" end "PASS|FAIL|BLOCKED <evidence>"   `status checked` needs PASS for each AC
   step <run> <n> "<phase>" skip "<reason>"
+Writing modes print no copy of the line; --verbose prints it. AC labels 3, AC3 and 03 are one AC.
 Secrets (passwords, tokens, keys, private keys, cookies, URL credentials) are written as ***.
 Exit codes: 0 written or shown; 1 written and a budget reached, or a check found a finding;
 2 usage, not the project root, no run folder, or a value the format refuses (nothing written).
@@ -355,13 +365,74 @@ function rl_cut(string $line, int $width = RL_PRINT_WIDTH): string
 }
 
 /**
+ * Whether a writing mode prints the line it wrote (--verbose). Without an argument: the current value.
+ */
+function rl_verbose(?bool $set = null): bool
+{
+    static $verbose = false;
+    if ($set !== null) {
+        $verbose = $set;
+    }
+
+    return $verbose;
+}
+
+/**
+ * Prints the written line only with --verbose; a redacted secret is always reported.
+ *
  * @param list<string> $lines
  */
 function rl_report_written(array $lines, int $redacted): void
 {
-    $extra = count($lines) > 1 ? ' (+' . (count($lines) - 1) . ' detail line(s))' : '';
-    $note = $redacted > 0 ? " — {$redacted} secret value(s) written as ***" : '';
-    echo 'logged: ' . rl_cut($lines[0]) . $extra . $note . "\n";
+    $note = $redacted > 0 ? "{$redacted} secret value(s) written as ***" : '';
+    if (rl_verbose()) {
+        $extra = count($lines) > 1 ? ' (+' . (count($lines) - 1) . ' detail line(s))' : '';
+        echo 'logged: ' . rl_cut($lines[0]) . $extra . ($note !== '' ? ' — ' . $note : '') . "\n";
+    } elseif ($note !== '') {
+        echo "redacted: {$note}\n";
+    }
+}
+
+/**
+ * The normal form of an acceptance-criterion label: no leading `AC`, no leading zeros (`AC03` → `3`).
+ */
+function rl_ac_label(string $ac): string
+{
+    $label = (string) preg_replace('/^AC[-_ ]?(?=\d)/i', '', trim($ac));
+
+    return (string) preg_replace('/^0+(?=\d)/', '', $label);
+}
+
+/**
+ * Reads, changes and writes a file under one exclusive lock, so parallel calls lose no change.
+ *
+ * @param callable(string): ?string $change the new content, or null to write nothing
+ *
+ * @return bool|null true written, null nothing to write, false the file cannot be opened, locked or written
+ */
+function rl_rewrite_locked(string $file, callable $change): ?bool
+{
+    $handle = @fopen($file, 'c+');
+    if ($handle === false) {
+        return false;
+    }
+    try {
+        if (!flock($handle, LOCK_EX)) {
+            return false;
+        }
+        $new = $change((string) stream_get_contents($handle));
+        if ($new === null) {
+            return null;
+        }
+        if (!rewind($handle) || !ftruncate($handle, 0) || fwrite($handle, $new) !== strlen($new)) {
+            return false;
+        }
+
+        return fflush($handle);
+    } finally {
+        flock($handle, LOCK_UN);
+        fclose($handle);
+    }
 }
 
 function rl_error(string $message): int
@@ -473,6 +544,7 @@ function rl_iter(array $run, string $ac, string $outcome, array $meta = []): int
     if (!preg_match('/^[A-Za-z0-9._-]+$/', $ac)) {
         return rl_error("AC `{$ac}`: letters, digits, `.`, `_`, `-`");
     }
+    $ac = rl_ac_label($ac);
     [$outcome, $redacted] = rl_clean($outcome);
     if ($outcome === '') {
         return rl_error('iter needs the outcome of the iteration');
@@ -534,7 +606,7 @@ function rl_iter_meta(array $run, string $ac): array
     $current = false;
     foreach (rl_log_lines($run) as $line) {
         if (preg_match('/' . RL_TS . 'STEP 7 — self-correct iter=\d+ AC=(\S+) \|/u', $line, $m)) {
-            $current = $m[1] === $ac;
+            $current = rl_ac_label($m[1]) === $ac;
             if ($current) {
                 $result[] = null;
             }
@@ -684,7 +756,8 @@ function rl_iterations(array $run): array
     $iterations = [];
     foreach (rl_log_lines($run) as $line) {
         if (preg_match('/' . RL_TS . 'STEP 7 — self-correct iter=(\d+) AC=(\S+) \|/u', $line, $m)) {
-            $iterations[$m[2]] = max($iterations[$m[2]] ?? 0, (int) $m[1]);
+            $ac = rl_ac_label($m[2]);
+            $iterations[$ac] = max($iterations[$ac] ?? 0, (int) $m[1]);
         }
     }
 
@@ -752,21 +825,28 @@ function rl_decision(array $run, string $text, bool $open): int
     foreach (array_slice($entry, 1) as $line) {
         $bullet[] = '  ' . ltrim($line);
     }
-    $lines = preg_split('/\r\n|\n|\r/', rtrim((string) file_get_contents($file), "\n")) ?: [];
-    if ($run['kind'] === 'spryker-customization') {
-        $lines = $open ? rl_insert_in_section($lines, RL_CUSTOMIZATION_OPEN, $bullet) : rl_insert_before_heading($lines, RL_CUSTOMIZATION_OPEN, $bullet);
-        $section = $open ? 'OPEN QUESTIONS / RISKS' : 'the decisions above OPEN QUESTIONS / RISKS';
-    } else {
-        $lines = rl_insert_in_section($lines, $open ? RL_BUGFIX_OPEN : RL_BUGFIX_DECISIONS, $bullet);
-        $section = $open ? 'OPEN QUESTIONS / RISKS / FURTHER BUGS' : 'CRITICAL DECISIONS';
-    }
-    if (@file_put_contents($file, implode("\n", $lines) . "\n", LOCK_EX) === false) {
+    $customization = $run['kind'] === 'spryker-customization';
+    $written = rl_rewrite_locked($file, static function (string $body) use ($customization, $open, $bullet): string {
+        $lines = preg_split('/\r\n|\n|\r/', rtrim($body, "\n")) ?: [];
+        if ($customization) {
+            $lines = $open ? rl_insert_in_section($lines, RL_CUSTOMIZATION_OPEN, $bullet) : rl_insert_before_heading($lines, RL_CUSTOMIZATION_OPEN, $bullet);
+        } else {
+            $lines = rl_insert_in_section($lines, $open ? RL_BUGFIX_OPEN : RL_BUGFIX_DECISIONS, $bullet);
+        }
+
+        return implode("\n", $lines) . "\n";
+    });
+    if ($written !== true) {
         return rl_error("cannot write {$run['rel']}/decisions.md");
     }
     $logLines = [($open ? 'OPEN ' : 'DECISION ') . ltrim((string) preg_replace('/^- /', '', ltrim($entry[0])))];
     rl_append($run['dir'] . '/run.log', $logLines);
-    $note = $redacted > 0 ? " — {$redacted} secret value(s) written as ***" : '';
-    echo "recorded: decisions.md ({$section}); run.log: " . rl_cut($logLines[0]) . $note . "\n";
+    if (rl_verbose()) {
+        $section = $customization ? ($open ? 'OPEN QUESTIONS / RISKS' : 'the decisions above OPEN QUESTIONS / RISKS') : ($open ? 'OPEN QUESTIONS / RISKS / FURTHER BUGS' : 'CRITICAL DECISIONS');
+        echo "recorded: decisions.md ({$section}); run.log: " . rl_cut($logLines[0]) . ($redacted > 0 ? " — {$redacted} secret value(s) written as ***" : '') . "\n";
+    } elseif ($redacted > 0) {
+        echo "redacted: {$redacted} secret value(s) written as ***\n";
+    }
 
     return 0;
 }
@@ -830,16 +910,18 @@ function rl_insert_before_heading(array $lines, string $heading, array $bullet):
 }
 
 /**
+ * A header line of decisions.md (`status:`, `title:`) in its first five lines, or null.
+ *
  * @param array{kind: string, id: string, rel: string, dir: string} $run
  */
-function rl_status_value(array $run): ?string
+function rl_status_value(array $run, string $key = 'status'): ?string
 {
     $file = $run['dir'] . '/decisions.md';
     if (!is_file($file)) {
         return null;
     }
     foreach (array_slice(preg_split('/\r\n|\n|\r/', (string) file_get_contents($file)) ?: [], 0, 5) as $line) {
-        if (preg_match('/^status:\s*(.*)$/', $line, $m)) {
+        if (preg_match('/^' . preg_quote($key, '/') . ':\s*(.*)$/', $line, $m)) {
             return trim($m[1]);
         }
     }
@@ -902,32 +984,39 @@ function rl_status(array $run, string $status): int
             return rl_error('status built refused: the last STEP 5 event ' . ($refresh === null ? 'is missing' : "is `{$refresh[0]} {$refresh[1]}`") . '; it must be `END exit 0` (a note in parentheses is allowed)');
         }
     }
-    $lines = preg_split('/\r\n|\n|\r/', (string) file_get_contents($file)) ?: [];
     $found = false;
     $old = '';
-    for ($i = 0; $i < min(5, count($lines)); $i++) {
-        if (preg_match('/^status:\s*(.*)$/', $lines[$i], $m)) {
-            $old = trim($m[1]);
-            $lines[$i] = "status: {$status}";
-            $found = true;
-            break;
+    $written = rl_rewrite_locked($file, static function (string $body) use ($status, &$found, &$old): ?string {
+        $lines = preg_split('/\r\n|\n|\r/', $body) ?: [];
+        for ($i = 0; $i < min(5, count($lines)); $i++) {
+            if (preg_match('/^status:\s*(.*)$/', $lines[$i], $m)) {
+                $old = trim($m[1]);
+                $lines[$i] = "status: {$status}";
+                $found = true;
+                break;
+            }
         }
-    }
-    if ($found && $old === $status) {
+        if ($found && $old === $status) {
+            return null;
+        }
+        if (!$found) {
+            $titleAt = null;
+            for ($i = 0; $i < min(5, count($lines)); $i++) {
+                if (str_starts_with($lines[$i], 'title:')) {
+                    $titleAt = $i;
+                }
+            }
+            array_splice($lines, $titleAt === null ? 0 : $titleAt + 1, 0, ["status: {$status}"]);
+        }
+
+        return implode("\n", $lines);
+    });
+    if ($written === null) {
         echo "status: {$status} (unchanged); nothing written\n";
 
         return 0;
     }
-    if (!$found) {
-        $titleAt = null;
-        for ($i = 0; $i < min(5, count($lines)); $i++) {
-            if (str_starts_with($lines[$i], 'title:')) {
-                $titleAt = $i;
-            }
-        }
-        array_splice($lines, $titleAt === null ? 0 : $titleAt + 1, 0, ["status: {$status}"]);
-    }
-    if (@file_put_contents($file, implode("\n", $lines), LOCK_EX) === false) {
+    if ($written === false) {
         return rl_error("cannot write {$run['rel']}/decisions.md");
     }
     rl_append($run['dir'] . '/run.log', ["STATUS {$status}"]);
@@ -983,13 +1072,19 @@ function rl_rename(string $root, array $run, string $newId): int
 /**
  * @param array{kind: string, id: string, rel: string, dir: string} $run
  */
-function rl_show(array $run, int $limit): int
+function rl_show(string $root, array $run, int $limit): int
 {
     $lines = rl_log_lines($run);
     echo "run: {$run['rel']}/\n";
-    $status = rl_status_value($run);
-    if ($status !== null) {
-        echo "status: {$status}\n";
+    foreach (['title', 'status'] as $key) {
+        $value = rl_status_value($run, $key);
+        if ($value !== null) {
+            echo "{$key}: " . rl_cut($value) . "\n";
+        }
+    }
+    $branch = rl_git_branch($root);
+    if ($branch !== null) {
+        echo "branch: {$branch}\n";
     }
     $first = preg_match('/^\[([^\]]+)\]/', $lines[0] ?? '', $m) ? $m[1] : null;
     $last = preg_match('/^\[([^\]]+)\]/', $lines[count($lines) - 1] ?? '', $m) ? $m[1] : null;
@@ -1007,6 +1102,11 @@ function rl_show(array $run, int $limit): int
         }
     }
     echo 'started, no END: ' . ($open === [] ? 'none' : implode('; ', array_values($open))) . "\n";
+    $bullets = rl_open_bullets($run);
+    echo 'OPEN items: ' . ($bullets === [] ? 'none' : count($bullets)) . "\n";
+    foreach ($bullets as $bullet) {
+        echo '  - ' . rl_cut(rl_clean($bullet)[0]) . "\n";
+    }
     $iterations = rl_iterations($run);
     if ($iterations !== []) {
         echo 'self-correct: ' . implode(', ', array_map(static fn (string $ac, int $k): string => "AC {$ac} iter={$k}", array_keys($iterations), $iterations)) . "\n";
@@ -1027,6 +1127,28 @@ function rl_show(array $run, int $limit): int
 }
 
 /**
+ * The current git branch of the project, `detached at <commit>`, or null without git.
+ */
+function rl_git_branch(string $root): ?string
+{
+    foreach ([['symbolic-ref', '--short', '-q', 'HEAD'], ['rev-parse', '--short', 'HEAD']] as $index => $command) {
+        $process = @proc_open(array_merge(['git'], $command), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
+        if (!is_resource($process)) {
+            return null;
+        }
+        $value = trim((string) stream_get_contents($pipes[1]));
+        stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        if (proc_close($process) === 0 && $value !== '') {
+            return $index === 0 ? $value : "detached at {$value}";
+        }
+    }
+
+    return null;
+}
+
+/**
  * The facts of a run that the report modes use.
  *
  * @param array{kind: string, id: string, rel: string, dir: string} $run
@@ -1040,9 +1162,9 @@ function rl_facts(array $run): array
         // The last event of a step decides: an event after its END (start, fail, probe) opens it again.
         if (preg_match('/' . RL_TS . 'STEP 6 — verify AC=(\S+) \| (\S+)/u', $line, $m)) {
             if ($m[2] === 'END') {
-                unset($facts['open'][$m[1]]);
+                unset($facts['open'][rl_ac_label($m[1])]);
             } else {
-                $facts['open'][$m[1]] = $m[2];
+                $facts['open'][rl_ac_label($m[1])] = $m[2];
             }
         }
         if (preg_match('/' . RL_TS . 'STEP 5 — [^|]*\| (\S+)\s*(.*)$/u', $line, $m)) {
@@ -1051,8 +1173,8 @@ function rl_facts(array $run): array
         if (preg_match('/' . RL_TS . 'STEP 1 — [^|]*\| END ACs=(\d+)\b/u', $line, $m)) {
             $facts['acs'] = (int) $m[1];
         } elseif (preg_match('/' . RL_TS . 'STEP 6 — verify AC=(\S+) \| END (PASS|FAIL|BLOCKED)\b\s*(.*)$/u', $line, $m)) {
-            $facts['verdicts'][$m[1]] = $m[2];
-            $facts['evidence'][$m[1]] = trim($m[3]);
+            $facts['verdicts'][rl_ac_label($m[1])] = $m[2];
+            $facts['evidence'][rl_ac_label($m[1])] = trim($m[3]);
         } elseif (preg_match('/' . RL_TS . 'STEP (\d+[a-z]?) — (.+?) \| skip\b\s*(.*)$/iu', $line, $m)) {
             $facts['skipped'][$m[1]] = $m[2] . ($m[3] !== '' ? ': ' . $m[3] : '');
         }
@@ -1166,10 +1288,11 @@ function rl_check_report(array $run, string $reportFile): int
             continue;
         }
         $cells = array_map('trim', preg_split('/(?<!\\\\)\|/', trim(trim($line), '|')) ?: []);
-        if (isset($rows[$id[1]])) {
-            $problems[] = "duplicate row for AC {$id[1]}";
+        $rowAc = rl_ac_label($id[1]);
+        if (isset($rows[$rowAc])) {
+            $problems[] = "duplicate row for AC {$rowAc}";
         }
-        $rows[$id[1]] = $cells[2] ?? '';
+        $rows[$rowAc] = $cells[2] ?? '';
     }
     $green = 0;
     foreach (rl_ac_ids($facts) as $ac) {
@@ -1237,6 +1360,8 @@ function rl_main(array $argv): int
             return 0;
         } elseif ($arg === '--open') {
             $options['open'] = true;
+        } elseif ($arg === '--verbose') {
+            rl_verbose(true);
         } elseif (in_array($arg, ['--title', '--lines', '--cause', '--files', '--edit', '--verdict', '--on', '--off'], true)) {
             if (!isset($args[$i + 1])) {
                 return rl_error("{$arg} needs a value. Run: php run-log.php --help");
@@ -1287,7 +1412,7 @@ function rl_main(array $argv): int
         $mode === 'status' && $count === 3 => rl_status($run, $positional[2]),
         $mode === 'note' && $count === 3 => rl_note($run, $positional[2]),
         $mode === 'rename' && $count === 3 => rl_rename($root, $run, $positional[2]),
-        $mode === 'show' && $count === 2 => rl_show($run, (int) $lines),
+        $mode === 'show' && $count === 2 => rl_show($root, $run, (int) $lines),
         $mode === 'report' && $count === 2 => rl_report($root, $run),
         $mode === 'check-report' && $count === 3 => rl_check_report($run, $positional[2]),
         default => rl_usage_error(),

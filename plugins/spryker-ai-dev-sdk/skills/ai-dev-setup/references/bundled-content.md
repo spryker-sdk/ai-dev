@@ -19,8 +19,8 @@ Two sources, and they are not interchangeable:
   happened to load the plugin from, which may be a *different* project on this machine.
 - **The rules** ship inside the plugin, at `<plugin-root>/rules/`, and
   are installed by `<plugin-root>/scripts/sync-rules.sh` (Artifact 2). That is the correct source for
-  them, and it is why the rules work before Composer has ever run. `<plugin-root>` is the parent of
-  the `skills/` folder in the path reported as `Base directory for this skill:`.
+  them, and it is why the rules work before Composer has ever run. `<plugin-root>`: see
+  **Locations** in `SKILL.md`.
 
 Skills are out of scope for the onboarder. They load automatically through the plugin mechanism in both harnesses (the `spryker-ai-dev-sdk` plugin) and require no project-level copying.
 

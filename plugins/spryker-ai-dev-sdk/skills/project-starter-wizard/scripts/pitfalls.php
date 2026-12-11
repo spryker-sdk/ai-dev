@@ -283,6 +283,11 @@ function pf_main(array $argv): int
             $text = $text === null ? $arg : $text . ' ' . $arg;
         }
     }
+    if (preg_match('/^\d+$/', $options['limit']) !== 1) {
+        fwrite(STDERR, "--limit needs a whole number (0 = all), not '{$options['limit']}'. Run: php pitfalls.php --help\n");
+
+        return 2;
+    }
     if (!is_file($options['file'])) {
         fwrite(STDERR, "Cannot read the catalog {$options['file']}.\n");
 

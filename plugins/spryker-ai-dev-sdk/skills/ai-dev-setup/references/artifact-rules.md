@@ -6,7 +6,7 @@
 <plugin-root>/scripts/sync-rules.sh --target "$(pwd)" --harness <claude|copilot>
 ```
 
-`<plugin-root>` is the plugin directory holding this skill — the parent of the `skills/` folder in the path reported as `Base directory for this skill:` when this skill loaded. Substitute the literal absolute path. Pass `--harness claude` for Claude Code, `--harness copilot` for both Copilot CLI and VS Code.
+`<plugin-root>`: see **Locations** in `SKILL.md`. Pass `--harness claude` for Claude Code, `--harness copilot` for both Copilot CLI and VS Code.
 
 What the script guarantees, so you can describe it accurately when asking:
 

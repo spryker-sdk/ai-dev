@@ -22,7 +22,8 @@
  *   or theming file changed in the working tree), .ai-dev/rehearsal.md with no pending beat
  *   (rehearsal), the handover report (demo-run-sheet); 3. appends the gate command, its output and
  *   the file checks to .ai-dev/evidence/<step>.md; 4. sets the row: `done` only when every check
- *   passed, else `in-progress (<what is left>)`; 5. on `done`, appends the `| END` line to
+ *   passed, else `in-progress (<what is left>)` (a design acceptance that git status cannot check is
+ *   a remaining item); 5. on `done`, appends the `| END` line to
  *   .ai-dev/run.log; 6. prints the verdict, the evidence file and the next open step. A `skipped` row
  *   is refused (exit 2, nothing written); a `done` row is left as it is (exit 0, nothing written) —
  *   `start` reopens a step.
@@ -38,7 +39,10 @@
  *
  * A state file must resolve inside the project's .ai-dev/ folder; the working folder must hold composer.json.
  * A verifier report older than the last rebuild log is out of date. `close` runs the rehearsal checks of `done`
- * again. --hosts-declined accepts BLOCKED verdicts whose reason holds `/etc/hosts declined` (no other BLOCKED, no FAIL).
+ * again. --hosts-declined accepts BLOCKED verdicts whose reason holds `/etc/hosts declined` (no other BLOCKED, no FAIL);
+ * it belongs to `done boot-and-verify` only, any other use is a usage error (exit 2, nothing written).
+ * done, start and note write the row under a lock: flock on `<state file>.lock`. A second call waits up to
+ * 10 s, then exits 2 and writes nothing. The state file is written to a temporary file and renamed.
  * A line that reads as a verdict line and does not parse is a finding (vd_unreadable() of verdict.php: `VERDICT <id>`
  * at the line start, or a verdict line in Markdown, indented or not in upper case); any other line is prose.
  * --expect <N> is required for boot-and-verify and build: each AC of 1..N needs a verdict line, and no other id
@@ -54,8 +58,8 @@
  * frontend/ or public/ that changed after the oldest report in use needs a fix log written after it.
  *
  * Exit codes: 0 done, already done, or recorded; 1 a check failed (the row is in-progress), or resume
- * found no confirmed answer set; 2 usage, no state file, no such row, a skipped row, or validate.php not
- * found.
+ * found no confirmed answer set; 2 usage, no state file, no such row, a skipped row, validate.php not
+ * found, or the lock of the state file held for more than 10 s.
  */
 
 declare(strict_types=1);
@@ -94,6 +98,11 @@ const WS_FRONTEND_PATTERN = '#(\.(twig|scss|sass|css|less)$)|(^data/configuratio
 /** Test seam: another validate.php (a fixture). It counts only when AIDEV_HOOK_TEST=1 is set too. */
 const WS_VALIDATE_ENV = 'SPRYKER_WIZARD_STEP_VALIDATE';
 
+/** Seconds a call waits for the lock of a state file. */
+const WS_LOCK_WAIT = 10;
+/** Test seam: another lock wait in seconds. It counts only when AIDEV_HOOK_TEST=1 is set too. */
+const WS_LOCK_WAIT_ENV = 'SPRYKER_WIZARD_STEP_LOCK_WAIT';
+
 const WS_HELP = <<<'HELP'
 Usage (from the project root):
   php wizard-step.php done <step> [--expect <N>] [--outcome "<one line>"] [--deviations "<text>"] [--hosts-declined] [--state <file>]
@@ -117,10 +126,13 @@ done      In this order: runs validate.php gate (define-stores, demo-run-sheet) 
           its output and the checks to .ai-dev/evidence/<step>.md; sets the row to `done`, or to
           `in-progress (<what is left>)` when a check failed; on `done` appends the `| END` line to
           .ai-dev/run.log. Prints the verdict, the evidence file and the next open step.
+          When git status cannot run, the design acceptance is not checked, and that is a remaining
+          item: the step stays in-progress.
           --expect <N>: required for boot-and-verify and build; the count of ACs handed to the
           verifier, numbered 1..N. Each of 1..N needs a verdict line, and another id is a finding.
           --outcome: the one-line result for the note and the END line. --deviations: the
-          Deviations text of the END line. --hosts-declined: the terminal state
+          Deviations text of the END line. --hosts-declined (done boot-and-verify only; with another
+          step or mode: exit 2, nothing written): the terminal state
           `done (browser ACs BLOCKED — /etc/hosts declined)`; the verifier report is still required,
           and a BLOCKED verdict whose reason holds `/etc/hosts declined` is accepted without
           --deviations (any other BLOCKED, and FAIL, is not).
@@ -153,11 +165,14 @@ close     demo-prep only (default state .ai-dev/demo-prep.md): the "prepared" ch
           `done harvest-source-materials` runs the same `harvest.php verify` and stays in-progress
           while an item of the needs list is neither harvested nor on the gap list.
 
+Lock: done, start and note write the row under a lock (flock on <state file>.lock). A second call
+waits up to 10 s, then exits 2 and writes nothing.
+
 Timestamps (run.log, evidence) are local time: TZ, else the system zone, else php.ini.
 
 Exit codes: 0 done, already done, or recorded; 1 a check failed (the row is in-progress), or resume
 found no answers_confirmed_at; 2 usage, no state file, no such row, a skipped row, validate.php not
-found.
+found, or the lock of the state file held for more than 10 s.
 
 HELP;
 
@@ -351,10 +366,98 @@ function ws_set_row(array &$state, int $number, ?string $status, ?string $note):
     $state['lines'][$row['index']] = '|' . implode('|', array_map(static fn (string $c): string => $c === '' ? ' ' : " {$c} ", $cells)) . '|';
 }
 
-/** @param array<string, mixed> $state */
+/**
+ * Writes the state file through a temporary file and a rename, so a reader never sees half a file.
+ *
+ * @param array<string, mixed> $state
+ */
 function ws_save(array $state): bool
 {
-    return @file_put_contents($state['path'], implode("\n", $state['lines'])) !== false;
+    $target = realpath($state['path']) ?: $state['path'];
+    $temp = $target . '.' . getmypid() . '.tmp';
+    if (@file_put_contents($temp, implode("\n", $state['lines'])) === false) {
+        return false;
+    }
+    @chmod($temp, (int) @fileperms($target) & 0777 ?: 0644);
+    if (!@rename($temp, $target)) {
+        @unlink($temp);
+
+        return false;
+    }
+
+    return true;
+}
+
+/** Seconds a call waits for the lock of a state file. */
+function ws_lock_wait(): float
+{
+    $override = getenv(WS_LOCK_WAIT_ENV);
+
+    return getenv('AIDEV_HOOK_TEST') === '1' && is_string($override) && is_numeric($override) ? (float) $override : WS_LOCK_WAIT;
+}
+
+/**
+ * Takes the lock of a state file: flock on `<state file>.lock` next to it. Waits up to ws_lock_wait() seconds.
+ *
+ * @return resource|string the lock handle, or the reason there is none
+ */
+function ws_lock(string $root, string $rel)
+{
+    $lockRel = $rel . '.lock';
+    if (ws_link_out($root, $lockRel)) {
+        return "refused: {$lockRel} is a symlink; nothing written";
+    }
+    $handle = @fopen($root . '/' . $lockRel, 'c');
+    if ($handle === false) {
+        return "Cannot open {$lockRel}; nothing written.";
+    }
+    $wait = ws_lock_wait();
+    $until = microtime(true) + $wait;
+    while (!flock($handle, LOCK_EX | LOCK_NB)) {
+        if (microtime(true) >= $until) {
+            fclose($handle);
+
+            return "{$lockRel} is held by another wizard-step call for more than {$wait} s; nothing written. Run the command again when that call has ended.";
+        }
+        usleep(50000);
+    }
+
+    return $handle;
+}
+
+/**
+ * Sets one row under the lock of its state file: reads the file again, applies $change to the current
+ * row, writes the file. Two calls at the same time are serialized, so no row update is lost.
+ *
+ * @param array<string, mixed> $state the state the row was found in
+ * @param callable(array<string, mixed>): array{0: ?string, 1: ?string} $change the current row → [status, note]
+ * @return array{state: array<string, mixed>, was: array<string, mixed>}|string the written state and the row before, or the reason nothing was written
+ */
+function ws_update_row(string $root, array $state, int $number, callable $change): array|string
+{
+    $rel = $state['rel'];
+    $key = $state['rows'][$number]['key'];
+    $lock = ws_lock($root, $rel);
+    if (is_string($lock)) {
+        return $lock;
+    }
+    try {
+        $fresh = ws_load_state($root, $rel);
+        if (is_string($fresh)) {
+            return $fresh;
+        }
+        if (($fresh['rows'][$number]['key'] ?? null) !== $key) {
+            return "{$rel} changed while this call ran: row {$number} is no longer `{$state['rows'][$number]['step']}`; nothing written";
+        }
+        $was = $fresh['rows'][$number];
+        [$status, $note] = $change($was);
+        ws_set_row($fresh, $number, $status, $note);
+
+        return ws_save($fresh) ? ['state' => $fresh, 'was' => $was] : "Cannot write {$rel}.";
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
 }
 
 /** The run.log label of a row: `STEP <n> <name>` or `PHASE <n> <name>`. */
@@ -536,6 +639,7 @@ function ws_file_checks(string $root, string $key, string $deviations = '', bool
         $changed = ws_frontend_changes($root);
         if ($changed === null) {
             $lines[] = 'design acceptance: not checked (git status did not run)';
+            $left[] = 'design acceptance not checked (git status did not run)';
         } elseif ($changed === []) {
             $lines[] = 'design acceptance: not needed (no changed template, style or theming file)';
         } else {
@@ -991,6 +1095,11 @@ function ws_done(string $root, string $step, array $options): int
     [$state, $number] = $found;
     $row = $state['rows'][$number];
     $key = $row['key'];
+    if (!empty($options['hosts-declined']) && $key !== 'boot-and-verify') {
+        fwrite(STDERR, "--hosts-declined belongs to done boot-and-verify only, not to {$row['step']}. Nothing written. Run: php wizard-step.php --help\n");
+
+        return 2;
+    }
     $word = ws_status_word($row['status']);
     if ($word === 'skipped') {
         fwrite(STDERR, "refused: {$state['rel']} row `{$row['step']}` is `{$row['status']}` — a skipped step is not closed with done; nothing written\n");
@@ -1048,12 +1157,13 @@ function ws_done(string $root, string $step, array $options): int
 
     $outcome = isset($options['outcome']) && is_string($options['outcome']) && $options['outcome'] !== '' ? $options['outcome'] : null;
     $note = $done ? ($outcome !== null ? $outcome . ' — ' : '') . 'evidence: ' . $evidenceRel : null;
-    ws_set_row($state, $number, $status, $note);
-    if (!ws_save($state)) {
-        fwrite(STDERR, "Cannot write {$state['rel']}.\n");
+    $updated = ws_update_row($root, $state, $number, static fn (array $current): array => [$status, $note]);
+    if (is_string($updated)) {
+        fwrite(STDERR, $updated . "\n");
 
         return 2;
     }
+    $state = $updated['state'];
     if ($done) {
         $deviations = isset($options['deviations']) && is_string($options['deviations']) && $options['deviations'] !== '' ? ' · Deviations: ' . $options['deviations'] : '';
         ws_log($root, ws_label($row) . ' | END ' . $status . ($outcome !== null ? ' — ' . $outcome : '') . $deviations);
@@ -1134,11 +1244,16 @@ function ws_start(string $root, string $step, array $options): int
     }
     [$state, $number] = $found;
     $row = $state['rows'][$number];
-    $was = $row['status'];
-    $status = ws_status_word($was) === 'in-progress' ? $was : 'in-progress';
-    ws_set_row($state, $number, $status, null);
-    if (!ws_save($state) || !ws_log($root, ws_label($row) . ' | START run_mode=' . $state['runMode'])) {
-        fwrite(STDERR, "Cannot write {$state['rel']} or " . WS_RUN_LOG . ".\n");
+    $updated = ws_update_row($root, $state, $number, static fn (array $current): array => [ws_status_word($current['status']) === 'in-progress' ? $current['status'] : 'in-progress', null]);
+    if (is_string($updated)) {
+        fwrite(STDERR, $updated . "\n");
+
+        return 2;
+    }
+    $was = $updated['was']['status'];
+    $status = $updated['state']['rows'][$number]['status'];
+    if (!ws_log($root, ws_label($row) . ' | START run_mode=' . $state['runMode'])) {
+        fwrite(STDERR, 'Cannot write ' . WS_RUN_LOG . ".\n");
 
         return 2;
     }
@@ -1161,13 +1276,13 @@ function ws_note(string $root, string $step, string $note, array $options): int
     }
     [$state, $number] = $found;
     $row = $state['rows'][$number];
-    ws_set_row($state, $number, ws_status_word($row['status']) === 'in-progress' ? $row['status'] : 'in-progress', $note);
-    if (!ws_save($state)) {
-        fwrite(STDERR, "Cannot write {$state['rel']}.\n");
+    $updated = ws_update_row($root, $state, $number, static fn (array $current): array => [ws_status_word($current['status']) === 'in-progress' ? $current['status'] : 'in-progress', $note]);
+    if (is_string($updated)) {
+        fwrite(STDERR, $updated . "\n");
 
         return 2;
     }
-    echo "noted: {$row['step']} = in-progress — {$state['rows'][$number]['note']}\n";
+    echo "noted: {$row['step']} = in-progress — {$updated['state']['rows'][$number]['note']}\n";
 
     return 0;
 }
@@ -1269,6 +1384,11 @@ function ws_main(array $argv): int
     }
     $mode = $positional[0] ?? '';
     $step = $positional[1] ?? '';
+    if (!empty($options['hosts-declined']) && $mode !== 'done') {
+        fwrite(STDERR, "--hosts-declined belongs to done boot-and-verify only. Nothing written. Run: php wizard-step.php --help\n");
+
+        return 2;
+    }
 
     return match (true) {
         $mode === 'done' && $step !== '' && count($positional) === 2 => ws_done($root, $step, $options),

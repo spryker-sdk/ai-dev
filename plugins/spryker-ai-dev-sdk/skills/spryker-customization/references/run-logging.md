@@ -49,7 +49,7 @@ php <RUN-LOG> decision <run> '<text>'              # a bullet in decisions.md + 
 php <RUN-LOG> decision <run> '<text>' --open       # a bullet under OPEN QUESTIONS / RISKS + an OPEN line
 php <RUN-LOG> status <run> built                   # the status: header line + a STATUS line
 php <RUN-LOG> note <run> '<text>'                  # [time] NOTE <text>
-php <RUN-LOG> show <run>                           # re-orient: steps with no END, iterations, last lines
+php <RUN-LOG> show <run>                           # re-orient: title, status, branch, steps with no END, OPEN items, iterations, last lines
 php <RUN-LOG> report <run>                         # Step 8: the Implementation Report from the run files
 php <RUN-LOG> check-report <run> <file>            # Step 8: exit 0 the report matches run.log, 1 it does not
 ```
@@ -70,6 +70,10 @@ php <RUN-LOG> step <run> 7b 'static validation' end '<verdict> — <log>'  # sta
 an AC row, the `<X of N> ACs green` count, an OPEN bullet or a skipped phase differs from the run files.
 
 The step number takes a letter (`0c`, `7b`). Each further line of a text becomes one `  - <line>` line.
+A call that writes prints no copy of the line; add `--verbose` to see it. A redacted secret is always
+reported. `3`, `AC3` and `03` are the same AC: `iter` writes `AC=3`, and the counters and verdicts
+use that form. `decision` and `status` lock `decisions.md` while they change it, so parallel calls
+lose no line.
 `iter` counts the iteration of each AC itself and exits 1 at iteration 10 — the hard failsafe of the
 Step 7 loop. `status` refuses a value outside the list below. Exit 2: a value the format refuses, or no
 run folder; nothing is written.

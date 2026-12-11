@@ -158,7 +158,7 @@ check('after a commit: the markers stay, the added LoggerTrait lines leave the d
 [$code, $out] = cleanup($q, ['--base', 'HEAD~1']);
 check('--base HEAD~1: the LoggerTrait lines of the branch are hits again', $code === 1 && hits($out) === $expected);
 [$code, $out] = cleanup($q, ['--base', 'no-such-ref']);
-check('a base that is not a commit: the logger check is reported not checked', $code === 1 && str_contains($out, 'LoggerTrait lines added (base `no-such-ref` is not a commit)'));
+check('a base that is not a commit: the logger check is reported not checked', $code === 1 && str_contains($out, 'LoggerTrait lines and log writes added (base `no-such-ref` is not a commit)'));
 [$code, $out] = cleanup($p, ['--base', 'no-such-ref']);
 check('no hit and a base that is not a commit: exit 1, "incomplete" with the check and the reason, never "clean"', $code === 1 && !str_contains($out, 'ai-debug-cleanup: clean')
     && str_contains($out, 'ai-debug-cleanup: incomplete — the LoggerTrait check could not run (base `no-such-ref` is not a commit); no other hit in src/, tests/')
@@ -205,6 +205,22 @@ copyTree(FIXTURES . '/logging-change', $l);
 [$code, $out] = cleanup($l);
 check('a committed LoggerTrait, a new untagged log line, no trait change: clean, exit 0, nothing to check', $code === 0 && str_contains($out, 'ai-debug-cleanup: clean') && !str_contains($out, 'TO CHECK'));
 
+// --- .log writes on added lines ---
+$w = project('log-write');
+mkdir($w . '/src/Pyz/Zed/Log', 0777, true);
+mkdir($w . '/vendor/acme/lib', 0777, true);
+$committed = "<?php\n\nfile_put_contents('/data/data/logs/import.log', \$row, FILE_APPEND);\n";
+file_put_contents($w . '/src/Pyz/Zed/Log/Committed.php', $committed);
+git($w, 'add', '.');
+git($w, 'commit', '-q', '-m', 'a feature log write');
+file_put_contents($w . '/src/Pyz/Zed/Log/Committed.php', $committed . "\nfile_put_contents('/data/data/export.json', \$json);\nerror_log('reached');\n");
+file_put_contents($w . '/src/Pyz/Zed/Log/Trace.php', "<?php\n\nfile_put_contents(\n    '/data/data/tmp/trace-' . getmypid() . '.log',\n    \$line,\n    FILE_APPEND\n);\nerror_log(\$message, 3, '/data/data/tmp/trace.log');\n");
+file_put_contents($w . '/vendor/acme/lib/Lib.php', "<?php\nfile_put_contents('/tmp/lib.log', \$x, FILE_APPEND);\n");
+[$code, $out] = cleanup($w, ['--paths', 'src,vendor']);
+check('an added file_put_contents .log write with FILE_APPEND and an error_log type 3: log-write hits, exit 1', $code === 1
+    && hits($out) === ['src/Pyz/Zed/Log/Trace.php:3 log-write', 'src/Pyz/Zed/Log/Trace.php:8 log-write']);
+check('no log-write hit: a committed write, a write without .log and FILE_APPEND, error_log without a file, a vendor file', preg_match('#^  (src/Pyz/Zed/Log/Committed\.php|vendor/)#m', $out) === 0);
+
 // --- ignored files ---
 mkdir($l . '/src/Generated/Shared', 0777, true);
 file_put_contents($l . '/src/Generated/Shared/X.php', "<?php // [AI-DEBUG] generated\n");
@@ -215,7 +231,7 @@ check('a file git ignores is not scanned', $code === 0);
 $n = project('no-git', false);
 copyTree(FIXTURES . '/instrumented', $n);
 [$code, $out] = cleanup($n);
-check('without git: the markers are found, the logger check is not checked', $code === 1 && count(hits($out)) === 5 && str_contains($out, 'LoggerTrait lines added (needs git)')
+check('without git: the markers are found, the logger check is not checked', $code === 1 && count(hits($out)) === 5 && str_contains($out, 'LoggerTrait lines and log writes added (needs git)')
     && str_contains($out, '; incomplete — the LoggerTrait check could not run (needs git)'));
 $n2 = project('no-git-clean', false);
 [$code, $out] = cleanup($n2);

@@ -8,4 +8,6 @@ The name is the project root folder name, as everywhere else. (`--name spryker-a
 
 The relative `command` resolves against the project root, which is what both CLIs use as the working directory. **If it does not resolve** — the harness was started elsewhere, or the file is consumed from a different working directory — add `--absolute` (the command becomes `<project>/docker/sdk`).
 
-Because this file lands in the team's diff, ask before creating it.
+Because this file lands in the team's diff, ask before creating it. The mode prints whether git ignores the file. An ignored `.mcp.json` stays on this machine: tell the user that the team does not get it. Never edit `.gitignore`; the user decides about the ignore rule.
+
+Exit 1 after a write means that a line asks the user: another name for this server, a stale or failing user-level entry, or an entry without `-q`.

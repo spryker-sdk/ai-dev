@@ -48,7 +48,9 @@
  *
  * The pinned invocation: the baseline run writes tool-invocation.json (sniffer entry point and how it
  * was chosen, environment variables from --env, codecept options per configuration); a repeated
- * baseline run keeps each value it is not given. Every other run reads it from
+ * baseline run keeps each value it is not given. A repeated baseline run with a --sniffer, --env or
+ * --codecept-options that differs from the pin is a usage error (exit 2); --force replaces the pin.
+ * Every other run reads it from
  * --pin-dir (default: the state directory) and uses it; --sniffer, --env or --codecept-options that
  * differ from it are a usage error. Without --sniffer the baseline detects the entry point:
  * `vendor/bin/console code:sniff:style` when spryker/development is installed, else `vendor/bin/phpcs`
@@ -456,6 +458,17 @@ function rt_pin(string $run, array $options, string $root, string $pinFile): arr
     $existing = json_decode((string)@file_get_contents($pinFile), true);
     if ($run === 'baseline') {
         $existing = is_array($existing) && isset($existing['sniffer']) ? $existing : null;
+        // The pin belongs to the baseline logs already recorded: only --force replaces a pinned value.
+        if ($existing !== null && empty($options['force'])) {
+            $changed = array_keys(array_filter([
+                '--sniffer' => isset($options['sniffer']) && $options['sniffer'] !== $existing['sniffer'],
+                '--env' => $options['env'] !== [] && $options['env'] != (array)($existing['env'] ?? []),
+                '--codecept-options' => $options['codecept-options'] !== [] && $options['codecept-options'] !== rt_option_sets($existing['codeceptOptions'] ?? null),
+            ]));
+            if ($changed !== []) {
+                return sprintf("%s differs from the pinned invocation in %s. The baseline logs were recorded with it. Pass --force to replace the pin.", implode(', ', $changed), $pinFile);
+            }
+        }
         [$sniffer, $source] = match (true) {
             isset($options['sniffer']) => [$options['sniffer'], 'argument --sniffer'],
             $existing !== null => [$existing['sniffer'], (string)($existing['snifferSource'] ?? '')],

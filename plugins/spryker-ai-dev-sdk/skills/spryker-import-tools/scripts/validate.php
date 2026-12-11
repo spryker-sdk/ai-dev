@@ -3789,7 +3789,7 @@ function validate_boot_log_signatures(): array
             'port is already allocated' => '/port is already allocated|address already in use/i',
             'composer authentication or rate limit' => '/could not authenticate against github\.com|api rate limit exceeded/i',
             'no space left on device' => '/no space left on device/i',
-            'out of memory (exit 137)' => '/\bcode 137\b|oomkilled/i',
+            'out of memory (exit 137)' => '/\bcode:?\s*137\b|oomkilled/i',
             'no TTY for the wrapped command' => '/tcgetattr\/ioctl|operation not supported on socket|the input device is not a tty|failed to get console/i',
             'Docker daemon not reachable' => '/cannot connect to the docker daemon/i',
         ],
@@ -3816,10 +3816,11 @@ function validate_boot_log_signatures(): array
 }
 
 /**
- * `boot-log` — the verdict of a `docker/sdk up` or `reset` log: green, project failure or
- * environment limit, with the lines that decided it.
+ * `boot-log` — the verdict of a `docker/sdk up` or `reset` log: green, project failure,
+ * environment limit or incomplete, with the lines that decided it. `tail` holds the last 15
+ * cleaned lines for `incomplete` (no line decided it), else it is empty.
  *
- * @return array{verdict: string, reason: string, demodata: string, importStatus: ?string, lines: int, findings: list<array{line: int, kind: string, signature: string, text: string}>}
+ * @return array{verdict: string, reason: string, demodata: string, importStatus: ?string, lines: int, findings: list<array{line: int, kind: string, signature: string, text: string}>, tail: list<array{line: int, text: string}>}
  */
 function validate_boot_log(string $path, bool $demodataLoaded): array
 {
@@ -3857,13 +3858,19 @@ function validate_boot_log(string $path, bool $demodataLoaded): array
         $failures !== [] => ['project failure', 'a failure signature: ' . implode(', ', array_unique(array_column($failures, 'signature')))],
         $demodata === 'ran' && $importStatus === 'Successful' => ['green', 'Overall Import status: Successful, the demo data section ran, no failure signature'],
         $demodata === 'ran' && $state['importFinished'] > 0 && $state['finished'] > 0 => ['green', 'compact log format: the demo data import command finished, the install finished, no failure signature'],
-        $demodata === 'ran' => ['environment limit', 'the demo data section started and the log ends without an Overall Import status: the run stopped, or still runs'],
+        $demodata === 'ran' => ['incomplete', 'the demo data section started and the log ends without an Overall Import status: the run stopped, or still runs — read the tail'],
         $demodata === 'skipped ([LOADED])' && $demodataLoaded && $state['finished'] > 0 => ['green', 'the demo data section was skipped ([LOADED]) on a database that --demodata-loaded declares complete, and the install finished'],
         $demodata === 'skipped ([LOADED])' => ['project failure', 'the demo data section was skipped ([LOADED]): after a partial or aborted boot the database holds no complete import — re-initialize (clean-data) and boot again'],
-        default => ['environment limit', 'the log ends before the demo data section: the run stopped, or still runs'],
+        default => ['incomplete', 'the log ends before the demo data section: the run stopped, or still runs — read the tail'],
     };
+    $tail = [];
+    if ($verdict === 'incomplete') {
+        foreach (array_slice($lines, -15) as $line) {
+            $tail[] = ['line' => $line['line'], 'text' => mb_strimwidth(trim($line['text']), 0, 200, '…')];
+        }
+    }
 
-    return ['verdict' => $verdict, 'reason' => $reason, 'demodata' => $demodata, 'importStatus' => $importStatus, 'lines' => count($lines), 'findings' => $found];
+    return ['verdict' => $verdict, 'reason' => $reason, 'demodata' => $demodata, 'importStatus' => $importStatus, 'lines' => count($lines), 'findings' => $found, 'tail' => $tail];
 }
 
 /**
@@ -3889,10 +3896,11 @@ function validate_boot_log_pitfalls(string $path, int $cap): ?array
 }
 
 /**
- * boot-log report: the validate.php envelope plus the verdict. Exit 0 green, 2 project failure or
- * environment limit (the `verdict` field tells them apart), 2 with `errors` when the log is missing.
+ * boot-log report: the validate.php envelope plus the verdict. Exit 0 green, 2 project failure,
+ * environment limit or incomplete (the `verdict` field tells them apart), 2 with `errors` when the
+ * log is missing.
  *
- * @param array{verdict: string, reason: string, demodata: string, importStatus: ?string, lines: int, findings: list<array<string, mixed>>} $result
+ * @param array{verdict: string, reason: string, demodata: string, importStatus: ?string, lines: int, findings: list<array<string, mixed>>, tail: list<array<string, mixed>>} $result
  * @param array{count: int, entries: list<array<string, mixed>>}|null $pitfalls
  */
 function validate_report_boot_log(string $path, array $result, ?array $pitfalls, int $cap): int
@@ -3911,6 +3919,7 @@ function validate_report_boot_log(string $path, array $result, ?array $pitfalls,
         'importStatus' => $result['importStatus'],
         'findingCount' => count($result['findings']),
         'findings' => $cap === 0 ? $result['findings'] : array_slice($result['findings'], 0, $cap),
+        'tail' => $result['tail'],
         'pitfallCount' => $pitfalls['count'] ?? null,
         'pitfalls' => $pitfalls['entries'] ?? 'not available: project-starter-wizard/scripts/pitfalls.php is not installed',
         'errors' => [],
@@ -4529,7 +4538,7 @@ function validate_usage_lines(): array
                     'business-screens [--base dir]  — each business widget or route in src/*/Yves twig is inside an isCompanyUser / SeeCompanyMenuPermissionPlugin guard; the company-user expander is registered (warning, not in gate)',
                     'parent-refs [<yml>...] [--ref HEAD] [--all] [--base dir]  — generic-key relations (product-label-store -> product-label by name, stock-address -> stock, ...) for each parent file that differs from the git ref (gating, not in gate)',
                     'inventory [<yml>] [--plain] [--classify [<evidence.md>]]  — --classify: every source has a project|generic-plumbing|demo-leftover class line in the evidence file (default .ai-dev/evidence/project-data.md) and no demo-leftover stays (gating)',
-                    'boot-log [<log>] [--limit N] [--demodata-loaded]  — the verdict of a docker/sdk up or reset log (default .ai-dev/boot.log): green, project failure or environment limit, with the matching lines and the pitfalls.md entries (not in gate: it reads a log, not the import data)',
+                    'boot-log [<log>] [--limit N] [--demodata-loaded]  — the verdict of a docker/sdk up or reset log (default .ai-dev/boot.log): green, project failure, environment limit or incomplete, with the matching lines and the pitfalls.md entries (not in gate: it reads a log, not the import data)',
         'Help: --help (this list, the output format and exit codes) | --help <check> (full explanation and examples)',
     ];
 }
@@ -5089,8 +5098,10 @@ One verdict:
   holds no complete import).
 - `environment limit` (exit 2): an empty log; a port already allocated, composer authentication or the GitHub
   rate limit, no space left on device, exit 137 / OOM, no TTY (`tcgetattr/ioctl`, `failed to get console`),
-  no Docker daemon; or a log that ends before an import result (the run stopped, or still runs). An
-  environment signature decides over a failure signature: the failure is its consequence.
+  no Docker daemon. An environment signature decides over a failure signature: the failure is its consequence.
+- `incomplete` (exit 2): the log ends before an import result, with no failure or environment signature (the
+  run stopped, or still runs). `tail` holds the last 15 cleaned lines with their raw line numbers; for the
+  other verdicts `tail` is empty.
 `--demodata-loaded`: the database already holds a complete import from an earlier green boot (for example
 `up -t` on a running stack); a `[LOADED]` skip is then green when the install finished. Output: the
 validate.php envelope with `verdict`, `reason`, `demodata` (`ran` | `skipped ([LOADED])` | `not reached`),

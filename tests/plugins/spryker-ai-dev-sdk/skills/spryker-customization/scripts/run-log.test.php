@@ -98,9 +98,11 @@ check('the run as .ai-dev/<run>/ path is accepted', $code === 0 && str_contains(
 [$code, $out] = rl($p, ['step', $c, '4', 'edit', 'start']);
 check('step start: `STEP 4 — edit | START`', $code === 0 && lastLine($p, $c) === 'STEP 4 — edit | START' && preg_match(LINE, logLines($p, $c)[1]) === 1);
 [$code, $out] = rl($p, ['step', $c, '4', 'edit', 'end', '6 files touched (3 new, 3 modified)']);
-check('step end: `| END <outcome>`', $code === 0 && lastLine($p, $c) === 'STEP 4 — edit | END 6 files touched (3 new, 3 modified)' && str_contains($out, 'logged: STEP 4 — edit | END 6 files'));
+check('step end: `| END <outcome>`, no copy of the line printed by default', $code === 0 && lastLine($p, $c) === 'STEP 4 — edit | END 6 files touched (3 new, 3 modified)' && $out === '');
+[$code, $out] = rl($p, ['step', $c, '4', 'edit', 'probe', 'cache warm', '--verbose']);
+check('--verbose: the `logged:` line', $code === 0 && str_contains($out, 'logged: STEP 4 — edit | probe cache warm'));
 [$code, $out] = rl($p, ['step', $c, '4', 'edit', 'end']);
-check('step end without the outcome: exit 2, nothing written', $code === 2 && count(logLines($p, $c)) === 3);
+check('step end without the outcome: exit 2, nothing written', $code === 2 && count(logLines($p, $c)) === 4);
 [$code, $out] = rl($p, ['step', $c, '4', 'T3', 'start']);
 check('a task boundary: `STEP 4 — T3 | START`', $code === 0 && lastLine($p, $c) === 'STEP 4 — T3 | START');
 [$code] = rl($p, ['step', $c, '0c', 'PRD source', 'end', 'no PRD']);
@@ -127,11 +129,23 @@ for ($i = 3; $i <= 9; $i++) {
 }
 [$code, $out] = rl($p, ['iter', $c, '3', 'still red']);
 check('iter 10 on one AC: written, exit 1, the failsafe', $code === 1 && str_contains(lastLine($p, $c), 'iter=10 AC=3') && str_contains($out, 'failsafe: iteration 10 on AC 3'));
+$ap = project('ac-label');
+$ar = 'spryker-customization/ac-label';
+rl($ap, ['init', $ar, '--title', 'AC label']);
+rl($ap, ['iter', $ar, '3', 'red']);
+rl($ap, ['iter', $ar, 'AC3', 'red']);
+[$code, $out] = rl($ap, ['iter', $ar, '03', 'red']);
+check('iter: `3`, `AC3` and `03` are one counter, written as AC=3', $code === 0 && str_contains($out, 'iteration 3 on AC 3') && lastLine($ap, $ar) === 'STEP 7 — self-correct iter=3 AC=3 | END red'
+    && substr_count(implode("\n", logLines($ap, $ar)), ' AC=3 |') === 3);
+rl($ap, ['step', $ar, '1', 'acceptance criteria', 'end', 'ACs=1']);
+rl($ap, ['step', $ar, '6', 'verify AC=AC01', 'end', 'PASS screenshot ok']);
+[$code, $out] = rl($ap, ['status', $ar, 'checked']);
+check('status checked: a verdict for `verify AC=AC01` counts for AC 1', $code === 0);
 
 // --- decision, status, note ---
 [$code, $out] = rl($p, ['decision', $c, "Extended the existing price expander rather than adding a plugin\nalternatives: a new plugin — rejected, the chain already runs it"]);
 $d = decisions($p, $c);
-check('decision: a bullet above OPEN QUESTIONS / RISKS, continuation indented', $code === 0 && str_contains($d, "- Extended the existing price expander rather than adding a plugin\n  alternatives: a new plugin — rejected, the chain already runs it\n\n## OPEN QUESTIONS / RISKS")
+check('decision: a bullet above OPEN QUESTIONS / RISKS, continuation indented, nothing printed', $code === 0 && $out === '' && str_contains($d, "- Extended the existing price expander rather than adding a plugin\n  alternatives: a new plugin — rejected, the chain already runs it\n\n## OPEN QUESTIONS / RISKS")
     && lastLine($p, $c) === 'DECISION Extended the existing price expander rather than adding a plugin');
 rl($p, ['decision', $c, 'Second decision']);
 check('a second decision follows the first, no blank line between', str_contains(decisions($p, $c), "already runs it\n- Second decision\n\n## OPEN"));
@@ -163,6 +177,15 @@ check('secrets are written and printed as ***', $code === 0 && !str_contains($lo
 [$code, $out] = rl($p, ['show', $c, '--lines', '2']);
 check('show: status, open step T3, iterations, 2 last lines', $code === 0 && str_contains($out, 'status: partly: AC 3 still red') && str_contains($out, 'started, no END: STEP 4 — T3')
     && str_contains($out, 'AC 3 iter=10, AC 5 iter=1') && str_contains($out, 'last 2 line(s):') && substr_count($out, "\n  [") === 2);
+check('show: the title and the OPEN items; no branch line without git', str_contains($out, "title: Shoppers see a price badge on the product page\n")
+    && str_contains($out, "OPEN items: 2\n  - Overruled the architect warning: the predicted failure is a 500 on checkout\n  - PoC shortcut: hardcoded threshold\n") && !str_contains($out, 'branch:'));
+$gb = project('show-branch');
+$gitEnv = ['PATH' => (string) getenv('PATH'), 'HOME' => $gb, 'GIT_CONFIG_NOSYSTEM' => '1'];
+proc_close(proc_open(['git', 'init', '-q'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $gb, $gitEnv));
+proc_close(proc_open(['git', 'checkout', '-q', '-b', 'ai-customize/badge'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $gb, $gitEnv));
+rl($gb, ['init', $c, '--title', 'Badge']);
+[$code, $out] = rl($gb, ['show', $c]);
+check('show: the current git branch', $code === 0 && str_contains($out, "branch: ai-customize/badge\n") && str_contains($out, "OPEN items: none\n"));
 
 // --- a hand-written run folder (the format in use) ---
 $q = project('handwritten');
@@ -225,6 +248,18 @@ copy(FIXTURES . '/bugfix-run.log', $s . "/.ai-dev/{$b}/run.log");
 check('attempt continues a hand-written log: attempt=3', $code === 0 && str_starts_with(lastLine($s, $b), 'LOOPBACK attempt=3 | from STEP 9 — QA rejected'));
 [$code, $out] = rl($s, ['decision', $b, 'x']);
 check('decision without decisions.md: exit 2', $code === 2 && str_contains($out, 'run init first'));
+
+// --- parallel decisions: the lock keeps every bullet ---
+$lp = project('lock');
+rl($lp, ['init', $b]);
+$procs = [];
+for ($i = 1; $i <= 16; $i++) {
+    $procs[] = proc_open([PHP_BINARY, SCRIPT_DIR . '/run-log.php', 'decision', $b, "parallel decision {$i}"], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $lp, ['PATH' => (string) getenv('PATH'), 'TZ' => 'UTC']);
+}
+foreach ($procs as $proc) {
+    proc_close($proc);
+}
+check('16 parallel decision calls: 16 bullets in decisions.md, 16 DECISION lines', substr_count(decisions($lp, $b), "\n- parallel decision ") === 16 && count(logLines($lp, $b)) === 16);
 
 // --- errors ---
 [$code, $out] = rl($p, ['step', 'spryker-customization/none', '4', 'edit', 'start']);

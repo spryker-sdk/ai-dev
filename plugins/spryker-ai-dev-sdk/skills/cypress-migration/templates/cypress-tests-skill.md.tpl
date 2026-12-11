@@ -35,8 +35,7 @@ Keys: {{ENV_KEYS}}. A value that is a password is never written into a spec or a
 
 ## CI
 
-The jobs {{CI_JOBS}} run the lint and format checks and the E2E suite. A failure in one of them blocks
-the pull request.
+{{CI}}
 
 ## Quality gate
 
