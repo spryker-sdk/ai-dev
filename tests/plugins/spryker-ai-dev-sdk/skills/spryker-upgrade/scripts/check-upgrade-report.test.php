@@ -73,6 +73,9 @@ foreach (['backoffice-smoke-report.json', 'storage-search-counts-report.json', '
 }
 put($state . '/codecept-final.txt', "Tests: 2, Assertions: 2, Failures: 1.\nFAILURES!\nexit 1\n");
 put($state . '/performance-fixes.json', '{"pages":{}}');
+put($state . '/api-smoke-baseline.json', json_encode(['results' => []]));
+touch($state . '/api-smoke-baseline.json', time() - 60);
+put($state . '/api-smoke-report.json', json_encode(['results' => [], 'baseline' => 'api-smoke-baseline.json']));
 proof($state);
 
 [$code] = run_script('check-upgrade-report.php', ['developer', $dir . '/rep.md'], $dir);
@@ -126,6 +129,23 @@ preg_match_all('/^- not-run: .*$/m', $out, $printed);
 [$code] = $dev('pasted.md', $report . implode("\n", $printed[0]) . "\n");
 check('unproven prints lines that pass when pasted (open items: exit 3)', count($printed[0]) === 1 && $code === 3);
 put($state . '/backoffice-smoke-report.json', '[]');
+
+// the Glue API compare: a report newer than an applicable baseline; a not-applicable baseline needs no line
+touch($state . '/api-smoke-report.json', time() - 120);
+[$code, $out] = run_script('check-upgrade-report.php', ['unproven'], $dir);
+[$devCode, $devOut] = $dev('api-noline.md', $report);
+[$lineCode, $lineOut] = $dev('api-line.md', $report . "- not-run: api-smoke — the Glue applications did not boot\n");
+check('developer: an API report older than the applicable baseline is a not-run line (missing: problem; written: open item, exit 3)', $code === 1 && str_contains($out, '- not-run: api-smoke — ') && str_contains($out, 'api-smoke-report.json')
+    && $devCode === 1 && str_contains($devOut, 'not-run: api-smoke') && $lineCode === 3 && str_contains($lineOut, 'not run: api-smoke'));
+unlink($state . '/api-smoke-report.json');
+unlink($state . '/api-smoke-baseline.json');
+[$code, $out] = run_script('check-upgrade-report.php', ['unproven'], $dir);
+put($state . '/api-smoke-baseline.json', json_encode(['notApplicable' => 'deploy.dev.yml names no Glue application']));
+[$naCode, $naOut] = run_script('check-upgrade-report.php', ['unproven'], $dir);
+check('unproven: no API baseline and no report -> not-run api-smoke; a not-applicable baseline -> no line', $code === 1 && str_contains($out, 'not-run: api-smoke') && $naCode === 0 && !str_contains($naOut, 'api-smoke'));
+put($state . '/api-smoke-baseline.json', json_encode(['results' => []]));
+touch($state . '/api-smoke-baseline.json', time() - 60);
+put($state . '/api-smoke-report.json', json_encode(['results' => [], 'baseline' => 'api-smoke-baseline.json']));
 
 // near misses
 put($state . '/failing-tests-baseline.txt', "FooTest::testBar\n");
@@ -296,6 +316,7 @@ foreach (['backoffice-smoke-report.json', 'storage-search-counts-report.json', '
     put($ds . '/' . $f, '[]');
 }
 put($ds . '/performance-fixes.json', '{"pages":{}}');
+put($ds . '/api-smoke-baseline.json', json_encode(['notApplicable' => 'deploy.dev.yml names no Glue application']));
 proof($ds);
 $devIn = fn (string $name, string $text): array => (put($dp . '/' . $name, $text) ?? true) ? run_script('check-upgrade-report.php', ['developer', $dp . '/' . $name], $dp) : [];
 put($ds . '/codecept-final.txt', "Business Tests (40) ----\n✔ FooTest: A (0.01s)\nFATAL ERROR. TESTS NOT FINISHED.\nAllowed memory size of 1073741824 bytes exhausted (tried to allocate 294912 bytes)\nexit 255\n");
@@ -348,6 +369,7 @@ foreach (['backoffice-smoke-report.json', 'storage-search-counts-report.json', '
     put($us . '/' . $f, '[]');
 }
 put($us . '/codecept-final.txt', "OK (1 test, 1 assertion)\nexit 0\n");
+put($us . '/api-smoke-baseline.json', json_encode(['notApplicable' => 'deploy.dev.yml names no Glue application']));
 proof($us);
 put($us . '/performance-fixes.json', json_encode(['pages' => ['order-page' => ['fixes' => [
     ['id' => 'order-page-2', 'status' => 'applied-unverified', 'checked' => 'storefront-account: order detail', 'reason' => 'no order in the database', 'accepted' => 'developer: checks it on staging'],

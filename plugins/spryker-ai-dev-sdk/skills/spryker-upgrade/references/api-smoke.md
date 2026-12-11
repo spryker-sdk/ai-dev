@@ -9,7 +9,7 @@ keys. The Back Office crawl does not call the API.
 
 | Phase | Command | Result |
 |---|---|---|
-| 0, after the boot | the route list (below), then `php $UP/api-smoke.php --baseline --user glue=<customer> --user glue-backend=<Back Office user>` | `api-smoke-baseline.json` |
+| 0, after the boot | the route list (below), then `php $UP/api-smoke.php --baseline --user glue=<customer> --user glue-backend=<Back Office user>` | `api-smoke-baseline.json`; `check-baselines.php` requires it |
 | 4.9 or 5, after the regeneration | the route list again, then the same command without `--baseline` | `api-smoke-report.json`, exit 1 on a new finding |
 | 6.5 | the same command as in Phase 4.9 or 5, against the final code | no new finding before the report |
 
@@ -48,9 +48,22 @@ reads each of these files that exists:
 | `glue-backend` | `src/Generated/GlueBackend/Specification/spryker_backend_api.schema.yml`, `.spryker-upgrade/state/openapi-glue-backend.json` |
 
 `--spec <app>=<file>` adds one more OpenAPI file: JSON, or YAML in block style (as the commands
-above write it). An application without a file gets a NOTE. No file for any application is exit 2.
-A run with a baseline also calls each route of the baseline, so a route that left the list answers
-with its new status code.
+above write it). An application without a file gets a NOTE. No file for any application is "not
+applicable" with `--baseline` (below), else exit 2. A run with a baseline also calls each route of
+the baseline, so a route that left the list answers with its new status code.
+
+## Not applicable
+
+The check is not applicable when the deploy file names no Glue application (and `--app` is not
+given), or when no OpenAPI document of the applications exists. Then `--baseline` writes
+`api-smoke-baseline.json` with the reason in `notApplicable` and no calls. The verdict line is
+`api-smoke: not applicable: <reason>`, and the exit code is 0. `check-baselines.php` accepts this
+baseline. A later run without `--baseline` says that the baseline is not applicable, writes no
+report and exits 0. The upgrade report needs no line for the check.
+
+Generate the documents first when the project serves a Glue API. A missing document is not a reason
+to skip the check. When a document appears later, record the baseline again with `--baseline --force`
+before the upgrade.
 
 ## The calls
 
@@ -87,9 +100,13 @@ with the count of each category. A run with a baseline marks each finding `[new]
 - In the baseline run, every 5xx and every call without an answer is a finding (exit 1). Record them
   in the report as failing before the upgrade.
 
-Exit codes: 0 no new finding; 1 a new finding; 2 a usage error, no deploy file, no route list, a
-failed login, an application that answers no call, or `--baseline` when the baseline exists (add
-`--force` to record it again). Exit 2 writes no report and no baseline.
+Exit codes: 0 no new finding, or not applicable; 1 a new finding; 2 a usage error, no deploy file,
+no route list without `--baseline`, a failed login, an application that answers no call, or
+`--baseline` when the baseline exists (add `--force` to record it again). Exit 2 writes no report
+and no baseline.
+
+After the upgrade, `check-upgrade-report.php unproven` prints `- not-run: api-smoke` when no
+`api-smoke-report.json` is newer than `api-smoke-baseline.json`, or when the baseline is missing.
 
 ## Limits
 

@@ -7,6 +7,7 @@ declare(strict_types=1);
 const SCRIPT_DIR = __DIR__ . '/../../../../../../plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts';
 
 require SCRIPT_DIR . '/api-smoke.php';
+require SCRIPT_DIR . '/check-baselines.php';
 
 $failures = 0;
 $count = 0;
@@ -135,8 +136,23 @@ write_file($project . '/deploy.dev.yml', $deploy('127.0.0.1:' . $port));
 write_file($project . '/deploy.down.yml', $deploy('127.0.0.1:1'));
 $files = static fn (): bool => is_file($state . '/api-smoke-report.json') || is_file($state . '/api-smoke-baseline.json');
 
-[$noListCode, $noListOut] = smoke($project, $state, ['--baseline']);
-check('CLI: no OpenAPI document -> exit 2, nothing written', $noListCode === 2 && str_contains($noListOut, 'No route list') && !$files());
+[$noListCode, $noListOut] = smoke($project, $state, []);
+check('CLI compare: no OpenAPI document and no baseline -> exit 2, nothing written', $noListCode === 2 && str_contains($noListOut, 'No route list') && !$files());
+[$naDocCode, $naDocOut] = smoke($project, $state, ['--baseline']);
+$naDoc = read_json($state . '/api-smoke-baseline.json');
+check('CLI baseline: no OpenAPI document -> exit 0, the verdict line says not applicable, the baseline records the reason', $naDocCode === 0 && str_starts_with($naDocOut, 'api-smoke: not applicable')
+    && str_contains((string)($naDoc['notApplicable'] ?? ''), 'no OpenAPI document of glue, glue-backend') && !is_file($state . '/api-smoke-report.json'));
+check('CLI baseline: check-baselines accepts the not-applicable baseline', bl_content_problem('api-smoke-baseline.json', (string)@file_get_contents($state . '/api-smoke-baseline.json')) === null);
+[$naCmpCode, $naCmpOut] = smoke($project, $state, []);
+check('CLI compare with a not-applicable baseline -> exit 0, says so, no report', $naCmpCode === 0 && str_starts_with($naCmpOut, 'api-smoke: not applicable') && str_contains($naCmpOut, 'nothing to compare') && !is_file($state . '/api-smoke-report.json'));
+@unlink($state . '/api-smoke-baseline.json');
+write_file($project . '/deploy.noglue.yml', "namespace: test_dev\ngroups:\n    EU:\n        region: EU\n        applications:\n"
+    . "            yves_eu:\n                application: yves\n                endpoints:\n                    127.0.0.1:1:\n                        region: EU\n"
+    . "docker:\n    ssl:\n        enabled: false\n");
+[$noGlueCode, $noGlueOut] = smoke($project, $state, ['--deploy-file', 'deploy.noglue.yml', '--baseline']);
+check('CLI baseline: a deploy file without a Glue application -> exit 0, a not-applicable baseline with the reason', $noGlueCode === 0 && str_contains($noGlueOut, 'not applicable')
+    && str_contains((string)(read_json($state . '/api-smoke-baseline.json')['notApplicable'] ?? ''), 'deploy.noglue.yml names no Glue application'));
+@unlink($state . '/api-smoke-baseline.json');
 
 write_file($project . '/src/Generated/Glue/Specification/spryker_rest_api.schema.yml', "openapi: 3.0.0\npaths:\n  /stores:\n    get:\n      x: 1\n  /carts:\n    get:\n      x: 1\n    post:\n      x: 1\n"
     . "  '/carts/{cartId}':\n    get:\n      x: 1\n    delete:\n      x: 1\n  '/carts/{cartId}/items/{itemId}':\n    get:\n      x: 1\n  /checkout:\n    post:\n      x: 1\n");

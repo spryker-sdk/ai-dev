@@ -450,15 +450,17 @@ check('tooling --moved-since: only the tools and their own dependencies moved ->
 // --- check-baselines ---
 $baselineState = $tmp . '/baseline-state';
 [$blCode, $blOut] = run_script('check-baselines.php', [], $tooling, $baselineState);
-$allNames = ['base-ref', 'codecept-baseline.txt', 'phpstan-baseline-run.txt', 'sniff-baseline.txt', 'evaluator-baseline.txt', 'backoffice-smoke-baseline.json', 'constant-overrides-baseline.json', 'plugin-usage-baseline.json', 'config-constants-baseline.json', 'typed-members-baseline.json', 'storage-search-counts-before.json'];
+$allNames = ['base-ref', 'codecept-baseline.txt', 'phpstan-baseline-run.txt', 'sniff-baseline.txt', 'evaluator-baseline.txt', 'backoffice-smoke-baseline.json', 'api-smoke-baseline.json', 'constant-overrides-baseline.json', 'plugin-usage-baseline.json', 'config-constants-baseline.json', 'typed-members-baseline.json', 'storage-search-counts-before.json'];
 check('baselines: exit 1 with an empty state dir', $blCode === 1);
 check('baselines: every missing file named', array_filter($allNames, static fn(string $n): bool => !str_contains($blOut, $n)) === []);
+check('baselines: a missing API baseline is named with the api-smoke command', preg_match('/MISSING\s+api-smoke-baseline\.json\s+php \$UP\/api-smoke\.php --baseline/', $blOut) === 1);
 $realResults = [
     'base-ref' => "0123456789abcdef0123456789abcdef01234567\n",
     'codecept-baseline.txt' => "Codeception PHP Testing Framework\n\e[32mFAILURES!\e[0m\r\nTests: 10, Assertions: 20, Failures: 1.\r\n",
     'phpstan-baseline-run.txt' => " 3/3 [============================] 100%\n\n [ERROR] Found 3 errors\n",
     'sniff-baseline.txt' => "Run Code Style Sniffer for PROJECT\n",
     'evaluator-baseline.txt' => "====================\nPHP_VERSION_CHECKER\n====================\nRead more: https://docs.spryker.com\n",
+    'api-smoke-baseline.json' => json_encode(['results' => []]) . "\n",
     'constant-overrides-baseline.json' => json_encode(['overrides' => []]) . "\n",
     'plugin-usage-baseline.json' => json_encode(['missing' => [], 'deprecated' => []]) . "\n",
     'config-constants-baseline.json' => json_encode(['problems' => []]) . "\n",
@@ -478,7 +480,17 @@ check('baselines: Back Office baseline without results -> exit 1, NO RESULT', $b
 file_put_contents($baselineState . '/backoffice-smoke-baseline.json', json_encode(['results' => []]) . "\n");
 [$blAll] = run_script('check-baselines.php', [], $tooling, $baselineState);
 check('baselines: exit 0 when all present with a result', $blAll === 0);
-check('baselines: bl_status lists the eleven files', array_keys(bl_status($baselineState, true)) === $allNames);
+check('baselines: bl_status lists the twelve files', array_keys(bl_status($baselineState, true)) === $allNames);
+rename($baselineState . '/api-smoke-baseline.json', $baselineState . '/api.bak');
+[$blNoApiFile] = run_script('check-baselines.php', [], $tooling, $baselineState);
+[$blNoApi, $blNoApiOut] = run_script('check-baselines.php', ['--no-api'], $tooling, $baselineState);
+check('baselines: the API baseline is required by default; --no-api makes it optional and says the API check is not done', $blNoApiFile === 1 && $blNoApi === 0 && str_contains($blNoApiOut, 'api-smoke.php'));
+rename($baselineState . '/api.bak', $baselineState . '/api-smoke-baseline.json');
+check('baselines content: an API baseline without a "results" list or a "notApplicable" reason fails', bl_content_problem('api-smoke-baseline.json', "{}\n") !== null && bl_content_problem('api-smoke-baseline.json', json_encode(['notApplicable' => '']) . "\n") !== null);
+file_put_contents($baselineState . '/api-smoke-baseline.json', json_encode(['notApplicable' => 'deploy.dev.yml names no Glue application']) . "\n");
+[$blApiNa, $blApiNaOut] = run_script('check-baselines.php', [], $tooling, $baselineState);
+check('baselines: a not-applicable API baseline passes and its reason is printed', $blApiNa === 0 && preg_match('/ok\s+api-smoke-baseline\.json\s+not applicable: deploy\.dev\.yml names no Glue application/', $blApiNaOut) === 1);
+file_put_contents($baselineState . '/api-smoke-baseline.json', json_encode(['results' => []]) . "\n");
 check('baselines content: a detector baseline without its finding list fails', bl_content_problem('plugin-usage-baseline.json', "{}\n") !== null && bl_content_problem('typed-members-baseline.json', json_encode(['problems' => []])) === null);
 $pickFrom = [];
 foreach (['A', 'A', 'A', 'A', 'B', 'C', 'C'] as $index => $category) {

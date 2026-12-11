@@ -198,21 +198,25 @@ instead of silencing it. Exit 0 clean, 1 findings, 2 no base ref.
 ```bash
 php $UP/check-baselines.php                   # all baselines required
 php $UP/check-baselines.php --no-backoffice   # only when the environment cannot boot
+php $UP/check-baselines.php --no-api          # only when the environment cannot boot
 php $UP/check-baselines.php --no-data         # only when the environment cannot boot with data
 ```
 
 Checks the state directory for `base-ref`, `codecept-baseline.txt`, `phpstan-baseline-run.txt`,
 `sniff-baseline.txt`, `evaluator-baseline.txt`, `backoffice-smoke-baseline.json`,
-`constant-overrides-baseline.json`, the Phase 0 results of the detectors (`plugin-usage-baseline.json`,
+`api-smoke-baseline.json`, `constant-overrides-baseline.json`, the Phase 0 results of the detectors (`plugin-usage-baseline.json`,
 `config-constants-baseline.json`, `typed-members-baseline.json`) and
 `storage-search-counts-before.json`, and that each holds a real
 result of its tool: `run-tools.php` writes the file also when the tool did not run. The check is a
 codecept summary line (`OK (`, `Tests:`, `FAILURES!`), a PHPStan `[OK]` or `Found N errors` line,
 sniffer or evaluator output that is not only a tool error or usage message, a commit hash in
-`base-ref`, a `results` list in the Back Office baseline, an `overrides` list in the constant-overrides
+`base-ref`, a `results` list in the Back Office baseline, a `results` list or a `notApplicable` reason
+in the API baseline, an `overrides` list in the constant-overrides
 snapshot, and at least one row in the storage/search counts; an empty file always fails. `--no-data`
 skips the counts baseline, and the publish check (`storage-search-counts.php --compare`) is then not
-done.
+done. `--no-api` skips the API baseline, and the Glue API smoke check (`api-smoke.php`) is then not done. A
+project without a Glue application or OpenAPI document needs no `--no-api`: `api-smoke.php --baseline`
+records it as not applicable.
 The Phase 1.2 re-takes (`codecept-`, `phpstan-`, `sniff-`, `evaluator-post-tooling.txt`) are checked
 the same way when they exist. It names the command that produces each missing file or file without
 a result. Every "after" check of the upgrade is compared against a "before" run; without it a new
@@ -314,8 +318,11 @@ generated `src/Generated/<Glue|GlueStorefront|GlueBackend>/Specification/*.schem
 Platform export `.spryker-upgrade/state/openapi-<app>.json`. A path with one parameter takes the
 first id of its collection route; other paths with parameters are skipped and named. Findings: a new
 5xx, a changed status code, changed top-level keys, no answer. A route that answers 200 without
-credentials is a NOTE. GET only; only hosts of the deploy file; no redirects. Exit 0 no new finding,
-1 a new finding, 2 usage, no route list, failed login, no answer, or an existing baseline without
+credentials is a NOTE. GET only; only hosts of the deploy file; no redirects. When the deploy file
+names no Glue application, or no OpenAPI document exists, `--baseline` writes a baseline that records
+"not applicable" with the reason (`notApplicable`) and exits 0; a later compare against it says so,
+writes no report and exits 0. Exit 0 no new finding or not applicable, 1 a new finding, 2 usage, no
+route list without `--baseline`, failed login, no answer, or an existing baseline without
 `--force`; exit 2 writes no report and no baseline. The commands that generate the route list and
 the limits are in [references/api-smoke.md](references/api-smoke.md). Tests:
 `php tests/plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/api-smoke.test.php`.

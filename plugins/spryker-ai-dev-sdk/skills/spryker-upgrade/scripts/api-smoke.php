@@ -34,9 +34,15 @@
  * Findings: a 5xx (new against the baseline), a changed status code, changed top-level response keys,
  * no answer. A route that answers 200 without credentials is a NOTE, not a finding.
  *
- * Exit 0 no new finding, 1 a new finding (with --baseline: any 5xx or no answer), 2 usage error, no
- * deploy file, no route list, a failed login, an application that answers no call, or an existing
- * baseline without --force; exit 2 writes no report and no baseline.
+ * Not applicable: when the deploy file names no Glue application (and --app is not given), or no
+ * OpenAPI document of the applications exists, --baseline writes a baseline with the reason in
+ * "notApplicable" and no calls, and exits 0. A later run without --baseline against that baseline
+ * says so, writes no report and exits 0.
+ *
+ * Exit 0 no new finding, or not applicable; 1 a new finding (with --baseline: any 5xx or no answer);
+ * 2 usage error, no deploy file, no route list (without --baseline), a failed login, an application
+ * that answers no call, or an existing baseline without --force; exit 2 writes no report and no
+ * baseline.
  */
 
 declare(strict_types=1);
@@ -69,7 +75,9 @@ Usage: php api-smoke.php [--app glue,glue-backend] [--user <app>=<user>]... [--s
                          [--timeout 30] [--insecure] [--baseline [--force]] [--limit N] [--category <name>]
 Calls every GET route of the Glue applications without credentials and, with --user, with a token.
 --baseline writes api-smoke-baseline.json; a run without it compares with that file.
-Exit 0 no new finding, 1 a new finding, 2 usage, no route list, failed login, no answer.
+No Glue application in the deploy file, or no OpenAPI document: --baseline records "not applicable"
+with the reason (exit 0); a later compare says so (exit 0).
+Exit 0 no new finding or not applicable, 1 a new finding, 2 usage, no route list, failed login, no answer.
 
 HELP;
 
@@ -410,6 +418,37 @@ function as_call_app(string $app, string $baseUrl, array $routes, array $modes, 
     return $rows;
 }
 
+/**
+ * The reason of a not-applicable baseline ("notApplicable"), or null when the file does not exist or
+ * holds calls.
+ */
+function as_not_applicable_reason(string $baselineFile): ?string
+{
+    $baseline = is_file($baselineFile) ? json_decode((string)file_get_contents($baselineFile), true) : null;
+    $reason = is_array($baseline) ? ($baseline['notApplicable'] ?? null) : null;
+
+    return is_string($reason) && trim($reason) !== '' ? trim($reason) : null;
+}
+
+/**
+ * Write the Phase 0 baseline of a project without a Glue API to check: the reason, no calls.
+ */
+function as_record_not_applicable(string $root, string $reason, string $deployFile, bool $force): int
+{
+    $stateDir = spryker_upgrade_state_dir($root);
+    spryker_upgrade_guard_baseline($stateDir, AS_NAME, $force);
+    $file = $stateDir . '/' . AS_NAME . '-baseline.json';
+    file_put_contents($file, json_encode([
+        'createdAt' => date('c'),
+        'deployFile' => $deployFile,
+        'notApplicable' => $reason,
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+    echo "api-smoke: not applicable: {$reason}.\n";
+    echo 'Baseline: ' . spryker_upgrade_rel($file, $root) . "\n";
+
+    return 0;
+}
+
 function as_main(array $argv): int
 {
     $output = spryker_upgrade_output_options($argv, true);
@@ -473,6 +512,14 @@ function as_main(array $argv): int
 
     $root = spryker_upgrade_project_root();
     $statePath = spryker_upgrade_state_path($root);
+    $isBaseline = $output['baseline'];
+    $baselineFile = $statePath . '/' . AS_NAME . '-baseline.json';
+    $notApplicable = !$isBaseline ? as_not_applicable_reason($baselineFile) : null;
+    if ($notApplicable !== null) {
+        echo "api-smoke: not applicable (Phase 0 baseline): {$notApplicable}; nothing to compare, no report written.\n";
+
+        return 0;
+    }
     $deploy = df_load($root, $deployFile);
     if (!is_array($deploy)) {
         fwrite(STDERR, ($deploy ?? "No deploy file {$deployFile} in the project root: name the active one with --deploy-file") . ".\n");
@@ -491,7 +538,11 @@ function as_main(array $argv): int
     }
     $apps = $apps === [] ? array_values(array_intersect(array_keys(AS_APPS), array_keys($endpoints))) : array_values(array_unique($apps));
     if ($apps === []) {
-        fwrite(STDERR, sprintf("%s names no Glue application (%s)%s.\n", $deployFile, implode(', ', array_keys(AS_APPS)), $region === null ? '' : ' in ' . $region));
+        $reason = sprintf('%s names no Glue application (%s)%s', $deployFile, implode(', ', array_keys(AS_APPS)), $region === null ? '' : ' in ' . $region);
+        if ($isBaseline && $options['app'] === []) {
+            return as_record_not_applicable($root, $reason, $deployFile, $output['force']);
+        }
+        fwrite(STDERR, $reason . ".\n");
 
         return 2;
     }
@@ -507,11 +558,9 @@ function as_main(array $argv): int
             return 2;
         }
     }
-    $isBaseline = $output['baseline'];
     if ($isBaseline) {
         spryker_upgrade_guard_baseline($statePath, AS_NAME, $output['force']);
     }
-    $baselineFile = $statePath . '/' . AS_NAME . '-baseline.json';
     $baseline = !$isBaseline && is_file($baselineFile) ? json_decode((string)file_get_contents($baselineFile), true) : null;
     $baselineRows = is_array($baseline) && is_array($baseline['results'] ?? null) ? $baseline['results'] : null;
 
@@ -560,7 +609,10 @@ function as_main(array $argv): int
         }
     }
     if (array_merge(...array_values($routes)) === []) {
-        fwrite(STDERR, "No route list: no OpenAPI document of " . implode(', ', $apps) . " exists. Generate them first (references/api-smoke.md § The route list). No report or baseline written.\n");
+        if ($isBaseline) {
+            return as_record_not_applicable($root, sprintf('no OpenAPI document of %s exists. When the project serves one of these APIs, generate the documents (references/api-smoke.md § The route list) and record the baseline again with --baseline --force', implode(', ', $apps)), $deployFile, $output['force']);
+        }
+        fwrite(STDERR,"No route list: no OpenAPI document of " . implode(', ', $apps) . " exists. Generate them first (references/api-smoke.md § The route list). No report or baseline written.\n");
 
         return 2;
     }

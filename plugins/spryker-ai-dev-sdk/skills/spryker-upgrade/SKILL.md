@@ -146,7 +146,7 @@ reference names the row. Before the Phase 7 report, read all sections; a new fai
    <app>=<user>…` ([references/api-smoke.md](references/api-smoke.md)); exit 2 writes nothing.
 9. **Gate the baselines:** `php $UP/check-baselines.php` exits 0 before Phase 1 starts. It names each
    baseline file above that is missing or holds no result of its tool: re-run that command.
-   `--no-backoffice` (`--no-data`) only when the environment cannot boot (with data); the report then says the crawl (publish check) never ran.
+   `--no-backoffice --no-api` (`--no-data`) only when the environment cannot boot (with data); the report then says the crawl and the API check (publish check) never ran.
 10. **Create the task list** (§ Non-negotiables) as the last action of Phase 0.
 
 ## Phase 0.5 — Verifiability gate (developer gate #1)

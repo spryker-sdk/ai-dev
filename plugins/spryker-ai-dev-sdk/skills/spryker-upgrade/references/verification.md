@@ -299,7 +299,10 @@ needs the 12 headings, each starting with its name above (a number before it is 
 with a reason after the dash:
 
 - `- not-run: <id> — <reason>`: exactly the ids `check-upgrade-report.php unproven` prints. A
-  missing, extra or unknown id is a problem. A final test run that aborted counts as not run.
+  missing, extra or unknown id is a problem. A final test run that aborted counts as not run. The
+  Glue API smoke check (`api-smoke`) counts as not run when no `api-smoke-report.json` is newer than
+  `api-smoke-baseline.json`, or when the baseline is missing. A baseline that records "not
+  applicable" needs no line.
 - `- not-proven: <subject> — <reason>`: each suite without signal in the test baseline (required),
   each plugin stack that no data exercised, each `applied-unverified` performance fix (required) and
   each applied deprecation swap with a blocked check (required). A not-proven subject that a line outside section 12

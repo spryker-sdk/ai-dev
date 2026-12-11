@@ -16,9 +16,15 @@
  * severe PHPStan error of the upgraded code stopped gets the order of work in its line: fix that
  * error first, then re-take.
  *
+ * The Glue API baseline (api-smoke-baseline.json) holds a "results" list, or a "notApplicable" reason
+ * when the project has no Glue application or no OpenAPI document: api-smoke.php --baseline writes it.
+ *
  * Usage:
  *   php $UP/check-baselines.php                   # all baselines required
  *   php $UP/check-baselines.php --no-backoffice   # Back Office smoke baseline not required
+ *   php $UP/check-baselines.php --no-api          # Glue API baseline not required: only when the
+ *                                                 # environment cannot boot; the Glue API smoke check
+ *                                                 # (api-smoke.php) is not done
  *   php $UP/check-baselines.php --no-data         # storage/search counts baseline not required: the
  *                                                 # publish check (storage-search-counts --compare) is not done
  *
@@ -39,6 +45,7 @@ const BL_REQUIRED = [
     'sniff-baseline.txt' => 'php $UP/run-tools.php baseline sniffer',
     'evaluator-baseline.txt' => 'php $UP/run-tools.php baseline evaluator',
     'backoffice-smoke-baseline.json' => 'php $UP/backoffice-smoke.php --url <zed url> --baseline',
+    'api-smoke-baseline.json' => 'php $UP/api-smoke.php --baseline --user <app>=<user> (route list first: references/api-smoke.md)',
     'constant-overrides-baseline.json' => 'php $UP/check-constant-overrides.php --snapshot',
     'plugin-usage-baseline.json' => 'php $UP/check-plugin-usage.php --baseline',
     'config-constants-baseline.json' => 'php $UP/check-config-constants.php --baseline',
@@ -46,12 +53,27 @@ const BL_REQUIRED = [
     'storage-search-counts-before.json' => 'cp $UP/storage-search-counts.php .spryker-upgrade/state/ && docker/sdk cli php .spryker-upgrade/state/storage-search-counts.php --snapshot before',
 ];
 
+const BL_USAGE = "Usage: php check-baselines.php [--no-backoffice] [--no-api] [--no-data]\n"
+    . "  --no-backoffice, --no-api: only when the environment cannot boot; --no-data: only when it cannot boot with data.\n"
+    . "  A project without a Glue application or OpenAPI document needs no --no-api: api-smoke.php --baseline records it as not applicable.\n";
+
 const BL_POST_TOOLING = [
     'codecept-post-tooling.txt' => 'php $UP/run-tools.php post-tooling codecept-build tests --tests-args=--no-exit',
     'phpstan-post-tooling.txt' => 'php $UP/run-tools.php post-tooling phpstan',
     'sniff-post-tooling.txt' => 'php $UP/run-tools.php post-tooling sniffer',
     'evaluator-post-tooling.txt' => 'php $UP/run-tools.php post-tooling evaluator',
 ];
+
+/**
+ * The reason of a not-applicable API baseline ("notApplicable"), or null.
+ */
+function bl_not_applicable(string $contents): ?string
+{
+    $decoded = json_decode($contents, true);
+    $reason = is_array($decoded) ? ($decoded['notApplicable'] ?? null) : null;
+
+    return is_string($reason) && trim($reason) !== '' ? trim($reason) : null;
+}
 
 /**
  * The reason a baseline file holds no real result of its tool, or null when it does.
@@ -69,6 +91,11 @@ function bl_content_problem(string $file, string $contents): ?string
         $decoded = json_decode($contents, true);
 
         return is_array($decoded) && is_array($decoded['results'] ?? null) ? null : 'not a backoffice-smoke report (no "results" list)';
+    }
+    if ($file === 'api-smoke-baseline.json') {
+        $decoded = json_decode($contents, true);
+
+        return (is_array($decoded) && is_array($decoded['results'] ?? null)) || bl_not_applicable($contents) !== null ? null : 'not an api-smoke baseline (no "results" list, no "notApplicable" reason)';
     }
     if ($file === 'constant-overrides-baseline.json') {
         $decoded = json_decode($contents, true);
@@ -134,11 +161,11 @@ function bl_post_tooling_hint(string $contents): ?string
  *
  * @return array<string, ?string>
  */
-function bl_status(string $stateDir, bool $requireBackoffice, bool $requireData = true): array
+function bl_status(string $stateDir, bool $requireBackoffice, bool $requireData = true, bool $requireApi = true): array
 {
     $status = [];
     foreach (array_keys(BL_REQUIRED) as $file) {
-        if (($file === 'backoffice-smoke-baseline.json' && !$requireBackoffice) || ($file === 'storage-search-counts-before.json' && !$requireData)) {
+        if (($file === 'backoffice-smoke-baseline.json' && !$requireBackoffice) || ($file === 'storage-search-counts-before.json' && !$requireData) || ($file === 'api-smoke-baseline.json' && !$requireApi)) {
             continue;
         }
         $path = $stateDir . '/' . $file;
@@ -159,14 +186,14 @@ function bl_main(array $argv): int
     require_once __DIR__ . '/bootstrap.php';
 
     foreach (array_slice($argv, 1) as $arg) {
-        if (!in_array($arg, ['--no-backoffice', '--no-data', '--help'], true)) {
-            fwrite(STDERR, "Unknown argument: $arg\nUsage: php check-baselines.php [--no-backoffice] [--no-data]\n");
+        if (!in_array($arg, ['--no-backoffice', '--no-api', '--no-data', '--help'], true)) {
+            fwrite(STDERR, "Unknown argument: $arg\n" . BL_USAGE);
 
             return 2;
         }
     }
     if (in_array('--help', $argv, true)) {
-        fwrite(STDOUT, "Usage: php check-baselines.php [--no-backoffice] [--no-data]\n");
+        fwrite(STDOUT, BL_USAGE);
 
         return 0;
     }
@@ -174,7 +201,8 @@ function bl_main(array $argv): int
     $root = spryker_upgrade_project_root();
     $stateDir = spryker_upgrade_state_dir($root);
     $requireData = !in_array('--no-data', $argv, true);
-    $status = bl_status($stateDir, !in_array('--no-backoffice', $argv, true), $requireData);
+    $requireApi = !in_array('--no-api', $argv, true);
+    $status = bl_status($stateDir, !in_array('--no-backoffice', $argv, true), $requireData, $requireApi);
     $missing = array_keys(array_filter($status, static fn(?string $problem): bool => $problem === 'missing'));
     $noResult = array_filter($status, static fn(?string $problem): bool => $problem !== null && $problem !== 'missing');
 
@@ -194,8 +222,9 @@ function bl_main(array $argv): int
             $problem === 'missing' => 'MISSING',
             default => 'NO RESULT',
         };
+        $notApplicable = $problem === null && $file === 'api-smoke-baseline.json' ? bl_not_applicable((string)file_get_contents($stateDir . '/' . $file)) : null;
         $detail = match (true) {
-            $problem === null => '',
+            $problem === null => $notApplicable === null ? '' : 'not applicable: ' . $notApplicable,
             $problem === 'missing' => BL_REQUIRED[$file] ?? BL_POST_TOOLING[$file],
             default => $problem . ' — ' . (isset(BL_POST_TOOLING[$file]) ? (bl_post_tooling_hint((string)file_get_contents($stateDir . '/' . $file)) ?? 're-run') : 're-run') . ': ' . (BL_REQUIRED[$file] ?? BL_POST_TOOLING[$file]),
         };
@@ -210,6 +239,9 @@ function bl_main(array $argv): int
     }
     if (!$requireData) {
         fwrite(STDOUT, "\n  --no-data: no storage/search counts baseline, so the publish check (storage-search-counts --compare) is not done.\n");
+    }
+    if (!$requireApi) {
+        fwrite(STDOUT, "\n  --no-api: no Glue API baseline, so the Glue API smoke check (api-smoke.php) is not done; the report lists it as not run.\n");
     }
     $failing = count($missing) + count($noResult);
     fwrite(STDOUT, "\n" . ($failing === 0

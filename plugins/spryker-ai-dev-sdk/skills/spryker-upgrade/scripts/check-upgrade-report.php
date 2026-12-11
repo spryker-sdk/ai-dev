@@ -19,7 +19,9 @@
  *     `- not-run: <id> — <reason>`: one for each check that `unproven` lists; the set of ids must be
  *       equal: a missing id, an extra id, an unknown id or an id of a check that ran is a problem. A
  *       check without evidence is one without its evidence file, and also a final test run
- *       (codecept-final.txt) that aborted or has no summary line.
+ *       (codecept-final.txt) that aborted or has no summary line, and the Glue API smoke check
+ *       (`api-smoke`) when no api-smoke-report.json is newer than api-smoke-baseline.json or the
+ *       baseline is missing. A baseline that records "notApplicable" needs no line.
  *     `- not-proven: <subject> — <reason>`: required for each suite of the test baseline
  *       (codecept-baseline.txt, codecept-post-tooling.txt) with more than 10 % red tests, the subject
  *       is the suite name; for each fix of performance-fixes.json in status applied-unverified, the
@@ -87,6 +89,30 @@ const CUR_EVIDENCE = [
     'state-compare-report.json' => ['release-step-proof', 'Release-step proof (dump-state.php --compare)', 'propel:migration'],
 ];
 
+/**
+ * Why the Glue API smoke check after the upgrade is not proven, or null: it is proven by an
+ * api-smoke-report.json that is newer than api-smoke-baseline.json. A baseline that records
+ * "notApplicable" needs no compare.
+ */
+function cur_api_smoke_unproven(string $stateDir): ?string
+{
+    $baselineFile = $stateDir . '/api-smoke-baseline.json';
+    $reportFile = $stateDir . '/api-smoke-report.json';
+    if (!is_file($baselineFile)) {
+        return 'api-smoke-baseline.json is missing';
+    }
+    $baseline = json_decode((string)file_get_contents($baselineFile), true);
+    $notApplicable = is_array($baseline) ? ($baseline['notApplicable'] ?? null) : null;
+    if (is_string($notApplicable) && trim($notApplicable) !== '') {
+        return null;
+    }
+    if (!is_file($reportFile) || filemtime($reportFile) <= filemtime($baselineFile)) {
+        return 'no api-smoke-report.json newer than api-smoke-baseline.json: the compare after the upgrade did not run';
+    }
+
+    return null;
+}
+
 /** @return list<array{id: string, label: string, why: string, rows: list<string>}> */
 function cur_unproven(string $stateDir, string $matrixFile): array
 {
@@ -102,6 +128,10 @@ function cur_unproven(string $stateDir, string $matrixFile): array
                 $missing[] = [$id, $label, $file . ' holds no complete run: ' . $problem, $pattern];
             }
         }
+    }
+    $api = cur_api_smoke_unproven($stateDir);
+    if ($api !== null) {
+        $missing[] = ['api-smoke', 'Glue API smoke check', $api, 'api-smoke'];
     }
     $fixes = is_file($stateDir . '/performance-fixes.json') ? json_decode((string)file_get_contents($stateDir . '/performance-fixes.json'), true) : null;
     if (!is_array($fixes)) {
@@ -319,7 +349,7 @@ function cur_developer(string $text, string $stateDir, string $matrixFile): arra
     foreach (cur_unproven($stateDir, $matrixFile) as $check) {
         $expected[$check['id']] = $check;
     }
-    $known = array_merge(array_column(CUR_EVIDENCE, 0), ['performance-fixes']);
+    $known = array_merge(array_column(CUR_EVIDENCE, 0), ['api-smoke', 'performance-fixes']);
     preg_match_all(CUR_NOT_RUN_LINE, $proven, $found);
     $named = array_count_values($found[1]);
     foreach ($expected as $id => $check) {
