@@ -3,6 +3,13 @@
 This document is for maintainers of `coverage-gaps.php`. How to run the script and read its report:
 [`coverage-gaps.md`](coverage-gaps.md).
 
+**PHP 7.4 and later.** The script runs in the project container, so it supports the PHP versions of the projects
+(the minimum of `nikic/php-parser` 5 is 7.4). Write no PHP 8 syntax in it, in `bootstrap.php` and in
+`detector-output.php`: no `match`, `?->`, named arguments, union types, constructor promotion, `never` or `mixed`
+types. `str_starts_with()`, `str_ends_with()` and `str_contains()` have polyfills at the top of the script and
+of `bootstrap.php`. Sort with `coverageGapsStableUsort()`, not `usort()`: `usort()` keeps equal items in their order
+only from PHP 8.0 on. CI runs `php -l` on these files with PHP 7.4 (job "PHP 7.4 lint").
+
 
 ## Scope: what is analysed
 

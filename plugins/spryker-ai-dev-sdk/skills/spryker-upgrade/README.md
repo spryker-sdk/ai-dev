@@ -538,7 +538,7 @@ Everything a Spryker project overrides fails *quietly* when core moves: a dead o
 a replaced plugin stack still boots, a stale template still renders. The question this script
 answers is therefore which customisations have a test that would notice if they stopped working.
 
-It loads project classes, so it runs in the cli container, from a copy in the project:
+It loads project classes, so it runs in the cli container (PHP 7.4 or later), from a copy in the project:
 
 ```bash
 mkdir -p .spryker-upgrade/coverage-gaps

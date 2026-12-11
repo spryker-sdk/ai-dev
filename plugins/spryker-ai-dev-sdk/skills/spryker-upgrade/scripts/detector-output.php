@@ -400,11 +400,7 @@ function spryker_upgrade_print_summary(string $detector, bool $found, array $cou
     }
     $picked = spryker_upgrade_pick_findings(array_values($findings), $limit);
     foreach ($picked as $finding) {
-        $mark = match ($finding['inBaseline']) {
-            false => '[new] ',
-            true => '[Phase 0] ',
-            null => '',
-        };
+        $mark = $finding['inBaseline'] === false ? '[new] ' : ($finding['inBaseline'] === true ? '[Phase 0] ' : '');
         echo '  ' . $mark . $finding['category'] . ' ' . $finding['text'] . "\n";
     }
     $printed = [];

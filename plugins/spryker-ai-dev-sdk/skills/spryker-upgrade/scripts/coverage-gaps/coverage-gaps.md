@@ -25,7 +25,7 @@ The script checks these at startup. If something is missing, it prints what to i
 
 | Requirement | Version | Note |
 |---|---|---|
-| PHP | >= 8.1 | — |
+| PHP | >= 7.4 | The PHP of the project container; 7.4 is the minimum of `nikic/php-parser` 5 |
 | Composer dependencies | `vendor/autoload.php` in the project root | Run `composer install` |
 | `nikic/php-parser` | ^5.0 | See [Install nikic/php-parser](#install-nikicphp-parser) |
 | `spryker/kernel` | any current version | The analysed project must be a Spryker project |

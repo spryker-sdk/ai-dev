@@ -5,7 +5,7 @@
  * Static analysis of the calls, no test run needed; project classes are loaded for Reflection (see below).
  * The Phase 0.5 gate of the spryker-upgrade skill.
  * Running, flags, report and limits: coverage-gaps.md; the analysis rules: coverage-gaps-logic.md (both next to this file).
- * Requirements: PHP >= 8.1, Composer vendor/, nikic/php-parser ^5.0, a Spryker project (checked at startup).
+ * Requirements: PHP >= 7.4, Composer vendor/, nikic/php-parser ^5.0, a Spryker project (checked at startup).
  *
  * Finds:
  *   - project classes (no core parent) whose methods are not reached by any test;
@@ -83,6 +83,27 @@ const COVERAGE_GAPS_NAMES_PER_LINE = 3;
 ini_set('memory_limit', '-1');
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
 
+// PHP 7.4 and 8.0: the string functions of PHP 8.0 that this script uses. The load-check child needs them before
+// bootstrap.php is loaded.
+if (!function_exists('str_starts_with')) {
+    function str_starts_with(string $haystack, string $needle): bool
+    {
+        return strncmp($haystack, $needle, strlen($needle)) === 0;
+    }
+}
+if (!function_exists('str_ends_with')) {
+    function str_ends_with(string $haystack, string $needle): bool
+    {
+        return $needle === '' || (strlen($needle) <= strlen($haystack) && substr_compare($haystack, $needle, -strlen($needle)) === 0);
+    }
+}
+if (!function_exists('str_contains')) {
+    function str_contains(string $haystack, string $needle): bool
+    {
+        return $needle === '' || strpos($haystack, $needle) !== false;
+    }
+}
+
 /**
  * Autoloads the classes of the project namespaces from <root>/src/<Org>/, before Composer, so a stale or partial
  * autoload map does not hide project classes.
@@ -112,7 +133,8 @@ function coverageGapsLoadCheckChild(): void
     foreach ($input['classes'] as $class) {
         echo COVERAGE_GAPS_MARK . 'BEGIN ' . $class . "\n";
         try {
-            $loaded = class_exists($class) || interface_exists($class) || trait_exists($class) || enum_exists($class);
+            $loaded = class_exists($class) || interface_exists($class) || trait_exists($class)
+                || (function_exists('enum_exists') && enum_exists($class));
             echo COVERAGE_GAPS_MARK . ($loaded ? 'OK ' : 'ABSENT ') . $class . "\n";
         } catch (Throwable $exception) {
             echo COVERAGE_GAPS_MARK . 'ERROR ' . $class . "\t" . get_class($exception) . ': '
@@ -233,7 +255,7 @@ function coverageGapsLoadCheck(string $autoload, string $root, array $orgs, arra
             $checked[$class] = true;
             $current = null;
             if ($status === 'ERROR') {
-                $failed[$class] = substr($rest, strlen($class) + 1);
+                $failed[$class] = (string)substr($rest, strlen($class) + 1);
             } elseif ($status === 'ABSENT') {
                 $absent[] = $class;
             }
@@ -251,11 +273,13 @@ function coverageGapsLoadCheck(string $autoload, string $root, array $orgs, arra
             break;
         }
         $errors = preg_grep('/(Fatal|Parse) error/', $output) ?: [];
-        $failed[$current] = match (true) {
-            $timedOut => sprintf('the class did not load within %d s; code at the top level of its file can block', $timeout),
-            $errors !== [] => trim((string)preg_replace('/^.*?((Fatal|Parse) error)/', '$1', (string)end($errors))),
-            default => sprintf('the PHP process stopped while it loaded the class (exit %d)', $exitCode),
-        };
+        if ($timedOut) {
+            $failed[$current] = sprintf('the class did not load within %d s; code at the top level of its file can block', $timeout);
+        } elseif ($errors !== []) {
+            $failed[$current] = trim((string)preg_replace('/^.*?((Fatal|Parse) error)/', '$1', (string)end($errors)));
+        } else {
+            $failed[$current] = sprintf('the PHP process stopped while it loaded the class (exit %d)', $exitCode);
+        }
         $pending = array_slice($pending, (int)array_search($current, $pending, true) + 1);
     }
     ksort($failed);
@@ -276,7 +300,7 @@ defined('APPLICATION_ROOT_DIR') || define('APPLICATION_ROOT_DIR', $root);
 
 /**
  * Requirements (see coverage-gaps.md):
- *   - PHP >= 8.1
+ *   - PHP >= 7.4 (the minimum of nikic/php-parser 5)
  *   - Composer dependencies installed (vendor/autoload.php in the project root)
  *   - nikic/php-parser ^5.0: the version of the project, or one installed outside the project and named
  *     by COVERAGE_GAPS_PARSER_AUTOLOAD (path of its vendor/autoload.php)
@@ -287,8 +311,8 @@ defined('APPLICATION_ROOT_DIR') || define('APPLICATION_ROOT_DIR', $root);
  */
 function coverageGapsRequirementProblems(string $root): array
 {
-    if (PHP_VERSION_ID < 80100) {
-        return [sprintf('PHP >= 8.1 is required, running %s.', PHP_VERSION)];
+    if (PHP_VERSION_ID < 70400) {
+        return [sprintf('PHP >= 7.4 is required, running %s.', PHP_VERSION)];
     }
     if (!is_file($root . '/vendor/autoload.php')) {
         return [sprintf('Composer dependencies are not installed: %s/vendor/autoload.php not found. Run: composer install', $root)];
@@ -341,8 +365,11 @@ final class Ast
     /** @var array<string, string> path => parse error of every file that could not be parsed */
     public array $errors = [];
 
-    public function __construct(private int $limit = 600)
+    private int $limit;
+
+    public function __construct(int $limit = 600)
     {
+        $this->limit = $limit;
         $this->parser = (new ParserFactory())->createForNewestSupportedVersion();
         $this->finder = new NodeFinder();
     }
@@ -433,11 +460,15 @@ final class Kernel
 
     private array $exists = [];
 
+    /** @var list<string> */
+    public array $projectOrgs;
+
     /**
      * @param list<string> $projectOrgs
      */
-    public function __construct(public array $projectOrgs)
+    public function __construct(array $projectOrgs)
     {
+        $this->projectOrgs = $projectOrgs;
         $this->orgs = array_merge($projectOrgs, self::CORE_ORGS);
         $this->modulePattern = '/^(' . implode('|', array_map('preg_quote', $this->orgs)) . ')\\\\(Zed|Client|Yves|Glue|Service|Shared)\\\\(\w+)\\\\(.+)$/';
     }
@@ -661,43 +692,67 @@ final class Kernel
 
     public function getterTarget(string $layer, string $module, string $part, string $getter): ?string
     {
-        return match ($getter) {
-            'getFacade' => $this->resolve('Zed', $module, "Business\\{$module}Facade"),
-            'getBusinessFactory' => $this->resolve('Zed', $module, "Business\\{$module}BusinessFactory"),
-            'getFactory' => $this->factoryOf($layer, $module, $part),
-            'getClient' => $this->resolve('Client', $module, "{$module}Client"),
-            'getService' => $this->resolve('Service', $module, "{$module}Service"),
-            'getRepository' => $this->resolve('Zed', $module, "Persistence\\{$module}Repository"),
-            'getEntityManager' => $this->resolve('Zed', $module, "Persistence\\{$module}EntityManager"),
-            'getQueryContainer' => $this->resolve('Zed', $module, "Persistence\\{$module}QueryContainer"),
-            'getConfig' => $this->resolve($layer, $module, "{$module}Config"),
-            default => null,
-        };
+        switch ($getter) {
+            case 'getFacade':
+                return $this->resolve('Zed', $module, "Business\\{$module}Facade");
+            case 'getBusinessFactory':
+                return $this->resolve('Zed', $module, "Business\\{$module}BusinessFactory");
+            case 'getFactory':
+                return $this->factoryOf($layer, $module, $part);
+            case 'getClient':
+                return $this->resolve('Client', $module, "{$module}Client");
+            case 'getService':
+                return $this->resolve('Service', $module, "{$module}Service");
+            case 'getRepository':
+                return $this->resolve('Zed', $module, "Persistence\\{$module}Repository");
+            case 'getEntityManager':
+                return $this->resolve('Zed', $module, "Persistence\\{$module}EntityManager");
+            case 'getQueryContainer':
+                return $this->resolve('Zed', $module, "Persistence\\{$module}QueryContainer");
+            case 'getConfig':
+                return $this->resolve($layer, $module, "{$module}Config");
+            default:
+                return null;
+        }
     }
 
     public function locatorTarget(string $module, string $kind): ?string
     {
-        return match ($kind) {
-            'facade' => $this->resolve('Zed', $module, "Business\\{$module}Facade"),
-            'client' => $this->resolve('Client', $module, "{$module}Client"),
-            'service' => $this->resolve('Service', $module, "{$module}Service"),
-            'queryContainer' => $this->resolve('Zed', $module, "Persistence\\{$module}QueryContainer"),
-            default => null,
-        };
+        switch ($kind) {
+            case 'facade':
+                return $this->resolve('Zed', $module, "Business\\{$module}Facade");
+            case 'client':
+                return $this->resolve('Client', $module, "{$module}Client");
+            case 'service':
+                return $this->resolve('Service', $module, "{$module}Service");
+            case 'queryContainer':
+                return $this->resolve('Zed', $module, "Persistence\\{$module}QueryContainer");
+            default:
+                return null;
+        }
     }
 
     private function factoryOf(string $layer, string $module, string $part): ?string
     {
-        return match ($layer) {
-            'Zed' => match ($part) {
-                'Business' => $this->resolve('Zed', $module, "Business\\{$module}BusinessFactory"),
-                'Persistence' => $this->resolve('Zed', $module, "Persistence\\{$module}PersistenceFactory"),
-                default => $this->resolve('Zed', $module, "Communication\\{$module}CommunicationFactory"),
-            },
-            'Service' => $this->resolve('Service', $module, "{$module}ServiceFactory"),
-            'Client', 'Yves', 'Glue' => $this->resolve($layer, $module, "{$module}Factory"),
-            default => null,
-        };
+        switch ($layer) {
+            case 'Zed':
+                if ($part === 'Business') {
+                    return $this->resolve('Zed', $module, "Business\\{$module}BusinessFactory");
+                }
+                if ($part === 'Persistence') {
+                    return $this->resolve('Zed', $module, "Persistence\\{$module}PersistenceFactory");
+                }
+
+                return $this->resolve('Zed', $module, "Communication\\{$module}CommunicationFactory");
+            case 'Service':
+                return $this->resolve('Service', $module, "{$module}ServiceFactory");
+            case 'Client':
+            case 'Yves':
+            case 'Glue':
+                return $this->resolve($layer, $module, "{$module}Factory");
+            default:
+                return null;
+        }
     }
 }
 
@@ -707,14 +762,32 @@ final class Scope
      * @param array<string, list<string>> $vars
      * @param array{0: string, 1: string}|null $testModule [layer, module] of a test class
      */
+    public string $runtime;
+
+    public string $declaring;
+
+    public array $vars;
+
+    public ?array $testModule;
+
+    public string $site;
+
+    public ?string $node;
+
     public function __construct(
-        public string $runtime,
-        public string $declaring,
-        public array $vars = [],
-        public ?array $testModule = null,
-        public string $site = '',
-        public ?string $node = null,
+        string $runtime,
+        string $declaring,
+        array $vars = [],
+        ?array $testModule = null,
+        string $site = '',
+        ?string $node = null
     ) {
+        $this->runtime = $runtime;
+        $this->declaring = $declaring;
+        $this->vars = $vars;
+        $this->testModule = $testModule;
+        $this->site = $site;
+        $this->node = $node;
     }
 }
 
@@ -780,8 +853,14 @@ final class Analyzer
     /** @var (Closure(string): bool)|null */
     private ?Closure $restrict = null;
 
-    public function __construct(private Kernel $kernel, private Ast $ast)
+    private Kernel $kernel;
+
+    private Ast $ast;
+
+    public function __construct(Kernel $kernel, Ast $ast)
     {
+        $this->kernel = $kernel;
+        $this->ast = $ast;
         $this->finder = new NodeFinder();
     }
 
@@ -826,7 +905,7 @@ final class Analyzer
                 }
                 $this->testClasses[$fqcn] = [
                     'module' => count($parts) > 3 ? [$parts[1], $parts[2]] : null,
-                    'parent' => $class->extends?->toString(),
+                    'parent' => $class->extends === null ? null : $class->extends->toString(),
                     'methods' => $methods,
                     'props' => [],
                 ];
@@ -893,7 +972,7 @@ final class Analyzer
     {
         $markers = ['blockFactories' => false, 'blockFactoryMethods' => [], 'blockClasses' => [], 'blockMethods' => [], 'notProven' => []];
         [$runtime, , $name] = $this->nodes[$seed];
-        $fqcn = substr($runtime, strlen(self::TEST_PREFIX));
+        $fqcn = (string)substr($runtime, strlen(self::TEST_PREFIX));
         $methods = [];
         $queue = [$seed];
         foreach (self::SET_UP_METHODS as $setUp) {
@@ -909,7 +988,8 @@ final class Analyzer
                 continue;
             }
             $visited[$key] = true;
-            $method = $this->testMethod(substr($this->nodes[$key][0], strlen(self::TEST_PREFIX)), $this->nodes[$key][2]);
+            // (string): substr() returns false on PHP 7.4 where PHP 8 returns ''.
+            $method = $this->testMethod((string)substr($this->nodes[$key][0], strlen(self::TEST_PREFIX)), $this->nodes[$key][2]);
             if ($method !== null) {
                 $methods[] = $method;
             }
@@ -1109,11 +1189,13 @@ final class Analyzer
             if (str_starts_with($runtime, self::TEST_PREFIX) || !str_ends_with($factory, 'Factory')) {
                 continue;
             }
-            $matches = match (true) {
-                $factoryClass !== null => $factory === $factoryClass,
-                $methods === null => $module === null || ($this->kernel->moduleOf($factory)['module'] ?? null) === $module,
-                default => in_array($method, $methods, true),
-            };
+            if ($factoryClass !== null) {
+                $matches = $factory === $factoryClass;
+            } elseif ($methods === null) {
+                $matches = $module === null || ($this->kernel->moduleOf($factory)['module'] ?? null) === $module;
+            } else {
+                $matches = in_array($method, $methods, true);
+            }
             if (!$matches) {
                 continue;
             }
@@ -1321,7 +1403,10 @@ final class Analyzer
         }
     }
 
-    private function processMethodCall(string $from, Expr\MethodCall|Expr\NullsafeMethodCall $call, Scope $scope): void
+    /**
+     * @param Expr\MethodCall|Expr\NullsafeMethodCall $call
+     */
+    private function processMethodCall(string $from, Expr $call, Scope $scope): void
     {
         if (!$call->name instanceof Identifier) {
             return;
@@ -1377,8 +1462,11 @@ final class Analyzer
                 continue;
             }
             $class = $arg->value instanceof String_ ? ltrim($arg->value->value, '\\') : $this->classConstant($arg->value);
-            if ($class !== null && $this->kernel->isTracked($class) && interface_exists('Symfony\\Component\\Form\\FormTypeInterface')
-                && $this->kernel->refl($class)?->implementsInterface('Symfony\\Component\\Form\\FormTypeInterface') === true) {
+            if ($class === null || !$this->kernel->isTracked($class) || !interface_exists('Symfony\\Component\\Form\\FormTypeInterface')) {
+                continue;
+            }
+            $reflection = $this->kernel->refl($class);
+            if ($reflection !== null && $reflection->implementsInterface('Symfony\\Component\\Form\\FormTypeInterface') === true) {
                 $types[] = $class;
             }
         }
@@ -1395,7 +1483,8 @@ final class Analyzer
         $class = $call->class->toLowerString();
 
         if ($class === 'parent') {
-            $parent = $this->kernel->refl($scope->declaring)?->getParentClass();
+            $declaring = $this->kernel->refl($scope->declaring);
+            $parent = $declaring === null ? null : $declaring->getParentClass();
             if ($parent) {
                 $this->addEdge($from, $this->node($scope->runtime, $name, $parent->getName()));
             }
@@ -1431,32 +1520,56 @@ final class Analyzer
             return [];
         }
 
-        return match (true) {
-            $expr instanceof Expr\Variable => is_string($expr->name)
+        if ($expr instanceof Expr\Variable) {
+            return is_string($expr->name)
                 ? ($expr->name === 'this' ? [$scope->runtime] : ($scope->vars[$expr->name] ?? []))
-                : [],
-            $expr instanceof Expr\PropertyFetch, $expr instanceof Expr\NullsafePropertyFetch => $this->isThisProperty($expr)
+                : [];
+        }
+        if ($expr instanceof Expr\PropertyFetch || $expr instanceof Expr\NullsafePropertyFetch) {
+            return $this->isThisProperty($expr)
                 ? $this->propTypesFor($scope, $expr->name->toString())
-                : [],
-            $expr instanceof Expr\MethodCall, $expr instanceof Expr\NullsafeMethodCall => $this->methodCallType($expr, $scope, $depth),
-            $expr instanceof Expr\StaticCall => $this->staticCallType($expr, $scope),
-            $expr instanceof Expr\New_ => $this->newType($expr, $scope, $depth),
-            $expr instanceof Expr\Array_ => $this->union(array_map(
+                : [];
+        }
+        if ($expr instanceof Expr\MethodCall || $expr instanceof Expr\NullsafeMethodCall) {
+            return $this->methodCallType($expr, $scope, $depth);
+        }
+        if ($expr instanceof Expr\StaticCall) {
+            return $this->staticCallType($expr, $scope);
+        }
+        if ($expr instanceof Expr\New_) {
+            return $this->newType($expr, $scope, $depth);
+        }
+        if ($expr instanceof Expr\Array_) {
+            return $this->union(array_map(
                 fn ($item) => $item === null ? [] : $this->typeOf($item->value, $scope, $depth + 1),
                 $expr->items,
-            )),
-            $expr instanceof Expr\FuncCall => $expr->name instanceof Name && in_array($expr->name->toLowerString(), self::ARRAY_FUNCTIONS, true)
+            ));
+        }
+        if ($expr instanceof Expr\FuncCall) {
+            return $expr->name instanceof Name && in_array($expr->name->toLowerString(), self::ARRAY_FUNCTIONS, true)
                 ? $this->union(array_map(fn ($arg) => $arg instanceof Node\Arg ? $this->typeOf($arg->value, $scope, $depth + 1) : [], $expr->args))
-                : [],
-            $expr instanceof Expr\Ternary => $this->union([$this->typeOf($expr->if, $scope, $depth + 1), $this->typeOf($expr->else, $scope, $depth + 1)]),
-            $expr instanceof Expr\BinaryOp\Coalesce => $this->union([$this->typeOf($expr->left, $scope, $depth + 1), $this->typeOf($expr->right, $scope, $depth + 1)]),
-            $expr instanceof Expr\Assign => $this->typeOf($expr->expr, $scope, $depth + 1),
-            $expr instanceof Expr\Match_ => $this->union(array_map(fn ($arm) => $this->typeOf($arm->body, $scope, $depth + 1), $expr->arms)),
-            default => [],
-        };
+                : [];
+        }
+        if ($expr instanceof Expr\Ternary) {
+            return $this->union([$this->typeOf($expr->if, $scope, $depth + 1), $this->typeOf($expr->else, $scope, $depth + 1)]);
+        }
+        if ($expr instanceof Expr\BinaryOp\Coalesce) {
+            return $this->union([$this->typeOf($expr->left, $scope, $depth + 1), $this->typeOf($expr->right, $scope, $depth + 1)]);
+        }
+        if ($expr instanceof Expr\Assign) {
+            return $this->typeOf($expr->expr, $scope, $depth + 1);
+        }
+        if ($expr instanceof Expr\Match_) {
+            return $this->union(array_map(fn ($arm) => $this->typeOf($arm->body, $scope, $depth + 1), $expr->arms));
+        }
+
+        return [];
     }
 
-    private function methodCallType(Expr\MethodCall|Expr\NullsafeMethodCall $expr, Scope $scope, int $depth): array
+    /**
+     * @param Expr\MethodCall|Expr\NullsafeMethodCall $expr
+     */
+    private function methodCallType(Expr $expr, Scope $scope, int $depth): array
     {
         if (!$expr->name instanceof Identifier) {
             return [];
@@ -1489,7 +1602,10 @@ final class Analyzer
         return $types;
     }
 
-    private function locatorType(Expr\MethodCall|Expr\NullsafeMethodCall $expr, string $name): ?array
+    /**
+     * @param Expr\MethodCall|Expr\NullsafeMethodCall $expr
+     */
+    private function locatorType(Expr $expr, string $name): ?array
     {
         if (!in_array($name, ['facade', 'client', 'service', 'queryContainer'], true)) {
             return null;
@@ -1526,13 +1642,18 @@ final class Analyzer
         }
         $name = $expr->name->toString();
 
-        return match ($expr->class->toLowerString()) {
-            'parent' => ($parent = $this->kernel->refl($scope->declaring)?->getParentClass())
-                ? $this->returnTypes($scope->runtime, $name, $parent->getName())
-                : [],
-            'self', 'static' => $this->callReturnTypes($scope->runtime, $name, $expr->args),
-            default => [],
-        };
+        $class = $expr->class->toLowerString();
+        if ($class === 'parent') {
+            $declaring = $this->kernel->refl($scope->declaring);
+            $parent = $declaring === null ? null : $declaring->getParentClass();
+
+            return $parent ? $this->returnTypes($scope->runtime, $name, $parent->getName()) : [];
+        }
+        if ($class === 'self' || $class === 'static') {
+            return $this->callReturnTypes($scope->runtime, $name, $expr->args);
+        }
+
+        return [];
     }
 
     private function newType(Expr\New_ $expr, Scope $scope, int $depth): array
@@ -1552,11 +1673,11 @@ final class Analyzer
     private function callReturnTypes(string $receiver, string $method, array $args): array
     {
         if (!str_starts_with($receiver, self::TEST_PREFIX) && $this->kernel->isKernelCall($receiver, $method)) {
-            return match ($method) {
-                'getProvidedDependency' => $this->dependencyTypes($receiver, $args),
-                'getLocator' => [],
-                default => $this->kernel->kernelTypes($receiver, $method),
-            };
+            if ($method === 'getProvidedDependency') {
+                return $this->dependencyTypes($receiver, $args);
+            }
+
+            return $method === 'getLocator' ? [] : $this->kernel->kernelTypes($receiver, $method);
         }
 
         return $this->returnTypes($receiver, $method);
@@ -1871,8 +1992,10 @@ final class Analyzer
 
     /**
      * Flow-insensitive variable types: parameters, assignments and foreach values.
+     *
+     * @param Stmt\ClassMethod|Expr\Closure|Expr\ArrowFunction $fn
      */
-    private function computeVars(Stmt\ClassMethod|Expr\Closure|Expr\ArrowFunction $fn, Scope $scope): array
+    private function computeVars(Node\FunctionLike $fn, Scope $scope): array
     {
         $vars = [];
         foreach ($fn->params as $index => $param) {
@@ -2115,8 +2238,11 @@ final class ProjectScanner
 
     private const EXCLUDED_FILE = '/(Config|DependencyProvider|Factory|Interface|Constants|Controller|Stub)\.php$/';
 
-    public function __construct(private Kernel $kernel)
+    private Kernel $kernel;
+
+    public function __construct(Kernel $kernel)
     {
+        $this->kernel = $kernel;
     }
 
     /**
@@ -2133,7 +2259,7 @@ final class ProjectScanner
             $rc = $this->kernel->refl($class);
             // Reflection gives the resolved path: src/<Org> can be a symlink.
             $realPath = realpath($path) ?: $path;
-            if ($rc === null || $rc->getFileName() !== $realPath || $rc->isInterface() || $rc->isTrait() || $rc->isEnum()) {
+            if ($rc === null || $rc->getFileName() !== $realPath || $rc->isInterface() || $rc->isTrait() || (PHP_VERSION_ID >= 80100 && $rc->isEnum())) {
                 continue;
             }
             $methods = [];
@@ -2162,7 +2288,7 @@ final class ProjectScanner
                 'module' => $module['module'] ?? '?',
             ];
         }
-        usort($classes, static fn (array $a, array $b): int => strcmp($a['class'], $b['class']));
+        coverageGapsStableUsort($classes, static fn (array $a, array $b): int => strcmp($a['class'], $b['class']));
 
         return $classes;
     }
@@ -2264,8 +2390,17 @@ final class SkipRules
 
     private NodeFinder $finder;
 
-    public function __construct(private Kernel $kernel, private Analyzer $analyzer, private bool $skipUiDefinitions)
+    private Kernel $kernel;
+
+    private Analyzer $analyzer;
+
+    private bool $skipUiDefinitions;
+
+    public function __construct(Kernel $kernel, Analyzer $analyzer, bool $skipUiDefinitions)
     {
+        $this->kernel = $kernel;
+        $this->analyzer = $analyzer;
+        $this->skipUiDefinitions = $skipUiDefinitions;
         $this->finder = new NodeFinder();
     }
 
@@ -2292,13 +2427,17 @@ final class SkipRules
         $skipped = [];
         foreach ($class['methods'] as $method) {
             $fn = $this->analyzer->methodNode($name, $method);
-            $reason = match (true) {
-                $isClient && $this->isStubOnly($name, $method) => self::REASON_STUB_ONLY,
-                $isForm && (in_array($method, self::FORM_DEFINITION_METHODS, true) || (str_starts_with($method, 'add') && $fn !== null && !$this->hasLogic($fn))) => self::REASON_UI,
-                $isTable && $method === 'configure' => self::REASON_UI,
-                $fn !== null && $this->isDeclarative($fn) => self::REASON_DECLARATIVE,
-                default => null,
-            };
+            if ($isClient && $this->isStubOnly($name, $method)) {
+                $reason = self::REASON_STUB_ONLY;
+            } elseif ($isForm && (in_array($method, self::FORM_DEFINITION_METHODS, true) || (str_starts_with($method, 'add') && $fn !== null && !$this->hasLogic($fn)))) {
+                $reason = self::REASON_UI;
+            } elseif ($isTable && $method === 'configure') {
+                $reason = self::REASON_UI;
+            } elseif ($fn !== null && $this->isDeclarative($fn)) {
+                $reason = self::REASON_DECLARATIVE;
+            } else {
+                $reason = null;
+            }
             if ($reason !== null) {
                 $skipped[$method] = $reason;
             }
@@ -2352,16 +2491,25 @@ final class SkipRules
      */
     private function isConstantData(?Node $expr): bool
     {
-        return match (true) {
-            $expr instanceof Node\Scalar, $expr instanceof Expr\ClassConstFetch, $expr instanceof Expr\ConstFetch => true,
-            $expr instanceof Expr\UnaryMinus => $this->isConstantData($expr->expr),
-            $expr instanceof Expr\Array_ => !array_filter($expr->items, fn ($item): bool => $item !== null
-                && (!$this->isConstantData($item->value) || ($item->key !== null && !$this->isConstantData($item->key)))),
-            $expr instanceof Expr\New_ => $expr->class instanceof Name && $this->areConstantArgs($expr->args),
-            $expr instanceof Expr\MethodCall => ($expr->var instanceof Expr\New_ || $expr->var instanceof Expr\MethodCall)
-                && $this->isConstantData($expr->var) && $this->areConstantArgs($expr->args),
-            default => false,
-        };
+        if ($expr instanceof Node\Scalar || $expr instanceof Expr\ClassConstFetch || $expr instanceof Expr\ConstFetch) {
+            return true;
+        }
+        if ($expr instanceof Expr\UnaryMinus) {
+            return $this->isConstantData($expr->expr);
+        }
+        if ($expr instanceof Expr\Array_) {
+            return !array_filter($expr->items, fn ($item): bool => $item !== null
+                && (!$this->isConstantData($item->value) || ($item->key !== null && !$this->isConstantData($item->key))));
+        }
+        if ($expr instanceof Expr\New_) {
+            return $expr->class instanceof Name && $this->areConstantArgs($expr->args);
+        }
+        if ($expr instanceof Expr\MethodCall) {
+            return ($expr->var instanceof Expr\New_ || $expr->var instanceof Expr\MethodCall)
+                && $this->isConstantData($expr->var) && $this->areConstantArgs($expr->args);
+        }
+
+        return false;
     }
 
     private function areConstantArgs(array $args): bool
@@ -2394,8 +2542,17 @@ final class Report
 
     private array $pluginCalls = [];
 
-    public function __construct(private Kernel $kernel, private Ast $ast, private Analyzer $analyzer)
+    private Kernel $kernel;
+
+    private Ast $ast;
+
+    private Analyzer $analyzer;
+
+    public function __construct(Kernel $kernel, Ast $ast, Analyzer $analyzer)
     {
+        $this->kernel = $kernel;
+        $this->ast = $ast;
+        $this->analyzer = $analyzer;
     }
 
     /**
@@ -2570,11 +2727,13 @@ final class Report
 
                     continue;
                 }
-                $names = match (true) {
-                    $node instanceof Stmt\Catch_ => $node->types,
-                    $node instanceof Stmt\Class_ => [$node->extends],
-                    default => [$node->class],
-                };
+                if ($node instanceof Stmt\Catch_) {
+                    $names = $node->types;
+                } elseif ($node instanceof Stmt\Class_) {
+                    $names = [$node->extends];
+                } else {
+                    $names = [$node->class];
+                }
                 foreach ($names as $name) {
                     if ($name instanceof Name && !$name->isSpecialClassName() && $name->toString() !== $own) {
                         $references[$name->toString()] = true;
@@ -2671,7 +2830,7 @@ const COVERAGE_GAPS_LAYERS = ['Zed', 'Client', 'Yves', 'Glue', 'Service', 'Share
  *
  * @return array<string, string|true|list<string>>|string the options, or the error message
  */
-function coverageGapsParseOptions(array $arguments): array|string
+function coverageGapsParseOptions(array $arguments)
 {
     $flags = ['only-untested', 'no-entries', 'no-unused', 'hide-unused', 'skip-ui-definitions', 'show-skipped', 'json', 'help'];
     $values = ['layer', 'module', 'skip-layer', 'why', 'root', 'limit', 'section'];
@@ -2709,7 +2868,10 @@ function coverageGapsParseOptions(array $arguments): array|string
     return $options;
 }
 
-function coverageGapsUsageError(string $message): never
+/**
+ * Prints the usage error and exits; never returns.
+ */
+function coverageGapsUsageError(string $message): void
 {
     fwrite(STDERR, "coverage-gaps.php: $message (see --help)\n");
     exit(COVERAGE_GAPS_EXIT_USAGE);
@@ -2718,6 +2880,23 @@ function coverageGapsUsageError(string $message): never
 function coverageGapsPlural(int $count, string $singular, string $plural): string
 {
     return $count . ' ' . ($count === 1 ? $singular : $plural);
+}
+
+/**
+ * usort() that keeps equal items in their order. usort() does that from PHP 8.0 on; on PHP 7.4 the index does it.
+ */
+function coverageGapsStableUsort(array &$items, callable $compare): void
+{
+    $index = 0;
+    foreach ($items as &$item) {
+        $item = [$index++, $item];
+    }
+    unset($item);
+    usort($items, static fn (array $a, array $b): int => $compare($a[1], $b[1]) ?: $a[0] <=> $b[0]);
+    foreach ($items as &$item) {
+        $item = $item[1];
+    }
+    unset($item);
 }
 
 $options = coverageGapsParseOptions(array_slice($argv, 1));
@@ -3064,14 +3243,14 @@ foreach ($loadCheck['absent'] as $class) {
         continue;
     }
     $declared = array_map(
-        static fn (Stmt\ClassLike $node): string => (string)$node->namespacedName?->toString(),
+        static fn (Stmt\ClassLike $node): string => $node->namespacedName === null ? '' : $node->namespacedName->toString(),
         (new NodeFinder())->findInstanceOf($ast->file($path), Stmt\ClassLike::class),
     );
     if ($declared !== [] && !in_array($class, $declared, true)) {
         $notAnalysed[] = ['kind' => 'class', 'name' => $class, 'file' => $relative($path), 'reason' => 'the file declares ' . implode(', ', $declared) . ', not the class its path names'];
     }
 }
-usort($notAnalysed, static fn (array $a, array $b): int => [$a['kind'], $a['name']] <=> [$b['kind'], $b['name']]);
+coverageGapsStableUsort($notAnalysed, static fn (array $a, array $b): int => [$a['kind'], $a['name']] <=> [$b['kind'], $b['name']]);
 $notAnalysedClasses = count(array_filter($notAnalysed, static fn (array $n): bool => $n['kind'] === 'class'));
 $notAnalysedTestFiles = count($notAnalysed) - $notAnalysedClasses;
 if ($notAnalysed !== []) {
@@ -3230,7 +3409,7 @@ $label = static fn (string $key): string => Kernel::base($analyzer->nodes[$key][
 $projectGaps = array_values(array_filter($gaps, static fn (array $g): bool => $g['core'] === null));
 $extendedGaps = array_values(array_filter($gaps, static fn (array $g): bool => $g['core'] !== null));
 $sortGaps = static function (array $items): array {
-    usort($items, static fn (array $a, array $b): int => [!$a['untested'], $a['layer'], $a['module'], $a['class']] <=> [!$b['untested'], $b['layer'], $b['module'], $b['class']]);
+    coverageGapsStableUsort($items, static fn (array $a, array $b): int => [!$a['untested'], $a['layer'], $a['module'], $a['class']] <=> [!$b['untested'], $b['layer'], $b['module'], $b['class']]);
 
     return $items;
 };
@@ -3250,11 +3429,13 @@ $counts = [
     'unused methods' => $unusedMethods,
     'not analysed' => count($notAnalysed),
 ];
-$exitCode = match (true) {
-    $notAnalysed !== [] => COVERAGE_GAPS_EXIT_NOT_ANALYSED,
-    $extendedUntested > 0 => COVERAGE_GAPS_EXIT_CORE_EXTENDED_UNTESTED,
-    default => COVERAGE_GAPS_EXIT_OK,
-};
+if ($notAnalysed !== []) {
+    $exitCode = COVERAGE_GAPS_EXIT_NOT_ANALYSED;
+} elseif ($extendedUntested > 0) {
+    $exitCode = COVERAGE_GAPS_EXIT_CORE_EXTENDED_UNTESTED;
+} else {
+    $exitCode = COVERAGE_GAPS_EXIT_OK;
+}
 
 $result = [
     'verdict' => $exitCode === COVERAGE_GAPS_EXIT_OK ? 'OK' : 'FOUND',

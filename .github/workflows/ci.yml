@@ -160,6 +160,29 @@ jobs:
             - name: Rebuild guard, under both harnesses
               run: php tests/plugins/spryker-ai-dev-sdk/hooks/guard-rebuild.test.php
 
+    php74-lint:
+        name: PHP 7.4 lint
+        runs-on: ubuntu-latest
+
+        steps:
+            - uses: actions/checkout@v3
+
+            - name: Setup PHP
+              uses: shivammathur/setup-php@v2
+              with:
+                  php-version: '7.4'
+                  coverage: none
+
+            - name: Upgrade scripts that run in the project container
+              run: |
+                  for file in \
+                      plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/coverage-gaps/coverage-gaps.php \
+                      plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/bootstrap.php \
+                      plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/detector-output.php \
+                      plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/storage-search-counts.php; do
+                      php -l "$file" || exit 1
+                  done
+
     lowest:
         name: Prefer Lowest
         runs-on: ubuntu-latest

@@ -15,6 +15,26 @@
 
 declare(strict_types=1);
 
+// PHP 7.4 and 8.0: the string functions of PHP 8.0 that this file and detector-output.php use.
+if (!function_exists('str_starts_with')) {
+    function str_starts_with(string $haystack, string $needle): bool
+    {
+        return strncmp($haystack, $needle, strlen($needle)) === 0;
+    }
+}
+if (!function_exists('str_ends_with')) {
+    function str_ends_with(string $haystack, string $needle): bool
+    {
+        return $needle === '' || (strlen($needle) <= strlen($haystack) && substr_compare($haystack, $needle, -strlen($needle)) === 0);
+    }
+}
+if (!function_exists('str_contains')) {
+    function str_contains(string $haystack, string $needle): bool
+    {
+        return $needle === '' || strpos($haystack, $needle) !== false;
+    }
+}
+
 /**
  * Locate the Spryker project root: the nearest ancestor of the working directory that has a
  * composer.json plus a project source or config tree. Never falls back to the script's own

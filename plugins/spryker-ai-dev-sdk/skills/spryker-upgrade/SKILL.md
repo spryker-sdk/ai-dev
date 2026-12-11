@@ -169,8 +169,8 @@ The first line is the verdict with the counts, then at most 8 lines per section.
 `php $UP/coverage-gaps/coverage-gaps.php` stands for the container command above. Flags: `--help`.
 Exit 0: each core-extended class has a tested method. Exit 1: core-extended classes have no test.
 Exit 3: the classes under "Could not analyse" did not load; they are pre-existing breaks (Phase 0
-step 5). Exit 3 wins over exit 1: handle the core-extended classes it still lists as for exit 1. Exit 2 or another code: it did not run; stderr names the cause (`nikic/php-parser` ^5:
-`scripts/coverage-gaps/coverage-gaps.md`); fix it, run it again.
+step 5). Exit 3 wins over exit 1: handle the core-extended classes it still lists as for exit 1. Exit 2 or another code: it did not run; stderr says why (PHP 7.4+, `nikic/php-parser` ^5:
+`scripts/coverage-gaps/coverage-gaps.md`); fix it, run again.
 
 The end of each finding line says what to do ([scripts/coverage-gaps/coverage-gaps.md](scripts/coverage-gaps/coverage-gaps.md) § Output); log `delete instead of testing` methods as dead code in `findings.md`.
 

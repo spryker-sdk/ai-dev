@@ -59,6 +59,33 @@ const SSC_CONDITIONS = [
     'publish queues drained before the snapshot (worker idle, queue lengths 0)',
 ];
 
+// The script runs in the project container, which can have PHP 7.4: the PHP 8 functions it uses.
+if (!function_exists('str_starts_with')) {
+    function str_starts_with(string $haystack, string $needle): bool
+    {
+        return strncmp($haystack, $needle, strlen($needle)) === 0;
+    }
+}
+if (!function_exists('str_ends_with')) {
+    function str_ends_with(string $haystack, string $needle): bool
+    {
+        return $needle === '' || (strlen($needle) <= strlen($haystack) && substr_compare($haystack, $needle, -strlen($needle)) === 0);
+    }
+}
+if (!function_exists('array_is_list')) {
+    function array_is_list(array $array): bool
+    {
+        $index = 0;
+        foreach ($array as $key => $value) {
+            if ($key !== $index++) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+
 /**
  * The engine name for a PDO DSN or a Docker SDK engine value: mysql, pgsql or sqlite.
  */
@@ -66,11 +93,11 @@ function ssc_engine(string $dsnOrEngine): string
 {
     $prefix = strtolower(explode(':', $dsnOrEngine)[0]);
 
-    return match ($prefix) {
-        'pgsql', 'postgres', 'postgresql' => 'pgsql',
-        'sqlite' => 'sqlite',
-        default => 'mysql',
-    };
+    if (in_array($prefix, ['pgsql', 'postgres', 'postgresql'], true)) {
+        return 'pgsql';
+    }
+
+    return $prefix === 'sqlite' ? 'sqlite' : 'mysql';
 }
 
 /**
@@ -91,7 +118,7 @@ function ssc_connection(array $options, array $env): array
         if (preg_match('/dbname=([^;]+)/', $dsn, $m)) {
             $database = $m[1];
         } elseif ($engine === 'sqlite') {
-            $database = substr($dsn, 7);
+            $database = (string)substr($dsn, 7);
         }
         $host = preg_match('/host=([^;]+)/', $dsn, $m) ? $m[1] : $host;
     } else {
@@ -119,11 +146,13 @@ function ssc_connection(array $options, array $env): array
  */
 function ssc_count_tables(PDO $pdo, string $engine): array
 {
-    $listQuery = match ($engine) {
-        'sqlite' => "SELECT name FROM sqlite_master WHERE type = 'table'",
-        'pgsql' => "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'",
-        default => "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'",
-    };
+    if ($engine === 'sqlite') {
+        $listQuery = "SELECT name FROM sqlite_master WHERE type = 'table'";
+    } elseif ($engine === 'pgsql') {
+        $listQuery = "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'";
+    } else {
+        $listQuery = "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'";
+    }
     $quote = $engine === 'mysql' ? '`' : '"';
     $counts = [];
     foreach ($pdo->query($listQuery)->fetchAll(PDO::FETCH_COLUMN) as $table) {
@@ -284,14 +313,19 @@ function ssc_compare(array $before, array $after): array
     foreach ($tables as $table) {
         $old = $before[$table] ?? null;
         $new = $after[$table] ?? null;
-        $status = match (true) {
-            $new === null => 'disappeared',
-            $old === null => 'appeared',
-            $old > 0 && $new === 0 => 'emptied',
-            $new < $old => 'dropped',
-            $new > $old => 'grew',
-            default => 'same',
-        };
+        if ($new === null) {
+            $status = 'disappeared';
+        } elseif ($old === null) {
+            $status = 'appeared';
+        } elseif ($old > 0 && $new === 0) {
+            $status = 'emptied';
+        } elseif ($new < $old) {
+            $status = 'dropped';
+        } elseif ($new > $old) {
+            $status = 'grew';
+        } else {
+            $status = 'same';
+        }
         $rows[] = [
             'table' => $table,
             'before' => $old,
@@ -393,7 +427,7 @@ function ssc_main(array $argv): int
             return 2;
         }
         // Workers do not process *.error queues: their messages are reported, never a refusal.
-        $busy = array_filter($lengths, static fn (int $n, string|int $name): bool => $n > 0 && !str_ends_with((string)$name, '.error'), ARRAY_FILTER_USE_BOTH);
+        $busy = array_filter($lengths, static fn (int $n, $name): bool => $n > 0 && !str_ends_with((string)$name, '.error'), ARRAY_FILTER_USE_BOTH);
         if ($busy !== []) {
             fwrite(STDOUT, sprintf("REFUSED: %d queue(s) are not empty; let the workers process them and run again. No snapshot written.\n", count($busy)));
             foreach (array_slice($busy, 0, 8, true) as $name => $n) {
