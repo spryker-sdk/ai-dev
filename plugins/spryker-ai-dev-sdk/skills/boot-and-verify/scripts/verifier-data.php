@@ -12,6 +12,12 @@
  *   cp $B/scripts/verifier-data.php .ai-dev/verifier-data.php
  *   script -q /dev/null docker/sdk cli php .ai-dev/verifier-data.php
  *
+ * --stdout prints the JSON to stdout and the summary to stderr, and writes no file. The script then
+ * needs no copy in the project: it runs from stdin, with the Docker SDK environment of the cli
+ * container (`~/env/<region>.env`, which `docker/sdk cli` loads the same way):
+ *   docker exec -i <namespace>_cli_1 bash -c 'set -a; . ~/env/<region>.env; set +a; php -- --stdout' \
+ *     < $B/scripts/verifier-data.php > <file>
+ *
  * Writes .ai-dev/verifier-data.json:
  *   {"at": "<ISO 8601 UTC>", "stores": {"<STORE>": {"locales": [..], "currencies": [..]}},
  *    "search": {"<STORE>": {"<locale>": <product document count>}}, "errors": [".."]}
@@ -23,7 +29,10 @@
  * the store locales and currencies in config/Shared/stores.php) gives empty lists and an error.
  *
  * Search: for each store and each of its locales, `GET <index>/_count` with the query
- * `type:product_abstract AND locale:<locale>`. The index is the page index of the store, as the
+ * `type:product_abstract AND locale:<locale> AND is-active:true`: the active product documents, as the
+ * catalog search of the storefront filters them. The publisher writes a product abstract only when it
+ * has an active, searchable concrete product, so the index has no field for "searchable"; the date
+ * range (active-from, active-to) is not checked. The index is the page index of the store, as the
  * SearchElasticsearch index name resolver builds it: `<prefix>_<store>_page` in lowercase, without the
  * prefix when SPRYKER_SEARCH_INDEX_PREFIX is empty. A count that is not read is missing, with an error.
  *
@@ -42,7 +51,7 @@
  *
  * Exit: 0 written, every part read; 1 written, a part could not be read (listed in "errors");
  * 2 usage, the script is not in the .ai-dev folder of a project, or the result file is a symlink or
- * cannot be written.
+ * cannot be written. With --stdout: 0 and 1 the same, for the printed JSON.
  */
 
 declare(strict_types=1);
@@ -53,7 +62,10 @@ const VD_USAGE = "Usage (from the project root):\n"
     . "  cp <boot-and-verify>/scripts/verifier-data.php .ai-dev/verifier-data.php\n"
     . "  script -q /dev/null docker/sdk cli php .ai-dev/verifier-data.php\n"
     . "Writes .ai-dev/verifier-data.json: the locales and currencies of each store and the product documents\n"
-    . "of the search index per store and locale. Exit 0 all read, 1 a part not read (see \"errors\"), 2 usage.\n";
+    . "of the search index per store and locale. Exit 0 all read, 1 a part not read (see \"errors\"), 2 usage.\n"
+    . "--stdout: print the JSON to stdout, write no file; runs from stdin with no copy in the project:\n"
+    . "  docker exec -i <namespace>_cli_1 bash -c 'set -a; . ~/env/<region>.env; set +a; php -- --stdout' < verifier-data.php > <file>\n";
+const VD_ENV_HINT = 'run the script in the cli container with the Docker SDK environment (docker/sdk cli, or `set -a; . ~/env/<region>.env` before php)';
 
 /**
  * The engine name for a PDO DSN or a Docker SDK engine value: mysql, pgsql or sqlite.
@@ -215,7 +227,7 @@ function vd_read_stores(array $env, array &$errors): array
     }
     $connection = vd_connection($options, $env);
     if (!isset($options['dsn']) && ($connection['host'] === '' || $connection['database'] === '')) {
-        $errors[] = 'database: SPRYKER_DB_HOST / SPRYKER_DB_DATABASE are not set; run the script in the cli container (docker/sdk cli php .ai-dev/verifier-data.php)';
+        $errors[] = 'database: SPRYKER_DB_HOST / SPRYKER_DB_DATABASE are not set; ' . VD_ENV_HINT;
 
         return [];
     }
@@ -306,7 +318,7 @@ function vd_read_search(array $stores, array $env, array &$errors, ?callable $ge
     }
     $host = (string)($env['SPRYKER_SEARCH_HOST'] ?? '');
     if ($host === '') {
-        $errors[] = 'search: SPRYKER_SEARCH_HOST is not set; run the script in the cli container (docker/sdk cli php .ai-dev/verifier-data.php)';
+        $errors[] = 'search: SPRYKER_SEARCH_HOST is not set; ' . VD_ENV_HINT;
 
         return [];
     }
@@ -321,7 +333,7 @@ function vd_read_search(array $stores, array $env, array &$errors, ?callable $ge
             return $part !== '';
         })));
         foreach ($data['locales'] as $locale) {
-            $url = $base . rawurlencode($index) . '/_count?q=' . rawurlencode('type:product_abstract AND locale:' . $locale);
+            $url = $base . rawurlencode($index) . '/_count?q=' . rawurlencode('type:product_abstract AND locale:' . $locale . ' AND is-active:true');
             [$status, $body] = $get($url);
             $reply = json_decode($body, true);
             if ($status === 200 && is_array($reply) && is_int($reply['count'] ?? null)) {
@@ -387,16 +399,20 @@ function vd_main(array $argv): int
 
         return 0;
     }
-    if ($arguments !== []) {
+    $toStdout = $arguments === ['--stdout'];
+    if ($arguments !== [] && !$toStdout) {
         fwrite(STDERR, 'Unknown argument: ' . $arguments[0] . "\n" . VD_USAGE);
 
         return 2;
     }
-    [$file, $refusal] = vd_target(__DIR__);
-    if ($file === null) {
-        fwrite(STDERR, 'refused: ' . $refusal . "; nothing written\n");
+    $file = null;
+    if (!$toStdout) {
+        [$file, $refusal] = vd_target(__DIR__);
+        if ($file === null) {
+            fwrite(STDERR, 'refused: ' . $refusal . "; nothing written\n");
 
-        return 2;
+            return 2;
+        }
     }
     $env = getenv();
     $errors = [];
@@ -411,7 +427,10 @@ function vd_main(array $argv): int
         }, $search),
         'errors' => $errors,
     ];
-    if (!vd_write($file, json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n")) {
+    $json = json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+    if ($toStdout) {
+        fwrite(STDOUT, $json);
+    } elseif (!vd_write((string)$file, $json)) {
         fwrite(STDERR, 'refused: cannot write .ai-dev/' . VD_FILE . " (or it became a symlink); nothing written\n");
 
         return 2;
@@ -420,14 +439,17 @@ function vd_main(array $argv): int
     foreach ($search as $byLocale) {
         $counts += count($byLocale);
     }
-    fwrite(STDOUT, sprintf("verifier-data: %d store(s), %d search count(s), %d error(s) -> .ai-dev/%s\n", count($stores), $counts, count($errors), VD_FILE));
+    // With --stdout the JSON alone goes to stdout.
+    $summary = $toStdout ? STDERR : STDOUT;
+    fwrite($summary, sprintf("verifier-data: %d store(s), %d search count(s), %d error(s) -> %s\n", count($stores), $counts, count($errors), $toStdout ? 'stdout' : '.ai-dev/' . VD_FILE));
     foreach ($errors as $error) {
-        fwrite(STDOUT, '  ERROR ' . $error . "\n");
+        fwrite($summary, '  ERROR ' . $error . "\n");
     }
 
     return $errors === [] ? 0 : 1;
 }
 
-if (realpath($argv[0] ?? '') === __FILE__) {
+// Run as a file, or from stdin (`php -- --stdout < verifier-data.php`: argv[0] and __FILE__ are both "Standard input code").
+if (PHP_SAPI === 'cli' && (realpath($argv[0] ?? '') === __FILE__ || ($argv[0] ?? '') === __FILE__)) {
     exit(vd_main($argv));
 }

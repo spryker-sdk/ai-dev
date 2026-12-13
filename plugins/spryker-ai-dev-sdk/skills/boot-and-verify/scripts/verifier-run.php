@@ -5,7 +5,8 @@
  * va_owner()). spryker-verifier checks the other ids. Usage, output and exit codes: VR_HELP.
  *
  * Read-only: GET requests, and the logins of runtime.php (a login form or a token request). Hosts: only those
- * of deploy.dev.yml, local ones only unless --allow-remote. The database and search facts come from
+ * of deploy.dev.yml, local ones only unless --allow-remote; the first tile image also from the host of its img
+ * src (vr_image()). The database and search facts come from
  * .ai-dev/verifier-data.json (verifier-data.php in the project container).
  */
 
@@ -26,6 +27,15 @@ const VR_REBUILD_LOGS = ['.ai-dev/boot.log', '.ai-dev/reset.log'];
 /** Navigation links tried for a category listing, at most. */
 const VR_LISTING_TRIES = 8;
 
+/** The bytes of the first tile image that the listing check reads, at most (a ranged GET). */
+const VR_IMAGE_BYTES = 1024;
+
+/** Test seam: CURLOPT_RESOLVE entries (`host:port:address`, comma-separated) for the image request; counts only with AIDEV_HOOK_TEST=1. */
+const VR_RESOLVE_SEAM = 'AIDEV_VERIFIER_RESOLVE';
+
+/** The shortest text of a glossary key that the translation check takes in place of a sample key the pages do not use. */
+const VR_MIN_NEEDLE = 5;
+
 /** Paths under /<store>/<lang>/ that are not a category listing. */
 const VR_NOT_CATEGORY = '#^/(login|logout|register|cart|customer|search|checkout|currency|language|catalog|configurable-bundle|quick-order|shopping-list|product-sets?|company|multi-cart|agent|password|comparison|compare|wishlist|quote-request|cms|contact|ssp|order|return|business-on-behalf|cart-to-shopping-list|availability-notification|merchant)(/|$|\?)#';
 
@@ -33,13 +43,13 @@ const VR_NOT_CATEGORY = '#^/(login|logout|register|cart|customer|search|checkout
 const VR_TYPE_MARKERS = [
     'configurable' => ['the configure button (configuration-form)', '/configuration-form|product-configurator-gateway/'],
     'bundle' => ['the bundled items (bundle-items)', '/bundle-items/'],
-    'configurable-bundle' => ['the template list (template-list)', '/template-list/'],
+    'configurable-bundle' => ['a template of the template list (template-list__item)', '/template-list__item/'],
     'product-set' => ['the set products (product-set-details)', '/product-set-details/'],
     'gift-card' => ['the value choices (variant-configurator)', '/variant-configurator/'],
-    'packaging-unit' => ['the packaging unit selector (packaging-unit-quantity-selector)', '/packaging-unit-quantity-selector/'],
-    'measurement-unit' => ['the sales unit selector (measurement-quantity-selector)', '/measurement-quantity-selector/'],
-    'product-option' => ['the option select (name="product-option[...]")', '/name="product-option\[/'],
-    'product-offer' => ['the offer list (merchant-product-offer-item)', '/merchant-product-offer-item|name="product_offer_reference"/'],
+    'packaging-unit' => ['the packaging unit amount (name="amount[...]")', '/\sname\s*=\s*["\']amount\[/'],
+    'measurement-unit' => ['the sales unit selector (measurement-quantity-selector or name="id-product-measurement-sales-unit")', '/measurement-quantity-selector|\sname\s*=\s*["\']id-product-measurement-sales-unit["\']/'],
+    'product-option' => ['the option select (name="product-option[...]")', '/\sname\s*=\s*["\']product-option\[/'],
+    'product-offer' => ['a merchant offer (merchant-product-offer-item, or an offer reference in the seller list)', '/merchant-product-offer-item|\soffer-reference\s*=\s*["\'][^"\']+["\']|\sname\s*=\s*["\']product_offer_reference["\'][^>]*\svalue\s*=\s*["\'][^"\']+["\']/'],
 ];
 
 /** Currency symbols for the PDP price check; the ISO code itself always counts. */
@@ -59,7 +69,9 @@ from .ai-dev/verifier-data.json. Writes .ai-dev/verifier-script.json (verdict, r
 the ids for the verifier), .ai-dev/verifier-script-report.md (`VERDICT <id>: PASS|FAIL|BLOCKED <reason>`)
 and .ai-dev/verifier-script-detail.md (the evidence per id: URL, status, the value found).
 --only        check these ids again; the other verdicts stay with their own time.
---allow-remote  send requests to hosts that are not local (deploy file hosts, product images).
+--allow-remote  send requests to deploy file hosts that are not local. The first tile image of the listing
+              check comes from the host that its img src names (a CDN is normal), with or without this
+              option: a GET of its first 1 KiB, no cookies, no redirect to another host.
 --insecure    accept a self-signed certificate.
 The ids for the verifier: the ids with the owner `verifier`, the ids the script does not know, and the
 script ids with BLOCKED. Hand them to spryker-verifier.
@@ -384,22 +396,44 @@ function vr_listing(array &$ctx, string $store, string $locale): array
 }
 
 /**
- * One GET of an image: status and content type; refused for a host that is not local without --allow-remote.
+ * The first bytes of a tile image, from the host that the img src of the page names (a CDN is normal): a GET
+ * with `Range: bytes=0-<VR_IMAGE_BYTES - 1>`, no cookies, no credentials, a short timeout. A redirect is followed
+ * on the same host only (at most 3); a redirect to another host is not followed (`redirect` names it).
  *
- * @return array{status: int, type: string, error: ?string, refused: bool}
+ * @return array{url: string, status: int, type: string, bytes: int, error: ?string, redirect: ?string}
  */
 function vr_image(array $ctx, string $url): array
 {
-    if (!$ctx['allowRemote'] && !df_is_local_host((string)parse_url($url, PHP_URL_HOST))) {
-        return ['status' => 0, 'type' => '', 'error' => null, 'refused' => true];
-    }
-    $handle = curl_init($url);
-    curl_setopt_array($handle, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => 30,
-        CURLOPT_SSL_VERIFYPEER => !$ctx['insecure'], CURLOPT_SSL_VERIFYHOST => $ctx['insecure'] ? 0 : 2, CURLOPT_USERAGENT => 'boot-and-verify-verifier-run']);
-    $body = curl_exec($handle);
+    $resolve = getenv('AIDEV_HOOK_TEST') === '1' ? array_values(array_filter(explode(',', (string)getenv(VR_RESOLVE_SEAM)))) : [];
+    for ($hop = 0; ; $hop++) {
+        $result = ['url' => $url, 'status' => 0, 'type' => '', 'bytes' => 0, 'error' => null, 'redirect' => null];
+        $parts = parse_url($url);
+        if (!is_array($parts) || !in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true) || isset($parts['user']) || isset($parts['pass'])) {
+            return ['error' => 'not an http or https URL without credentials'] + $result;
+        }
+        $insecure = $ctx['insecure'] && df_is_local_host((string)$parts['host']);
+        $body = '';
+        $handle = curl_init($url);
+        curl_setopt_array($handle, [CURLOPT_FOLLOWLOCATION => false, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 10,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS, CURLOPT_HTTPHEADER => ['Range: bytes=0-' . (VR_IMAGE_BYTES - 1)],
+            CURLOPT_WRITEFUNCTION => static function ($curl, string $chunk) use (&$body): int {
+                $body .= $chunk;
 
-    return ['status' => (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE), 'type' => strtolower((string)curl_getinfo($handle, CURLINFO_CONTENT_TYPE)),
-        'error' => $body === false ? curl_error($handle) : null, 'refused' => false];
+                return strlen($body) > VR_IMAGE_BYTES ? 0 : strlen($chunk);
+            },
+            CURLOPT_SSL_VERIFYPEER => !$insecure, CURLOPT_SSL_VERIFYHOST => $insecure ? 0 : 2, CURLOPT_USERAGENT => 'boot-and-verify-verifier-run'] + ($resolve !== [] ? [CURLOPT_RESOLVE => $resolve] : []));
+        $ok = curl_exec($handle) !== false || (curl_errno($handle) === CURLE_WRITE_ERROR && strlen($body) > VR_IMAGE_BYTES);
+        $result = ['status' => (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE), 'type' => strtolower((string)curl_getinfo($handle, CURLINFO_CONTENT_TYPE)),
+            'bytes' => min(strlen($body), VR_IMAGE_BYTES), 'error' => $ok ? null : curl_error($handle)] + $result;
+        $target = (string)curl_getinfo($handle, CURLINFO_REDIRECT_URL);
+        if ($result['status'] < 300 || $result['status'] >= 400 || $target === '') {
+            return $result;
+        }
+        if (sr_host_of($target) !== sr_host_of($url) || $hop >= 3) {
+            return ['redirect' => $target] + $result;
+        }
+        $url = $target;
+    }
 }
 
 function vr_listing_check(array &$ctx, string $store, string $locale): array
@@ -429,16 +463,20 @@ function vr_listing_check(array &$ctx, string $store, string $locale): array
         return vr_result('FAIL', vr_path($page['url']) . " shows {$tiles} product tile(s), but the first tile has no image", $evidence);
     }
     $image = vr_image($ctx, $src);
-    if ($image['refused']) {
-        $evidence[] = "first tile image {$src}: not requested (not a local host)";
+    $host = sr_host_of($image['url']);
+    $from = $host !== sr_host_of($page['final']) ? " from {$host}" : '';
+    $evidence[] = "first tile image on {$host} (the host of the img src): GET {$image['url']} (Range bytes=0-" . (VR_IMAGE_BYTES - 1) . ', no cookies) → '
+        . ($image['error'] !== null ? 'no answer (' . $image['error'] . ')' : 'HTTP ' . $image['status'] . ', Content-Type ' . ($image['type'] ?: '(none)') . ", {$image['bytes']} byte(s) read");
+    $shows = vr_path($page['url']) . " shows {$tiles} product tile(s); the first tile image";
+    if ($image['redirect'] !== null) {
+        $evidence[] = "redirect to {$image['redirect']}: not followed (another host)";
 
-        return vr_result('BLOCKED', vr_path($page['url']) . " shows {$tiles} product tile(s); the first tile image is on " . sr_host_of($src) . ', not a local host: run again with --allow-remote to load it', $evidence);
+        return vr_result('BLOCKED', "{$shows} on {$host} redirects to " . sr_host_of($image['redirect']) . ', another host: not followed (check in a browser)', $evidence);
     }
-    $evidence[] = "GET {$src} → " . ($image['error'] !== null ? 'no answer (' . $image['error'] . ')' : 'HTTP ' . $image['status'] . ', Content-Type ' . ($image['type'] ?: '(none)'));
 
-    return $image['status'] === 200 && str_starts_with($image['type'], 'image/')
-        ? vr_result('PASS', vr_path($page['url']) . " shows {$tiles} product tile(s); the first tile image loads (200, {$image['type']})", $evidence)
-        : vr_result('FAIL', vr_path($page['url']) . " shows {$tiles} product tile(s); the first tile image answers " . ($image['error'] !== null ? 'nothing' : 'HTTP ' . $image['status'] . ' ' . ($image['type'] ?: 'without a content type')), $evidence);
+    return in_array($image['status'], [200, 206], true) && str_starts_with($image['type'], 'image/') && $image['bytes'] > 0
+        ? vr_result('PASS', "{$shows} loads{$from} ({$image['status']}, {$image['type']})", $evidence)
+        : vr_result('FAIL', "{$shows}{$from} answers " . ($image['error'] !== null ? 'nothing' : 'HTTP ' . $image['status'] . ' ' . ($image['type'] ?: 'without a content type') . ($image['bytes'] === 0 ? ', no bytes' : '')), $evidence);
 }
 
 /** The text of a CMS placeholder: tags and Twig expressions removed, lower case. */
@@ -624,6 +662,42 @@ function vr_product_url(array &$ctx, string $store, string $locale, string $sku,
     return [null, "{$sku} has no url.{$locale} in the import data, and the storefront search finds no product tile (" . vr_page_line($search) . ')'];
 }
 
+/**
+ * The URL of the page of a concrete product when its abstract page shows a variant choice: the page URL with
+ * `attribute[<key>]=<value>` for each variant select, the value from the attribute columns of the concrete row
+ * (the locale value or the plain value, whichever the select offers). Null without a variant choice, or when a
+ * select offers no value of the concrete.
+ */
+function vr_variant_url(array &$ctx, array $page, string $sku, string $locale): ?string
+{
+    [$server] = vr_split_html($page['body']);
+    preg_match_all('/<select\b[^>]*\sname\s*=\s*["\']attribute\[([^\]"\']+)\]["\'][^>]*>(.*?)<\/select>/is', $server, $selects, PREG_SET_ORDER);
+    $row = null;
+    foreach (vr_rows($ctx, '/product-concrete|combined-product|merchant-combined-product/') as $candidate) {
+        $row = $row ?? (trim($candidate['concrete_sku'] ?? '') === $sku ? $candidate : null);
+    }
+    if ($selects === [] || $row === null) {
+        return null;
+    }
+    $values = [];
+    for ($i = 1; isset($row['attribute_key_' . $i]); $i++) {
+        $values[trim($row['attribute_key_' . $i])] = array_filter([trim($row['value_' . $i . '.' . $locale] ?? ''), trim($row['value_' . $i] ?? '')], 'strlen');
+    }
+    $query = [];
+    foreach ($selects as [, $key, $options]) {
+        $key = html_entity_decode($key, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        preg_match_all('/<option\b[^>]*\svalue\s*=\s*["\']([^"\']*)["\']/i', $options, $offered);
+        $offered = array_map(static fn (string $v): string => html_entity_decode($v, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $offered[1]);
+        $value = array_values(array_intersect($values[$key] ?? [], $offered))[0] ?? null;
+        if ($value === null) {
+            return null;
+        }
+        $query[] = rawurlencode('attribute[' . $key . ']') . '=' . rawurlencode($value);
+    }
+
+    return $page['final'] . (str_contains($page['final'], '?') ? '&' : '?') . implode('&', $query);
+}
+
 function vr_type(array &$ctx, string $kind, string $locale): array
 {
     $store = $ctx['storeOf'][$locale] ?? null;
@@ -654,11 +728,18 @@ function vr_type(array &$ctx, string $kind, string $locale): array
             return vr_result('FAIL', "the product set {$sku} has no url.{$locale} in the import data", $evidence);
         }
     } else {
-        [$url, $how] = vr_product_url($ctx, $store, $locale, $sku, !in_array($kind, ['product-option', 'gift-card'], true), $login['file']);
+        $concrete = !in_array($kind, ['product-option', 'gift-card'], true);
+        [$url, $how] = vr_product_url($ctx, $store, $locale, $sku, $concrete, $login['file']);
         if ($url === null) {
             return vr_result('FAIL', $how, $evidence);
         }
         $evidence[] = "page from {$how}";
+        $page = vr_get($ctx, $url, $login['file']);
+        $variant = $concrete && $page['status'] === 200 ? vr_variant_url($ctx, $page, $sku, $locale) : null;
+        if ($variant !== null) {
+            $evidence[] = vr_page_line($page) . ": a variant choice; the page of `{$sku}` is " . vr_path($variant);
+            $url = $variant;
+        }
     }
     $page = vr_get($ctx, $url, $login['file']);
     $evidence[] = vr_page_line($page);
@@ -826,7 +907,8 @@ function vr_translation(array &$ctx, string $locale): array
     if ($store === null) {
         return vr_result('BLOCKED', "{$locale} is not a locale of a store of the setup: write the list again");
     }
-    $sample = va_sample(va_glossary(vr_files($ctx)), $locale);
+    $glossary = va_glossary(vr_files($ctx));
+    $sample = va_sample($glossary, $locale);
     if ($sample === []) {
         return vr_result('BLOCKED', "the import data holds no {$locale} glossary text that differs from en_US: the sample is not known (check in a browser)");
     }
@@ -837,25 +919,83 @@ function vr_translation(array &$ctx, string $locale): array
         preg_match_all('/\s(?:aria-label|title|alt|placeholder|value)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $server, $attributes);
         $texts[$name] = vr_text($server) . ' ' . vr_text(implode(' ', array_merge($attributes[1], $attributes[2])));
     }
+    $english = $glossary['en_US'] ?? [];
     $evidence = $sweep['evidence'];
+    $checked = [];
     $missing = [];
+    $unused = [];
     foreach ($sample as $key => $translation) {
-        $segments = preg_split('/%\w+%?|\{\{.*?\}\}/', vr_marker_text($translation)) ?: [];
-        usort($segments, static fn (string $a, string $b): int => mb_strlen($b) <=> mb_strlen($a));
-        $needle = trim($segments[0] ?? '');
-        $where = array_keys(array_filter($texts, static fn (string $text): bool => $needle !== '' && str_contains($text, $needle)));
-        $evidence[] = sprintf('%s "%s": %s', $key, $needle, $where !== [] ? 'found on ' . implode(', ', $where) : 'not found');
-        if ($where === []) {
+        $needle = vr_needle($translation);
+        $where = vr_pages_with($needle, $texts);
+        $englishNeedle = isset($english[$key]) ? vr_needle($english[$key]) : '';
+        $englishWhere = $where === [] && $englishNeedle !== '' && $englishNeedle !== $needle ? vr_pages_with($englishNeedle, $texts) : [];
+        $evidence[] = sprintf('%s "%s": %s', $key, $needle, $where !== [] ? 'found on ' . implode(', ', $where)
+            : ($englishWhere !== [] ? "not found; the en_US text \"{$englishNeedle}\" is on " . implode(', ', $englishWhere) : 'not found, and the en_US text neither: the pages do not use this key'));
+        if ($where !== []) {
+            $checked[] = $key;
+        } elseif ($englishWhere !== []) {
             $missing[] = $key;
+        } else {
+            $unused[] = $key;
         }
     }
-    if ($missing === []) {
-        return vr_result('PASS', count($sample) . " sample key(s) show their {$locale} text: " . implode(', ', array_keys($sample)), $evidence);
+    $replaced = [];
+    if ($unused !== []) {
+        $candidates = [];
+        foreach ($glossary[$locale] ?? [] as $key => $translation) {
+            $needle = vr_needle((string)$translation);
+            if (!isset($sample[$key]) && mb_strlen($needle) >= VR_MIN_NEEDLE && $needle !== vr_needle((string)($english[$key] ?? ''))) {
+                $candidates[(string)$key] = $needle;
+            }
+        }
+        uksort($candidates, static fn (string $a, string $b): int => [mb_strlen($candidates[$b]), $a] <=> [mb_strlen($candidates[$a]), $b]);
+        foreach ($candidates as $key => $needle) {
+            if (count($replaced) >= count($unused)) {
+                break;
+            }
+            $where = vr_pages_with($needle, $texts);
+            if ($where !== []) {
+                $replaced[] = $key;
+                $evidence[] = sprintf('in place of a key the pages do not use: %s "%s": found on %s', $key, $needle, implode(', ', $where));
+            }
+        }
+    }
+    $left = array_slice($unused, count($replaced));
+    $notChecked = $sweep['missing'] !== [] ? '; pages not checked: ' . implode(', ', array_keys($sweep['missing'])) : '';
+    if ($missing !== []) {
+        return vr_result('FAIL', "the {$locale} text is not on the pages for: " . implode(', ', $missing) . ' (the en_US text is)', $evidence);
+    }
+    $passed = array_merge($checked, $replaced);
+    if ($passed === []) {
+        return vr_result('BLOCKED', "no sample key can be checked: the pages show neither the {$locale} nor the en_US text of " . implode(', ', $unused) . ', and no other key text' . $notChecked, $evidence);
     }
 
-    return $sweep['missing'] !== []
-        ? vr_result('BLOCKED', "not found: " . implode(', ', $missing) . '; pages not checked: ' . implode(', ', array_keys($sweep['missing'])), $evidence)
-        : vr_result('FAIL', "the {$locale} text is not on the pages for: " . implode(', ', $missing), $evidence);
+    return vr_result('PASS', count($passed) . " key(s) show their {$locale} text: " . implode(', ', $checked)
+        . ($replaced !== [] ? '; in place of ' . implode(', ', array_slice($unused, 0, count($replaced))) . ' (not used on the pages): ' . implode(', ', $replaced) : '')
+        . ($left !== [] ? '; not used on the pages, no other key found: ' . implode(', ', $left) : '') . $notChecked, $evidence);
+}
+
+/** The longest part of a glossary text without its placeholders (`%name%`, `{{ x }}`), as vr_text() gives it. */
+function vr_needle(string $translation): string
+{
+    $segments = preg_split('/%\w+%?|\{\{.*?\}\}/', vr_marker_text($translation)) ?: [];
+    usort($segments, static fn (string $a, string $b): int => mb_strlen($b) <=> mb_strlen($a));
+
+    return trim($segments[0] ?? '');
+}
+
+/**
+ * The pages whose text holds the needle as whole words.
+ *
+ * @param array<string, string> $texts page name => text
+ *
+ * @return list<string>
+ */
+function vr_pages_with(string $needle, array $texts): array
+{
+    $pattern = '/(?<![\p{L}\p{N}])' . preg_quote($needle, '/') . '(?![\p{L}\p{N}])/u';
+
+    return $needle === '' ? [] : array_keys(array_filter($texts, static fn (string $text): bool => preg_match($pattern, $text) === 1));
 }
 
 /**
@@ -936,14 +1076,14 @@ function vr_db(array &$ctx, string $id, ?string $store, ?string $locale): array
             : vr_result('FAIL', "store {$store}: " . implode('; ', $problems), $evidence);
     }
     $count = $data['search'][$store][$locale] ?? null;
-    $evidence[] = "product documents of {$store} {$locale}: " . ($count === null ? '(no count)' : (string)$count);
+    $evidence[] = "active product documents of {$store} {$locale}: " . ($count === null ? '(no count)' : (string)$count);
     if (!is_numeric($count)) {
         return vr_errors_or_fail($data, "verifier-data.json has no search count for {$store} {$locale}", $evidence);
     }
 
     return (int)$count > 0
-        ? vr_result('PASS', "the search index of {$store} holds {$count} product document(s) for {$locale}", $evidence)
-        : vr_result('FAIL', "the search index of {$store} holds 0 product documents for {$locale}", $evidence);
+        ? vr_result('PASS', "the search index of {$store} holds {$count} active product document(s) for {$locale}", $evidence)
+        : vr_result('FAIL', "the search index of {$store} holds 0 active product documents for {$locale}", $evidence);
 }
 
 /** BLOCKED with the errors of verifier-data.json when it has some, else FAIL. */

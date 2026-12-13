@@ -356,34 +356,98 @@ function va_rows(string $path): array
 }
 
 /**
- * The first row of each special product type in the import data: kind => [SKU or key, file].
+ * The product of each special product type in the import data: kind => [SKU or key, file]. The first row that
+ * can show the element of the type: a product that the product data of the import holds (product_abstract,
+ * product_concrete, combined product files; not checked without them), a bundle with a bundled quantity above 0,
+ * an option SKU of the catalog, a measurement unit product with 2 or more displayed sales units (else the first
+ * with one), an active, approved offer. A type with rows but no such product is in $skipped with the reason.
  *
  * @param array<string, string> $files path => entity
+ * @param array<string, string> $skipped kind => why the type has no product
  * @return array<string, array{0: string, 1: string}>
  */
-function va_types(array $files, string $root): array
+function va_types(array $files, string $root, array &$skipped = []): array
 {
+    $catalog = ['abstract_sku' => [], 'concrete_sku' => []];
+    $hasCatalog = ['abstract_sku' => false, 'concrete_sku' => false];
+    foreach ($files as $path => $fileEntity) {
+        $level = match (true) {
+            $fileEntity === 'product-abstract' => ['abstract_sku'],
+            $fileEntity === 'product-concrete' => ['concrete_sku'],
+            preg_match('/combined-product/', $fileEntity) === 1 => ['abstract_sku', 'concrete_sku'],
+            default => [],
+        };
+        foreach ($level as $column) {
+            $hasCatalog[$column] = true;
+            foreach (va_rows($path) as $row) {
+                $catalog[$column][trim((string) ($row[$column] ?? ''))] = true;
+            }
+        }
+    }
+    $exists = static fn (string $sku, string $column): bool => !$hasCatalog[$column] || isset($catalog[$column][$sku]);
     $found = [];
+    $skipped = [];
     foreach (VA_TYPES as $kind => [$entity, $column]) {
+        $level = in_array($column, ['abstract_sku', 'abstract_product_skus'], true) ? 'abstract_sku' : 'concrete_sku';
+        $candidates = [];
+        $outside = [];
+        $units = [];
         foreach ($files as $path => $fileEntity) {
             if ($fileEntity !== $entity && !($kind === 'bundle' && $fileEntity === 'product-bundle')) {
                 continue;
             }
+            $file = ltrim(substr($path, strlen($root)), '/');
             foreach (va_rows($path) as $row) {
-                if ($kind === 'bundle' && $fileEntity === 'product-concrete' && trim($row['bundled'] ?? '') === '') {
+                if ($kind === 'bundle' && !va_is_bundle_row($row, $fileEntity)) {
                     continue;
                 }
-                $value = trim((string) ($row[$column] ?? $row['bundle_concrete_sku'] ?? ''));
-                $value = trim(explode(',', $value)[0]);
-                if ($value !== '') {
-                    $found[$kind] = [$value, ltrim(substr($path, strlen($root)), '/')];
-                    continue 3;
+                if ($kind === 'product-offer' && (trim($row['is_active'] ?? '1') === '0' || !in_array(strtolower(trim($row['approval_status'] ?? 'approved')), ['approved', ''], true))) {
+                    continue;
+                }
+                if ($kind === 'measurement-unit' && trim($row['is_displayed'] ?? '1') === '0') {
+                    continue;
+                }
+                $values = $column === 'abstract_product_skus' ? explode(',', (string) ($row[$column] ?? '')) : [(string) ($row[$column] ?? $row['bundle_concrete_sku'] ?? '')];
+                foreach (array_filter(array_map('trim', $values), 'strlen') as $value) {
+                    $isProduct = !in_array($kind, ['configurable-bundle', 'product-set'], true);
+                    if ($isProduct && !$exists($value, $level)) {
+                        $outside[$value] = true;
+                        continue;
+                    }
+                    $candidates[$value] ??= $file;
+                    $units[$value] = ($units[$value] ?? 0) + 1;
                 }
             }
         }
+        if ($candidates === []) {
+            if ($outside !== []) {
+                $skipped[$kind] = 'its rows name only products that are not in the product data of the import: ' . implode(', ', array_slice(array_keys($outside), 0, 5));
+            }
+            continue;
+        }
+        $pick = array_key_first($candidates);
+        if ($kind === 'measurement-unit') {
+            $pick = array_key_first(array_filter($units, static fn (int $count): bool => $count >= 2)) ?? $pick;
+        }
+        $found[$kind] = [(string) $pick, $candidates[$pick]];
     }
 
     return $found;
+}
+
+/** Does a product-concrete or product-bundle row define a bundle with a bundled quantity above 0? */
+function va_is_bundle_row(array $row, string $fileEntity): bool
+{
+    if ($fileEntity === 'product-bundle') {
+        return !isset($row['quantity']) || (float) $row['quantity'] > 0;
+    }
+    foreach (explode(',', (string) ($row['bundled'] ?? '')) as $item) {
+        if (preg_match('/^\s*\S+\s*\/\s*(\d+(?:\.\d+)?)\s*$/', $item, $m) === 1 && (float) $m[1] > 0) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /**
@@ -587,10 +651,11 @@ function va_build(string $root): array|string
         }
     }
     $files = va_import_files($root);
-    $types = va_types($files, $root);
+    $skipped = [];
+    $types = va_types($files, $root, $skipped);
     foreach (VA_TYPES as $kind => [$entity, , $title, $pass]) {
         if (!isset($types[$kind])) {
-            $left[] = "`type.{$kind}`: no {$title} in the import data (entity {$entity})";
+            $left[] = "`type.{$kind}`: no {$title} in the import data (entity {$entity})" . (isset($skipped[$kind]) ? "; {$skipped[$kind]}" : '');
             continue;
         }
         [$sku, $file] = $types[$kind];

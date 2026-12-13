@@ -52,6 +52,28 @@ function run_data(string $scriptFile, array $env, array $args = []): array
     return [proc_close($process), (string)$output];
 }
 
+/**
+ * Runs the script from stdin as in the cli container: `php -- <args> < verifier-data.php`.
+ *
+ * @return array{0: int, 1: string, 2: string} exit code, stdout, stderr
+ */
+function run_stdin(string $cwd, array $env, array $args): array
+{
+    $process = proc_open(
+        array_merge([PHP_BINARY, '--'], $args),
+        [0 => ['file', SCRIPT, 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        $cwd,
+        array_merge(['PATH' => (string)getenv('PATH')], $env)
+    );
+    $stdout = stream_get_contents($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return [proc_close($process), (string)$stdout, (string)$stderr];
+}
+
 /** A SQLite database with the store tables of the dynamic-store schema, or of a schema without the relation tables. */
 function make_database(string $file, bool $relations): void
 {
@@ -80,7 +102,8 @@ $tmp = sys_get_temp_dir() . '/verifier_data_' . getmypid();
 @mkdir($tmp, 0777, true);
 $tmp = (string)realpath($tmp);
 
-// --- the fake search engine: GET <index>/_count?q=type:product_abstract AND locale:<locale> ---
+// --- the fake search engine: GET <index>/_count?q=type:product_abstract AND locale:<locale> AND is-active:true ---
+// Each index also holds 100 inactive product documents per locale: a query without is-active:true counts them.
 $socket = stream_socket_server('tcp://127.0.0.1:0');
 $port = (int)substr((string)strrchr((string)stream_socket_get_name($socket, false), ':'), 1);
 fclose($socket);
@@ -91,7 +114,7 @@ $q = (string)($_GET["q"] ?? "");
 file_put_contents(__DIR__ . "/requests.log", $_SERVER["REQUEST_METHOD"] . " " . $path . " " . $q . "\n", FILE_APPEND);
 header("Content-Type: application/json");
 $counts = ["/de_page/_count" => ["de_DE" => 12, "en_US" => 10], "/at_page/_count" => ["de_DE" => 7, "fr_FR" => 0], "/shop_de_page/_count" => ["de_DE" => 3, "en_US" => 4], "/shop_at_page/_count" => ["de_DE" => 5, "fr_FR" => 6]];
-if ($_SERVER["REQUEST_METHOD"] !== "GET" || !preg_match("/^type:product_abstract AND locale:([a-z]{2}_[A-Z]{2})$/", $q, $m) || !isset($counts[$path][$m[1]])) {
+if ($_SERVER["REQUEST_METHOD"] !== "GET" || !preg_match("/^type:product_abstract AND locale:([a-z]{2}_[A-Z]{2})( AND is-active:true)?$/", $q, $m) || !isset($counts[$path][$m[1]])) {
     http_response_code(404);
     echo json_encode(["error" => ["type" => "index_not_found_exception"], "status" => 404]);
     return true;
@@ -101,7 +124,7 @@ if ($path === "/at_page/_count" && is_file(__DIR__ . "/fail-at")) {
     echo json_encode(["error" => ["type" => "search_phase_execution_exception"], "status" => 500]);
     return true;
 }
-echo json_encode(["count" => $counts[$path][$m[1]], "_shards" => ["total" => 1, "successful" => 1]]);
+echo json_encode(["count" => $counts[$path][$m[1]] + (($m[2] ?? "") === "" ? 100 : 0), "_shards" => ["total" => 1, "successful" => 1]]);
 return true;
 ');
 $server = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, $serverDir . '/router.php'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $serverPipes);
@@ -125,7 +148,7 @@ check('all parts read -> exit 0, errors empty', $code === 0 && ($data['errors'] 
 check('the stores of spy_store, by name', array_keys($data['stores'] ?? []) === ['AT', 'DE']);
 check('locales: the store-locale relation plus the default locale of the store, sorted', ($data['stores']['DE']['locales'] ?? null) === ['de_DE', 'en_US'] && ($data['stores']['AT']['locales'] ?? null) === ['de_DE', 'fr_FR']);
 check('currencies: the store-currency relation plus the default currency of the store, sorted', ($data['stores']['DE']['currencies'] ?? null) === ['CHF', 'EUR'] && ($data['stores']['AT']['currencies'] ?? null) === ['EUR', 'USD']);
-check('search: the product documents per store and locale, from <store>_page/_count', ($data['search'] ?? null) === ['AT' => ['de_DE' => 7, 'fr_FR' => 0], 'DE' => ['de_DE' => 12, 'en_US' => 10]]);
+check('search: the active product documents per store and locale, from <store>_page/_count with is-active:true',($data['search'] ?? null) === ['AT' => ['de_DE' => 7, 'fr_FR' => 0], 'DE' => ['de_DE' => 12, 'en_US' => 10]]);
 check('at: an ISO 8601 UTC time', preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/', (string)($data['at'] ?? '')) === 1);
 $requests = array_filter(explode("\n", (string)@file_get_contents($serverDir . '/requests.log')));
 check('search: GET _count requests only, one per store and locale', count($requests) === 4 && array_filter($requests, static fn (string $r): bool => strpos($r, 'GET /') !== 0 || strpos($r, '/_count ') === false) === []);
@@ -202,6 +225,20 @@ check('.ai-dev without composer.json next to it -> exit 2, nothing written', $co
 check('an unknown argument -> exit 2, nothing written', $code === 2 && !is_file($result));
 [$code, $out] = run_data($copy, $env, ['--help']);
 check('--help -> exit 0, the usage names the run command', $code === 0 && strpos($out, 'docker/sdk cli php .ai-dev/verifier-data.php') !== false && !is_file($result));
+check('--help names --stdout', strpos($out, '--stdout') !== false);
+
+// --- --stdout: the JSON on stdout, no file, no .ai-dev folder needed ---
+[$code, $stdout, $stderr] = run_stdin($tmp, $env, ['--stdout']);
+$data = json_decode($stdout, true) ?: [];
+check('from stdin (php -- --stdout < script) -> exit 0, the JSON alone on stdout', $code === 0 && ($data['search'] ?? null) === ['AT' => ['de_DE' => 7, 'fr_FR' => 0], 'DE' => ['de_DE' => 12, 'en_US' => 10]] && ($data['errors'] ?? null) === []);
+check('--stdout -> the summary on stderr, no result file written', strpos($stderr, '-> stdout') !== false && !is_file($result) && !is_file($tmp . '/verifier-data.json'));
+[$code, $stdout, $stderr] = run_stdin($tmp, ['SPRYKER_SEARCH_PORT' => '1'] + $env, ['--stdout']);
+$data = json_decode($stdout, true) ?: [];
+check('--stdout with a part not read -> exit 1, the errors in the JSON and on stderr', $code === 1 && count($data['errors'] ?? []) === 4 && strpos($stderr, 'ERROR search') !== false);
+[$code, $stdout] = run_stdin($tmp, $env, []);
+check('from stdin without --stdout -> exit 2, nothing written: the default needs the .ai-dev copy', $code === 2 && $stdout === '' && !is_file($tmp . '/verifier-data.json'));
+[$code, $out] = run_data($elsewhere, $env, ['--stdout']);
+check('--stdout from a copy outside .ai-dev -> exit 0, nothing written next to it', $code === 0 && strpos($out, '"stores"') !== false && !is_file($project . '/other/verifier-data.json'));
 
 if (is_resource($server)) {
     proc_terminate($server);

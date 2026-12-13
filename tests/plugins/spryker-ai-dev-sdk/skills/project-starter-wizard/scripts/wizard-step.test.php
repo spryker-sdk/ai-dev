@@ -776,6 +776,34 @@ acs_write($a);
 $more = va_read_ids((string) file_get_contents($a . '/.ai-dev/verifier-acs.md'));
 check('verifier-acs: the ids come from the check, store and locale, not the position (a store added in front keeps the DE ids)', array_diff($ids, $more) === [] && in_array('storefront.AT.de_DE', $more, true) && array_search('storefront.DE.de_DE', $more, true) !== array_search('storefront.DE.de_DE', $ids, true));
 
+// va_types: the product of each type is one that can show the element of the type
+$tp = $tmp . '/acs-types';
+$typeFiles = [
+    'product_abstract.csv' => ['product-abstract', "abstract_sku\nCFG-A\nBUN\nOPT-2\nMU-A\nMU-B\nPU-A\n"],
+    'product_concrete.csv' => ['product-concrete', "abstract_sku,concrete_sku,bundled\nCFG-A,CFG-1,\nBUN,ZERO-1,0\nBUN,BUN-1,X-1/0\nBUN,BUN-2,\"CFG-1/2,PU-1/1\"\nMU-A,MU-1,\nMU-B,MU-2,\nPU-A,PU-1,\n"],
+    'product_configuration.csv' => ['product-configuration', "concrete_sku,configurator_key\nGONE-1,DATE_TIME_CONFIGURATOR\nCFG-1,DATE_TIME_CONFIGURATOR\n"],
+    'product_option.csv' => ['product-option', "abstract_product_skus,group_name_translation_key\n\"GONE,OPT-2\",product.option.group.name.warranty\n"],
+    'product_measurement_sales_unit.csv' => ['product-measurement-sales-unit', "sales_unit_key,concrete_sku,code,is_displayed\nsu-1,MU-1,ITEM,1\nsu-2,MU-2,METR,1\nsu-3,MU-2,ITEM,1\n"],
+    'product_packaging_unit.csv' => ['product-packaging-unit', "concrete_sku,lead_product_sku\nGONE-2,GONE-2\nPU-1,PU-1\n"],
+    'merchant_product_offer.csv' => ['merchant-product-offer', "product_offer_reference,concrete_sku,is_active,approval_status\nO-1,GONE-3,1,approved\nO-2,MU-1,0,approved\nO-3,MU-2,1,denied\nO-4,PU-1,1,approved\n"],
+    'gift_card_abstract_configuration.csv' => ['gift-card-abstract-configuration', "abstract_sku\nGONE-4\n"],
+];
+$typeMap = [];
+foreach ($typeFiles as $name => [$entity, $content]) {
+    acs_files($tp, ['data/import/' . $name => $content]);
+    $typeMap[$tp . '/data/import/' . $name] = $entity;
+}
+$skipped = [];
+$types = va_types($typeMap, $tp, $skipped);
+check('va_types: a bundle is a row with a bundled quantity above 0, not `bundled` 0 or a quantity 0', ($types['bundle'][0] ?? '') === 'BUN-2');
+check('va_types: the configurable and packaging unit product exists in the product data of the import', ($types['configurable'][0] ?? '') === 'CFG-1' && ($types['packaging-unit'][0] ?? '') === 'PU-1');
+check('va_types: the option product is the first SKU of the option rows that the import data holds', ($types['product-option'][0] ?? '') === 'OPT-2');
+check('va_types: the measurement unit product has 2 or more displayed sales units', ($types['measurement-unit'][0] ?? '') === 'MU-2');
+check('va_types: the offer is active, approved and of a product of the import data', ($types['product-offer'][0] ?? '') === 'PU-1');
+check('va_types: a type whose rows name only products outside the import data is left out with that reason', !isset($types['gift-card']) && str_contains($skipped['gift-card'] ?? '', 'GONE-4') && str_contains($skipped['gift-card'] ?? '', 'not in the product data of the import'));
+$typeMap = array_filter($typeMap, static fn (string $entity): bool => !in_array($entity, ['product-abstract', 'product-concrete'], true));
+check('va_types: without product files in the import data the first row counts (nothing to compare)', (va_types($typeMap, $tp)['configurable'][0] ?? '') === 'GONE-1');
+
 $m = project('acs-mp-off');
 setup_edit($m, ["project: { purpose: project, name: acme-shop }\n" => "project: { purpose: project, name: acme-shop }\nservices:\n  applications_disabled: [merchant-portal]   # off\nstores:\n  - { name: DE, locales: [en_US], currencies: [EUR] }\n"]);
 acs_files($m, ['deploy.dev.yml' => "groups:\n    EU:\n        applications:\n            boffice_eu:\n                application: backoffice\n            mportal_eu:\n                application: merchant-portal\n            glue_eu:\n                application: glue\n"]);

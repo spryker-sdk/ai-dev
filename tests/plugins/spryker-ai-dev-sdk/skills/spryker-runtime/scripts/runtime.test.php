@@ -261,8 +261,12 @@ $cookieValue = 'cookie-value-0f9e8d';
 $tokenValue = 'token-value-7a6b5c';
 write_file($tmp . '/server/router.php', '<?php
 $path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);
-$users = ["admin@shop.local" => ' . var_export($adminPassword, true) . ', "sonia@shop.local" => ' . var_export($customerPassword, true) . ', "karl@shop.local" => ' . var_export($fixturePassword, true) . '];
+$users = ["admin@shop.local" => ' . var_export($adminPassword, true) . ', "harald@shop.local" => ' . var_export($adminPassword, true) . ', "sonia@shop.local" => ' . var_export($customerPassword, true) . ', "karl@shop.local" => ' . var_export($fixturePassword, true) . '];
 $form = static fn (string $prefix): string => "<html><body><form method=\"post\" action=\"/login_check\"><input type=\"hidden\" name=\"{$prefix}[_token]\" value=\"csrf-1\"><input type=\"email\" name=\"{$prefix}[username]\"><input type=\"password\" name=\"{$prefix}[password]\"><button type=\"submit\">Login</button></form></body></html>";
+if ($path === "/login" && ($_COOKIE["backoffice-shop"] ?? "") === ' . var_export($cookieValue, true) . ') {
+    header("Location: /customer/overview", true, 302);
+    return true;
+}
 if ($path === "/security-gui/login" || $path === "/login") {
     echo $form($path === "/login" ? "loginForm" : "auth");
     return true;
@@ -294,13 +298,47 @@ if ($path === "/broken_check") {
     echo "Internal error";
     return true;
 }
+$loggedIn = ($_COOKIE["backoffice-shop"] ?? "") === ' . var_export($cookieValue, true) . ';
+if ($path === "/security-merchant-portal-gui/login") {
+    readfile(__DIR__ . "/mp-login.html");
+    return true;
+}
+// The Merchant Portal answers the login POST with HTTP 200 and a JSON redirect action.
+if ($path === "/security-merchant-portal-gui/login_check") {
+    file_put_contents(__DIR__ . "/posts.log", "post\n", FILE_APPEND);
+    $data = $_POST["security-merchant-portal-gui"] ?? [];
+    $ok = ($data["_token"] ?? "") === "csrf-mp-1" && isset($users[$data["username"] ?? ""]) && $users[$data["username"]] === ($data["password"] ?? null);
+    header("Content-Type: application/json");
+    if (($data["username"] ?? "") === "second-factor@shop.local") {
+        echo json_encode(["actions" => [["type" => "notification", "notifications" => []]]]);
+        return true;
+    }
+    if ($ok) {
+        setcookie("backoffice-shop", ' . var_export($cookieValue, true) . ', 0, "/");
+    }
+    echo json_encode(["actions" => [["type" => "redirect", "url" => $ok ? "/dashboard-merchant-portal-gui/dashboard" : "/security-merchant-portal-gui/login", "table_id" => null, "notifications" => []]]]);
+    return true;
+}
+if ($path === "/dashboard-merchant-portal-gui/dashboard") {
+    if (!$loggedIn) {
+        header("Location: /security-merchant-portal-gui/login", true, 302);
+        return true;
+    }
+    echo "<html><head><title>Dashboard - Merchant Portal</title></head><body></body></html>";
+    return true;
+}
 if ($path === "/login_check") {
     file_put_contents(__DIR__ . "/posts.log", "post\n", FILE_APPEND);
     $data = $_POST["auth"] ?? $_POST["loginForm"] ?? [];
     $ok = ($data["_token"] ?? "") === "csrf-1" && isset($users[$data["username"] ?? ""]) && $users[$data["username"]] === ($data["password"] ?? null);
-    if ($ok) {
+    // The Yves success handler redirects to the Referer, else to the route name "home": the redirect
+    // validator refuses that with HTTP 500.
+    if ($ok && isset($_POST["loginForm"]) && !isset($_SERVER["HTTP_REFERER"])) {
+        http_response_code(500);
+        echo "<html><head><title>Whoops! There was an error.</title></head><body>ForbiddenExternalRedirectException - URL home is invalid</body></html>";
+    } elseif ($ok) {
         setcookie("backoffice-shop", ' . var_export($cookieValue, true) . ', 0, "/");
-        header("Location: /dashboard", true, 302);
+        header("Location: " . (isset($_POST["loginForm"]) ? $_SERVER["HTTP_REFERER"] : "/dashboard"), true, 302);
     } else {
         header("Location: " . (isset($_POST["auth"]) ? "/security-gui/login" : "/login"), true, 302);
     }
@@ -347,6 +385,49 @@ if ($path === "/token") {
 http_response_code(404);
 return true;
 ');
+// The Merchant Portal login page as the server renders it (trimmed): web components, no <form> element.
+$mpLoginHtml = <<<'HTML'
+<!DOCTYPE html>
+<html lang="fr">
+<head><title>Login - Merchant Portal</title></head>
+<body>
+<web-mp-root cloak>
+  <web-mp-merchant-layout-centered cloak>
+    <web-mp-login-layout cloak>
+   <span title>Login</span>
+   <web-mp-form
+ method="post"
+ attrs="{&quot;novalidate&quot;:&quot;&quot;}"
+  name="security-merchant-portal-gui"  action="/security-merchant-portal-gui/login_check"  >
+  <web-spy-form-item
+ for="security-merchant-portal-gui_username"  required="required" error="" ><label>Email</label><web-spy-input control type="email" spy-id="security-merchant-portal-gui_username" name="security-merchant-portal-gui[username]" required="false" placeholder="Email Address"  cloak></web-spy-input></web-spy-form-item>
+ <web-spy-form-item
+ for="security-merchant-portal-gui_password"  required="required" error="" ><label>Password</label><web-spy-input-password control spy-id="security-merchant-portal-gui_password" name="security-merchant-portal-gui[password]" required="false" placeholder="Password" autocomplete="off" ></web-spy-input-password></web-spy-form-item>
+  <web-spy-button type="submit" id="security-merchant-portal-gui_login" name="security-merchant-portal-gui[login]" class="login__submit" cloak>Login</web-spy-button>
+  <web-mp-mfa-handler
+ form-selector="form[name=security-merchant-portal-gui]"
+ url="/security-merchant-portal-gui/login_check"
+ ajax-form-selector=""
+ is-login ></web-mp-mfa-handler>
+ <input type="hidden" id="security-merchant-portal-gui__token" name="security-merchant-portal-gui[_token]"  value="csrf-mp-1" /> </web-mp-form>
+    <web-spy-button-link class="login__link" url="/security-merchant-portal-gui/password/reset-request" variant="link">Forgot password?</web-spy-button-link>
+    </web-mp-login-layout>
+  </web-mp-merchant-layout-centered>
+</web-mp-root>
+<script src="/assets/js/runtime.js?v=current"></script>
+</body>
+</html>
+HTML;
+write_file($tmp . '/server/mp-login.html', $mpLoginHtml);
+$mpForm = sr_parse_component_form($mpLoginHtml, 'http://mp.shop.local/security-merchant-portal-gui/login');
+check('login form: the Merchant Portal web components give the action, the field names and the CSRF token', bo_parse_login_form($mpLoginHtml, 'http://mp.shop.local/') === null && $mpForm !== null
+    && $mpForm['action'] === 'http://mp.shop.local/security-merchant-portal-gui/login_check' && $mpForm['userField'] === 'security-merchant-portal-gui[username]'
+    && $mpForm['passwordField'] === 'security-merchant-portal-gui[password]' && $mpForm['csrfField'] === 'security-merchant-portal-gui[_token]'
+    && $mpForm['fields'] === ['security-merchant-portal-gui[username]' => '', 'security-merchant-portal-gui[password]' => '', 'security-merchant-portal-gui[_token]' => 'csrf-mp-1']);
+check('login form: a page without a password component has no component form', sr_parse_component_form('<web-mp-form action="/x"><web-spy-input name="q"></web-spy-input></web-mp-form>', 'http://mp.shop.local/') === null);
+$jsonAnswer = static fn (string $body, int $status = 200): array => ['status' => $status, 'url' => 'http://mp.shop.local/security-merchant-portal-gui/login_check', 'location' => null, 'body' => $body, 'error' => null];
+check('login answer: a JSON redirect action becomes a redirect, relative to the answer URL', sr_json_redirect($jsonAnswer('{"actions":[{"type":"redirect","url":"\/dashboard-merchant-portal-gui\/dashboard"}]}'))['location'] === 'http://mp.shop.local/dashboard-merchant-portal-gui/dashboard');
+check('login answer: HTML, another action or another status stays as it is', sr_json_redirect($jsonAnswer('<html></html>'))['location'] === null && sr_json_redirect($jsonAnswer('{"actions":[{"type":"notification"}]}'))['location'] === null && sr_json_redirect($jsonAnswer('{"actions":[{"type":"redirect","url":"/x"}]}', 500))['location'] === null);
 $server = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, $tmp . '/server/router.php'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $serverPipes);
 write_file($tmp . '/server2/router.php', '<?php
 file_put_contents(__DIR__ . "/requests.log", $_SERVER["REQUEST_METHOD"] . " " . $_SERVER["REQUEST_URI"] . " " . file_get_contents("php://input") . "\n", FILE_APPEND);
@@ -382,6 +463,19 @@ check('login: .ai-dev/runtime is ignored by git', trim((string)@file_get_content
 [$yvesCode, $yvesOut] = runtime($project, ['login', 'yves', 'sonia@shop.local', '--deploy-file', 'deploy.local.yml']);
 $outputs[] = $yvesOut;
 check('login yves: the plain password of customer.csv', $yvesCode === 0 && str_contains($yvesOut, 'password from data/import/common/common/customer.csv:2'));
+check('login yves: the POST sends the login page as the Referer (without it the shop answers HTTP 500)', str_contains($yvesOut, 'logged in (HTTP 200, landed on /customer/overview)'));
+write_file($project . '/deploy.mp.yml', "namespace: local_dev\ngroups:\n    EU:\n        region: EU\n        applications:\n"
+    . "            mportal:\n                application: merchant-portal\n                endpoints:\n                    $local:\n                        region: EU\n                        entry-point: MerchantPortal\n"
+    . "docker:\n    ssl:\n        enabled: false\n");
+[$mpCode, $mpOut] = runtime($project, ['login', 'merchant-portal', 'harald@shop.local', '--deploy-file', 'deploy.mp.yml']);
+$outputs[] = $mpOut;
+check('login merchant-portal: the web component form, the JSON redirect to the dashboard -> exit 0', $mpCode === 0 && str_contains($mpOut, "merchant-portal harald@shop.local at http://$local: logged in (HTTP 200, landed on /dashboard-merchant-portal-gui/dashboard), password from src/Pyz/Zed/User/UserConfig.php:20"));
+[$mpFailCode, $mpFailOut] = runtime($project, ['login', 'merchant-portal', 'harald@shop.local', '--deploy-file', 'deploy.mp.yml'], [SR_PASSWORD_ENV => 'wrong-password-123']);
+$outputs[] = $mpFailOut;
+check('login merchant-portal: a refused login (JSON redirect to the login page) -> exit 1', $mpFailCode === 1 && str_contains($mpFailOut, 'login failed (HTTP 200, landed on /security-merchant-portal-gui/login)'));
+[$mfaCode, $mfaOut] = runtime($project, ['login', 'merchant-portal', 'second-factor@shop.local', '--deploy-file', 'deploy.mp.yml'], [SR_PASSWORD_ENV => $adminPassword]);
+$outputs[] = $mfaOut;
+check('login merchant-portal: an answer without a redirect -> exit 3, not logged in', $mfaCode === 3 && str_contains($mfaOut, 'no login: the login answer has no redirect (HTTP 200 on /security-merchant-portal-gui/login_check)') && !str_contains($mfaOut, 'logged in ('));
 check('login yves: the shop endpoint, not the configurator endpoint before it', str_contains($yvesOut, "sonia@shop.local at http://$local:") && !str_contains($yvesOut, $configurator));
 $localDeploy = df_parse_yaml((string)file_get_contents($project . '/deploy.local.yml'));
 $agentEndpoint = sr_endpoint($localDeploy, 'deploy.local.yml', SR_LOGINS['agent']['application'], null, null);

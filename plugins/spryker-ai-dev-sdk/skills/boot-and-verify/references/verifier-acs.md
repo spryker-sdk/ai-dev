@@ -30,12 +30,14 @@ The id comes from the check and its store, locale or currency, never from the po
 
 A check that does not apply (an application switched off or not in the deploy file, no product of a type, no logo) is in `## Left out` with its reason.
 
+The product of a `type.<kind>.L` AC is the first one that can show the element of the type. It must be in the product data of the import (`product_abstract`, `product_concrete`, combined product files; not checked without them). A bundle needs a bundled quantity above 0 (`<sku>/<quantity>`, not `0`). An option product is the first SKU of the option rows in the catalog. A measurement unit product has 2 or more displayed sales units, else the first with one. An offer is active and approved. When the rows name only products outside the catalog, the type is left out with that reason. The id holds the type and the locale, not the SKU.
+
 ## Run the script ACs, then hand the rest to the verifier
 
 Run these steps from the project root, in this order:
 
 1. Copy the data script into the project: `cp <skill-dir>/scripts/verifier-data.php .ai-dev/verifier-data.php`.
-2. Run it in the container: `script -q /dev/null docker/sdk cli php .ai-dev/verifier-data.php`. It reads the stores and the search counts into `.ai-dev/verifier-data.json` (read-only). Exit 0: all read. Exit 1: written, but a part was not read; the `errors` list names it. Exit 2: usage, not in `.ai-dev` of a project, or a symlinked result file.
+2. Run it in the container: `script -q /dev/null docker/sdk cli php .ai-dev/verifier-data.php`. It reads the stores and the search counts into `.ai-dev/verifier-data.json` (read-only). Exit 0: all read. Exit 1: written, but a part was not read; the `errors` list names it. Exit 2: usage, not in `.ai-dev` of a project, or a symlinked result file. The search counts are the active product documents (`is-active:true`). Without a copy in the project, use `--stdout`: `docker exec -i <namespace>_cli_1 bash -c 'set -a; . ~/env/<region>.env; set +a; php -- --stdout' < <skill-dir>/scripts/verifier-data.php > <file>`.
 3. With mutagen, run `mutagen sync flush --all`, so that the host sees the new file.
 4. Run `php <skill-dir>/scripts/verifier-run.php`. It checks every `script` AC and writes `.ai-dev/verifier-script.json` (the verdicts with their time), `.ai-dev/verifier-script-report.md` (one `VERDICT <id>: …` line per script AC, and the ids for the verifier) and `.ai-dev/verifier-script-detail.md` (the evidence per id). What each id checks and when it is BLOCKED: [verifier-run.md](verifier-run.md).
 5. Send each script FAIL to the fix batch first. After the fix, run `php <skill-dir>/scripts/verifier-run.php --only <id,…>` for those ids. The other verdicts stay with their own time.

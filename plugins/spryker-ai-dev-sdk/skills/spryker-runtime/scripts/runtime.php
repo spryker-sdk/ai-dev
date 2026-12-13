@@ -35,7 +35,7 @@ smoke     One GET without login per application, no redirects (backoffice and me
 Exit codes: 2 is also usage, no deploy file or one the reader cannot parse, a host not local, an .ai-dev symlink or outside path.
   env, accounts  0; 2 env: an application the deploy file does not name; accounts: no seeded account matches.
   login          0 logged in; 1 the application refused the login (a credentials question); 2 no password, a bad --path, a
-                 host outside the deploy file (given, a redirect or a form action); 3 no answer, no login form, HTTP 4xx/5xx.
+                 host outside the deploy file (given, a redirect or a form action); 3 no answer, no login form, HTTP 4xx/5xx, no redirect.
   fetch          0 HTTP 200 (and the --find text); 1 the login page (log in again), another status, no --find text;
                  2 no session file, a path or a host outside the deploy file; 3 no answer.
   smoke          0 all answer 200; 1 another status or no answer; 2 an empty --app, no composer.json, an app the deploy file lacks.
@@ -550,12 +550,16 @@ function sr_login_password(string $root, string $user): array
 
 /**
  * One HTTP request that does not follow redirects; cookies stay in the handle and go to the cookie
- * jar. A POST sends $body with $contentType.
+ * jar. A POST sends $body with $contentType, and $settings['referer'] as the Referer header when it is set.
  *
  * @return array{status: int, url: string, location: ?string, body: string, error: ?string}
  */
 function sr_request(string $url, ?string $body, ?string $contentType, array $settings): array
 {
+    $headers = $contentType !== null ? ['Content-Type: ' . $contentType, 'Accept: application/json'] : [];
+    if (isset($settings['referer'])) {
+        $headers[] = 'Referer: ' . $settings['referer'];
+    }
     static $handles = [];
     $key = (string)($settings['cookieJar'] ?? '');
     if (!isset($handles[$key])) {
@@ -574,7 +578,7 @@ function sr_request(string $url, ?string $body, ?string $contentType, array $set
         CURLOPT_SSL_VERIFYPEER => !$settings['insecure'],
         CURLOPT_SSL_VERIFYHOST => $settings['insecure'] ? 0 : 2,
         CURLOPT_USERAGENT => 'spryker-runtime-login',
-        CURLOPT_HTTPHEADER => $contentType !== null ? ['Content-Type: ' . $contentType, 'Accept: application/json'] : [],
+        CURLOPT_HTTPHEADER => $headers,
     ]);
     if ($body !== null) {
         curl_setopt($handle, CURLOPT_POST, true);
@@ -596,6 +600,78 @@ function sr_request(string $url, ?string $body, ?string $contentType, array $set
         'body' => is_string($response) ? $response : '',
         'error' => $response === false ? curl_error($handle) : null,
     ];
+}
+
+/**
+ * The login form of the Merchant Portal, in the shape of bo_parse_login_form(), or null. The server
+ * renders it as web components with the action and the field names of a form (web-mp-form,
+ * web-spy-input, web-spy-input-password, a hidden input for the CSRF token); there is no <form>
+ * element before the JavaScript runs.
+ *
+ * @return array{action: string, fields: array<string, string>, userField: ?string, passwordField: ?string, csrfField: ?string}|null
+ */
+function sr_parse_component_form(string $html, string $pageUrl): ?array
+{
+    $endsWith = static fn (string $suffix): string => sprintf('substring(local-name(), string-length(local-name()) - %d) = "%s"', strlen($suffix) - 1, $suffix);
+    $xpath = bo_dom($html);
+    $form = $xpath?->query(sprintf('//*[%s][.//*[%s]]', $endsWith('-form'), $endsWith('-input-password')))->item(0);
+    if (!$form instanceof DOMElement) {
+        return null;
+    }
+    $fields = [];
+    $userField = null;
+    $passwordField = null;
+    $csrfField = null;
+    foreach ($xpath->query('.//*[@name]', $form) as $element) {
+        if (!$element instanceof DOMElement) {
+            continue;
+        }
+        $tag = strtolower($element->localName);
+        $name = $element->getAttribute('name');
+        $type = strtolower($element->getAttribute('type') ?: 'text');
+        if (str_ends_with($tag, '-input-password')) {
+            $fields[$name] = '';
+            $passwordField ??= $name;
+        } elseif (str_ends_with($tag, '-input') && in_array($type, ['text', 'email'], true)) {
+            $fields[$name] = $element->getAttribute('value');
+            $userField ??= $name;
+        } elseif ($tag === 'input' && $type === 'hidden') {
+            $fields[$name] = $element->getAttribute('value');
+            if (preg_match('/token|csrf/i', $name)) {
+                $csrfField ??= $name;
+            }
+        }
+    }
+    $action = $form->getAttribute('action');
+
+    return [
+        'action' => $action === '' ? $pageUrl : (bo_resolve_url($action, $pageUrl) ?? $pageUrl),
+        'fields' => $fields,
+        'userField' => $userField,
+        'passwordField' => $passwordField,
+        'csrfField' => $csrfField,
+    ];
+}
+
+/**
+ * The Merchant Portal answers the login POST with HTTP 200 and a JSON redirect action
+ * ({"actions":[{"type":"redirect","url":"/dashboard-merchant-portal-gui/dashboard"}]}), a login page
+ * URL when the login fails. That answer as a redirect for sr_follow(); any other answer unchanged.
+ */
+function sr_json_redirect(array $response): array
+{
+    if ($response['status'] !== 200 || $response['location'] !== null || $response['error'] !== null) {
+        return $response;
+    }
+    foreach ((array)(json_decode($response['body'], true)['actions'] ?? []) as $action) {
+        if (is_array($action) && ($action['type'] ?? null) === 'redirect' && is_string($action['url'] ?? null)) {
+            $target = bo_resolve_url($action['url'], $response['url']);
+
+            return $target === null ? $response : ['location' => $target] + $response;
+        }
+    }
+
+    return $response;
 }
 
 /**
@@ -903,7 +979,9 @@ function sr_login(string $root, array $deploy, string $deployFile, string $app, 
 
             return 2;
         }
-        $form = $loginPage['error'] === null && !$page['tooMany'] ? bo_parse_login_form($loginPage['body'], $loginPage['url']) : null;
+        $form = $loginPage['error'] === null && !$page['tooMany']
+            ? bo_parse_login_form($loginPage['body'], $loginPage['url']) ?? sr_parse_component_form($loginPage['body'], $loginPage['url'])
+            : null;
         if ($form === null || $form['userField'] === null || $form['passwordField'] === null) {
             printf("%s: no login: %s\n", $label, match (true) {
                 $loginPage['error'] !== null => 'the host did not answer (' . $loginPage['error'] . ')',
@@ -922,8 +1000,11 @@ function sr_login(string $root, array $deploy, string $deployFile, string $app, 
         $fields = $form['fields'];
         $fields[$form['userField']] = $user;
         $fields[$form['passwordField']] = $password;
-        // The POST is not redirected: a redirect is followed below as a GET, without the form.
-        $after = sr_follow($deploy, sr_request($form['action'], http_build_query($fields), 'application/x-www-form-urlencoded', $settings), $settings);
+        // The POST is not redirected: a redirect is followed below as a GET, without the form. The
+        // Referer is the login page, as a browser sends it: without it the Yves login answers HTTP 500
+        // (its success handler redirects to the route name "home", which the redirect validator refuses).
+        $answer = sr_request($form['action'], http_build_query($fields), 'application/x-www-form-urlencoded', $settings + ['referer' => $loginPage['url']]);
+        $after = sr_follow($deploy, sr_json_redirect($answer), $settings);
         $final = $after['response'];
         if ($after['refused'] !== null) {
             printf("%s: not logged in: the login answer redirects to %s, a host that %s does not name. The script did not follow it.\n", $label, sr_host_of($after['refused']), $deployFile);
@@ -943,6 +1024,11 @@ function sr_login(string $root, array $deploy, string $deployFile, string $app, 
         }
         if ($final['status'] >= 400) {
             printf("%s: no login: the login page answered HTTP %d (on %s).\n", $label, $final['status'], $landed);
+
+            return 3;
+        }
+        if ($final['url'] === $form['action']) {
+            printf("%s: no login: the login answer has no redirect (HTTP %d on %s): a second factor or another step that this script cannot do.\n", $label, $final['status'], $landed);
 
             return 3;
         }
