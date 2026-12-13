@@ -1204,7 +1204,8 @@ function validate_preflight_invariants(array $entries, string $baseDir, array $l
         $byDir = [];
         foreach ($files as $file) {
             $stem = pathinfo($file, PATHINFO_FILENAME);
-            $tokens = explode('_', str_replace('-', '_', $stem));
+            // `glossary.de_DE` and `glossary-de_DE` name a locale as `glossary_de_DE` does.
+            $tokens = explode('_', str_replace(['-', '.'], '_', $stem));
             $scoped = false;
             foreach ($tokens as $i => $tok) {
                 if (isset($stores[$tok]) || (isset($tokens[$i + 1]) && preg_match('/^[a-z]{2}$/', $tok) === 1 && preg_match('/^[A-Z]{2}$/', $tokens[$i + 1]) === 1)) {
@@ -1536,20 +1537,80 @@ function validate_preflight_apply_baseline(array $result, string $baselinePath, 
     }
     $groups = array_merge(validate_preflight_groups(), ['priceNetWarnings']);
     foreach ($groups as $group) {
-        $known = [];
-        foreach ((array) ($baseline[$group] ?? []) as $finding) {
-            $known[validate_finding_signature($finding, $baseDir)] = true;
-        }
+        $known = (array) ($baseline[$group] ?? []);
         if ($known === []) {
             continue;
         }
-        $result[$group] = array_values(array_filter(
-            (array) ($result[$group] ?? []),
-            static fn (mixed $f): bool => !isset($known[validate_finding_signature($f, $baseDir)]),
-        ));
+        $result[$group] = validate_baseline_filter((array) ($result[$group] ?? []), $known, $baseDir);
     }
 
     return $result;
+}
+
+/**
+ * The findings that no baseline finding matches. A finding matches a baseline finding with the same
+ * signature (validate_finding_signature()), or with the same moved signature
+ * (validate_finding_moved_signature()): the shipped finding of a file that a data step renamed,
+ * moved to another folder or split per locale.
+ *
+ * @param list<mixed> $findings
+ * @param list<mixed> $baselineFindings
+ * @return list<mixed>
+ */
+function validate_baseline_filter(array $findings, array $baselineFindings, string $baseDir): array
+{
+    $known = [];
+    $moved = [];
+    foreach ($baselineFindings as $finding) {
+        $known[validate_finding_signature($finding, $baseDir)] = true;
+        $signature = validate_finding_moved_signature($finding);
+        if ($signature !== null) {
+            $moved[$signature] = true;
+        }
+    }
+
+    return array_values(array_filter($findings, static function (mixed $f) use ($known, $moved, $baseDir): bool {
+        if (isset($known[validate_finding_signature($f, $baseDir)])) {
+            return false;
+        }
+        $signature = validate_finding_moved_signature($f);
+
+        return $signature === null || !isset($moved[$signature]);
+    }));
+}
+
+/**
+ * Identity of a finding without its location: the finding minus its volatile count fields, its
+ * position fields (`row`, `line`) and its folder and manifest fields (`manifest`, `directory`,
+ * `dir`); each file field (`file`, `source`, `path`, `files`) keeps only the file name up to the
+ * first dot (`common/DE/glossary.csv` and `common/XX/glossary.de_DE.csv` → `glossary`).
+ * Null when the finding names no file: such a finding has no location to lose.
+ */
+function validate_finding_moved_signature(mixed $finding): ?string
+{
+    if (!is_array($finding)) {
+        return null;
+    }
+    $stem = static fn (string $path): string => strtolower(explode('.', basename(trim($path)))[0]);
+    $named = false;
+    foreach (['file', 'source', 'path'] as $key) {
+        if (isset($finding[$key]) && is_string($finding[$key])) {
+            $finding[$key] = $stem($finding[$key]);
+            $named = true;
+        }
+    }
+    if (isset($finding['files'])) {
+        $files = is_array($finding['files']) ? $finding['files'] : explode(' + ', (string) $finding['files']);
+        $finding['files'] = array_map(static fn (mixed $f): string => $stem((string) $f), $files);
+        $named = true;
+    }
+    if (!$named) {
+        return null;
+    }
+    unset($finding['rows'], $finding['missing'], $finding['blanks'], $finding['row'], $finding['line'], $finding['manifest'], $finding['directory'], $finding['dir']);
+    ksort($finding);
+
+    return (string) json_encode($finding);
 }
 
 /**
@@ -2592,15 +2653,94 @@ function validate_gate_warning_checks(): array
     return ['store-coverage' => true, 'locale-coverage' => true, 'attribute-glossary' => true, 'bundle-stock' => true, 'tree-scope' => true];
 }
 
+/** The values `gate --scope` accepts. */
+function validate_gate_scopes(): array
+{
+    return ['define-stores'];
+}
+
+/** The store-definition sources define-stores writes (basenames). */
+function validate_store_definition_files(): array
+{
+    return ['store.csv', 'locale_store.csv', 'currency_store.csv', 'country_store.csv', 'default_locale_store.csv', 'store_context.csv'];
+}
+
+/**
+ * True when `gate --scope define-stores` defers the finding to project-data: data rows that a store,
+ * locale or currency change leaves behind and that only project-data removes or adds.
+ * Deferred: a preflight finding of group foreignLocaleColumns or foreignLocaleRows; a preflight
+ * finding of group undeclaredStore whose file is not in a directory named after a store it names
+ * (such a directory is the store directory define-stores deletes); every threshold-glossary finding
+ * (the fix is a glossary row). A finding in a store-definition source is never deferred.
+ *
+ * @param array<string,mixed> $finding
+ */
+function validate_gate_defers(string $check, array $finding): bool
+{
+    $file = (string) ($finding['file'] ?? '');
+    if (in_array(strtolower(basename($file)), validate_store_definition_files(), true)) {
+        return false;
+    }
+    if ($check === 'threshold-glossary') {
+        return true;
+    }
+    if ($check !== 'preflight') {
+        return false;
+    }
+    $group = (string) ($finding['group'] ?? '');
+    if ($group === 'foreignLocaleColumns' || $group === 'foreignLocaleRows') {
+        return true;
+    }
+
+    return $group === 'undeclaredStore' && array_intersect(array_map('strval', (array) ($finding['values'] ?? [])), explode('/', dirname($file))) === [];
+}
+
+/**
+ * Moves the findings that validate_gate_defers() names out of each check's `findings` into its
+ * `deferredFindings` (capped at $cap), so they do not gate.
+ *
+ * @param array<string,array<string,mixed>> $checks
+ * @return array{to: string, count: int, groups: array<string,int>}
+ */
+function validate_gate_defer(array &$checks, int $cap): array
+{
+    $count = 0;
+    $groups = [];
+    foreach ($checks as $name => &$check) {
+        $kept = [];
+        $deferred = [];
+        foreach ($check['findings'] as $finding) {
+            if (is_array($finding) && validate_gate_defers($name, $finding)) {
+                $deferred[] = $finding;
+                $label = $name === 'preflight' ? 'preflight/' . ($finding['group'] ?? '') : $name;
+                $groups[$label] = ($groups[$label] ?? 0) + 1;
+            } else {
+                $kept[] = $finding;
+            }
+        }
+        if ($deferred !== []) {
+            $check['findings'] = $kept;
+            $check['deferredCount'] = count($deferred);
+            $check['deferredFindings'] = array_slice($deferred, 0, $cap);
+            $count += count($deferred);
+        }
+    }
+    unset($check);
+    ksort($groups);
+
+    return ['to' => 'project-data', 'count' => $count, 'groups' => $groups];
+}
+
 /**
  * gate — one command, one verdict over the active manifests.
  *
  * @param list<string> $manifests
  * @param list<string> $locales empty → discovered from the locale-store sources
  * @param list<string> $roots   empty → `<base>/data/import`
+ * @param string|null $scope    `define-stores`: the findings validate_gate_defers() names do not gate (validate_gate_defer())
  * @return array<string,mixed>
  */
-function validate_gate(array $manifests, string $baseDir, array $locales, ?string $baselinePath, array $roots, bool $strict): array
+function validate_gate(array $manifests, string $baseDir, array $locales, ?string $baselinePath, array $roots, bool $strict, ?string $scope = null): array
 {
     if ($manifests === []) {
         $manifests = validate_discover_manifests($baseDir);
@@ -2746,20 +2886,18 @@ function validate_gate(array $manifests, string $baseDir, array $locales, ?strin
 
     if ($gateBaseline !== null) {
         foreach ($checks as $name => &$check) {
-            $known = [];
-            foreach ((array) ($gateBaseline['checks'][$name]['findings'] ?? []) as $f) {
-                $known[validate_finding_signature($f, $baseDir)] = true;
-            }
+            $known = (array) ($gateBaseline['checks'][$name]['findings'] ?? []);
             if ($known === []) {
                 continue;
             }
             $before = count($check['findings']);
-            $check['findings'] = array_values(array_filter($check['findings'], static fn (mixed $f): bool => !isset($known[validate_finding_signature($f, $baseDir)])));
+            $check['findings'] = validate_baseline_filter($check['findings'], $known, $baseDir);
             $check['baselined'] = $before - count($check['findings']);
         }
         unset($check);
     }
 
+    $deferred = $scope === 'define-stores' ? validate_gate_defer($checks, $cap) : null;
     $gating = 0;
     $warnings = 0;
     $summary = [];
@@ -2798,10 +2936,18 @@ function validate_gate(array $manifests, string $baseDir, array $locales, ?strin
     if ($errors !== []) {
         $gating += count($errors);
     }
+    if ($deferred !== null && $deferred['count'] > 0) {
+        $summary[] = "deferred to project-data: {$deferred['count']} finding(s) — "
+            . implode(', ', array_map(static fn (string $g, int $n): string => "{$g} {$n}", array_keys($deferred['groups']), $deferred['groups']))
+            . ' (data rows of a removed store or locale, threshold glossary rows; they gate without --scope)';
+    }
 
     return [
-        'status' => $gating > 0 ? 'error' : ($warnings > 0 ? 'warning' : 'ok'),
+        'status' => $gating > 0 ? 'error' : ($warnings > 0 || ($deferred['count'] ?? 0) > 0 ? 'warning' : 'ok'),
         'check' => 'gate',
+        'scope' => $scope,
+        'deferredCount' => $deferred['count'] ?? 0,
+        'deferred' => $deferred['groups'] ?? [],
         'baselineSafe' => $errors === [],
         'gatingCount' => $gating,
         'warningCount' => $warnings,
@@ -4297,8 +4443,12 @@ function validate_cli(array $argv): int
                 if ($save !== null && $baseline !== null && realpath($save) !== false && realpath($save) === realpath($baseline)) {
                     $baseline = null;
                 }
+                $scope = isset($opts['scope']) ? (string) $opts['scope'] : null;
+                if ($scope !== null && !in_array($scope, validate_gate_scopes(), true)) {
+                    return validate_report(2, 'gate', [], ["gate --scope: unknown scope '{$scope}' (known: " . implode(', ', validate_gate_scopes()) . ')']);
+                }
 
-                return validate_report_gate(validate_gate($manifests, $base, validate_locale_opt($opts), $baseline, $roots, isset($opts['strict'])), $save);
+                return validate_report_gate(validate_gate($manifests, $base, validate_locale_opt($opts), $baseline, $roots, isset($opts['strict']), $scope), $save);
 
             case 'inventory':
                 $file = $opts['_pos'][0] ?? '';
@@ -4704,7 +4854,7 @@ function validate_usage_lines(): array
                     'bundle-stock [<yml>...]  — every concrete a bundle slot offers must have stock (GATE, warning)',
                     'tree-scope [<yml>...]  — every project source under ONE top-level directory below data/import/ (GATE, warning)',
                     'demo-needs [<demo-prep.md>] [<yml>...] [--base dir]  — does the data support the demo: each named product exists and has a variant in stock, categories and blocks exist and are active, a named facet has more than one value among that beat\'s own products, the persona exists, and quoted wording is present verbatim in content rows or shipment/payment method names; a value that is not a SKU/key (prose) is listed under `skipped`, never a finding (not in gate: it needs a demo needs list)',
-                    'gate [<import-config.yml> ...] [--locales a,b] [--base dir] [--baseline <gate-or-preflight.json>] [--root dir]... [--strict] [--save <path>] [--quiet]  — one verdict over paths+preflight+manifest-refs+threshold-glossary+duplicate-keys+cms-block-store (gating), orphan-files (gating only with --strict) and sku-coverage+store-coverage+locale-coverage+attribute-glossary+bundle-stock+tree-scope (warnings); --save writes the report AFTER the run (the only safe way to capture a baseline — never `>`); auto-discovers the booted regions\' data/import/local/full_*.yml + the install recipe\'s --config manifests, the project locales, and .ai-dev/gate-baseline.json (else preflight-baseline.json)',
+                    'gate [<import-config.yml> ...] [--locales a,b] [--base dir] [--baseline <gate-or-preflight.json>] [--root dir]... [--strict] [--scope define-stores] [--save <path>] [--quiet]  — one verdict over paths+preflight+manifest-refs+threshold-glossary+duplicate-keys+cms-block-store (gating), orphan-files (gating only with --strict) and sku-coverage+store-coverage+locale-coverage+attribute-glossary+bundle-stock+tree-scope (warnings); --scope define-stores defers the data rows of a removed store or locale and the threshold-glossary findings to project-data (counted, not gating); --save writes the report AFTER the run (the only safe way to capture a baseline — never `>`); auto-discovers the booted regions\' data/import/local/full_*.yml + the install recipe\'s --config manifests, the project locales, and .ai-dev/gate-baseline.json (else preflight-baseline.json)',
                     'translation-targets --locale <l> [<yml>|<dir>|<csv>...]  — each column of the files: display text to translate, key to leave alone, or unknown (listed as findings) (not in gate)',
                     'locale-paths --locale <l> [--referents] [--store S] [<yml>|<dir>|<csv>...]  — url.<l>/click_url.<l> cells and glossary path values start with /<lang>/ (gating); --referents: the locale is in locale_store and each page.* path has a cms_page url.<l> (warning)',
                     'translation-done --locale <l> [--from en_US] [--preserve <file>] [<yml>|<dir>|<csv>...]  — glossary, navigation_node, content_banner and cms_page carry the locale\'s label and URL columns, non-empty and not identical to the source (gating, not in gate)',
@@ -4781,7 +4931,7 @@ function validate_parse_opts(array $args): array
 {
     $repeatable = ['column' => true, 'string' => true, 'ref-column' => true, 'keep-from' => true, 'exclude' => true, 'exclude-column' => true, 'root' => true];
     $flags = ['quiet' => true, 'composite' => true, 'emit-map' => true, 'strict' => true, 'plain' => true, 'demodata-loaded' => true, 'referents' => true, 'all' => true]; // valueless boolean flags
-    $scalars = array_fill_keys(['base', 'baseline', 'classify', 'from', 'in', 'keep-in', 'limit', 'list-suffix', 'locale', 'locales', 'manifest', 'map', 'needs', 'out', 'pattern', 'preserve', 'ref', 'ref-file', 'save', 'skills', 'split', 'store', 'stores', 'to'], true);
+    $scalars = array_fill_keys(['base', 'baseline', 'classify', 'from', 'in', 'keep-in', 'limit', 'list-suffix', 'locale', 'locales', 'manifest', 'map', 'needs', 'out', 'pattern', 'preserve', 'ref', 'ref-file', 'save', 'scope', 'skills', 'split', 'store', 'stores', 'to'], true);
     $opts = ['_pos' => [], '_unknown' => []];
     for ($i = 0; $i < count($args); $i++) {
         $arg = $args[$i];
@@ -4976,7 +5126,7 @@ function validate_help_texts(): array
     return [
         'gate' => <<<'TXT'
 `gate [<import-config.yml> …] [--locales a,b] [--base dir] [--baseline <gate-or-preflight.json>] [--root
-dir]… [--strict] [--save <path>] [--quiet]` — the close-out command: one call, one verdict. Runs `paths` +
+dir]… [--strict] [--scope define-stores] [--save <path>] [--quiet]` — the close-out command: one call, one verdict. Runs `paths` +
 `preflight` + `manifest-refs` + `threshold-glossary` + `duplicate-keys` + `cms-block-store` (gating),
 `orphan-files` (gates only with `--strict`), and six warning-only checks over the active manifests and returns
 `{status, gatingCount, warningCount, summary[], checks{…}}`; exit `0` clean, `2` any gating finding, `1`
@@ -4994,8 +5144,12 @@ close-out and for `done`. A saved gate report is the baseline of choice — capt
 with `gate --save .ai-dev/gate-baseline.json`, and only new findings gate across every gating check (the
 shipped demoshop is not clean on `manifest-refs`/`threshold-glossary` either, which a preflight-only baseline
 cannot suppress). Run this gate yourself before any `docker/sdk reset|clean-data|up|console data:import` and
-stop on a gating finding. With a baseline on file, only gating findings the baseline does not hold count; with
-no baseline, any gating finding stops the rebuild verbs, and `data:import` proceeds (capture the baseline on
+stop on a gating finding. With a baseline on file, only gating findings the baseline does not hold count. The
+baseline follows a moved file: a finding also matches a baseline finding with the same content after the
+folder, the row or line number, the manifest and the file name after its first dot are removed. A renamed
+store folder (`common/DE` → `common/XX`) and a glossary split per locale (`glossary.csv` →
+`glossary.<locale>.csv`) keep their shipped findings out of the verdict; a new value in the moved file still
+gates. Do not edit or classify the baseline by hand. With no baseline, any gating finding stops the rebuild verbs, and `data:import` proceeds (capture the baseline on
 the untouched clone). For the rebuild verbs (`reset`/`clean-data`/`up`), trusted rebuilds (a demo clone, first
 setup, or a recorded `standing_approval: { scope: rebuilds }`) run after a one-line announcement, a project
 with real data gets one question, and before the third and every later rebuild the decision log gets `rebuild
@@ -5003,6 +5157,15 @@ with real data gets one question, and before the third and every later rebuild t
 question: it is rung 1 of the ladder and stays cheap. Vendor-owned sources (`vendor/`) are exempt from the
 project-data groups and checked for store references only; a vendor source absent on an un-booted clone (no
 `vendor/` yet) is not a finding.
+
+`--scope define-stores` (the close-out of define-stores, before project-data ran): these findings do not gate
+and are counted as deferred to project-data — `preflight` `foreignLocaleColumns` and `foreignLocaleRows`,
+`preflight` `undeclaredStore` in a file outside the directory of the store it names, and every
+`threshold-glossary` finding. A finding in a store-definition source (`store.csv`, `locale_store.csv`,
+`currency_store.csv`, `country_store.csv`, `default_locale_store.csv`, `store_context.csv`) and an
+`undeclaredStore` finding inside the directory of its store (the directory to delete) still gate. The report
+adds `deferredCount`, `deferred` (count per group) and, per check, `deferredFindings`; deferred findings make
+the status `warning` (exit `1`). `gate` without `--scope` gates them all.
 
 Example / flag note: `--baseline` takes a saved gate (or preflight) report — capture it with `--save`, never
 a redirect — `validate gate --save .ai-dev/gate-baseline.json` on the untouched clone (the tool writes after
@@ -5024,7 +5187,8 @@ reported under non-gating `priceNetWarnings`/`warningCount`), and base-before-re
 (`currency` before `currency-store`, `store` before every `*-store`, and every store-definition entry —
 checked on its last occurrence — before the first product/category entity; a 3rd store's `locale-store`
 appended after the catalog = a silently empty store). Also flags any manifest `source:` that doesn't exist.
-`--baseline <previous-preflight.json>` suppresses findings already present in that report — capture a
+`--baseline <previous-preflight.json>` suppresses findings already present in that report, also in a moved or
+split file (the match of `gate`) — capture a
 baseline on the untouched clone first, then only new findings gate (the shipped demoshop carries pre-existing
 quirks that are not yours to fix). It also runs generate-mode required-shape checks (`shapeWarnings`):
 `product-abstract` source has a `color_code` column (else 0 rows import silently), `visibility ∈

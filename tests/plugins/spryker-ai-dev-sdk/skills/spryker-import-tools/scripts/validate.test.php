@@ -1722,5 +1722,115 @@ foreach ($cqIt as $entry) {
 }
 @rmdir($cq);
 
+// --- gate baseline follows a moved file: a renamed store folder and a glossary split per locale ---
+$mv = sys_get_temp_dir() . '/validate_mv_' . getmypid();
+@mkdir($mv . '/data/import/common/DE', 0777, true);
+@mkdir($mv . '/data/import/common/common', 0777, true);
+@mkdir($mv . '/data/import/local', 0777, true);
+$mvYml = $mv . '/data/import/local/full_EU.yml';
+$mvManifest = static function (string $store, array $glossaries) use ($mvYml): void {
+    $body = "version: 0\nactions:\n  - data_entity: product-abstract\n    source: data/import/common/{$store}/product_abstract.csv\n";
+    foreach ($glossaries as $g) {
+        $body .= "  - data_entity: glossary\n    source: data/import/common/common/{$g}\n";
+    }
+    file_put_contents($mvYml, $body);
+};
+// product_abstract.csv has no color_code column: a shipped preflight finding (shapeWarnings color_code) in the moved file.
+file_put_contents($mv . '/data/import/common/DE/product_abstract.csv', "abstract_sku,name.en_US\nA1,One\nA1,Uno\nA2,Two\n");
+file_put_contents($mv . '/data/import/common/common/glossary.csv', "key,translation,locale\ncart.title,Cart,en_US\ncart.title,Warenkorb,de_DE\ncart.title,Korb,de_DE\nnav.home,Home,en_US\nnav.home,Start,de_DE\n");
+$mvManifest('DE', ['glossary.csv']);
+$mvRoots = [$mv . '/data/import'];
+$mvShipped = validate_gate([$mvYml], $mv, ['en_US', 'de_DE'], null, $mvRoots, false);
+@mkdir($mv . '/.ai-dev', 0777, true);
+file_put_contents($mv . '/.ai-dev/gate-baseline.json', (string) json_encode($mvShipped));
+check('baseline move: the shipped fixture has two duplicate-keys findings (DE product_abstract A1, glossary cart.title|de_DE)', ($mvShipped['checks']['duplicate-keys']['findingCount'] ?? 0) === 2);
+// The data step: rename common/DE to common/XX, split glossary.csv into one file per locale and delete the original.
+rename($mv . '/data/import/common/DE', $mv . '/data/import/common/XX');
+file_put_contents($mv . '/data/import/common/common/glossary.en_US.csv', "key,translation,locale\ncart.title,Cart,en_US\nnav.home,Home,en_US\n");
+file_put_contents($mv . '/data/import/common/common/glossary.de_DE.csv', "key,translation,locale\ncart.title,Warenkorb,de_DE\ncart.title,Korb,de_DE\nnav.home,Start,de_DE\n");
+unlink($mv . '/data/import/common/common/glossary.csv');
+$mvManifest('XX', ['glossary.en_US.csv', 'glossary.de_DE.csv']);
+$mvMoved = validate_gate([$mvYml], $mv, ['en_US', 'de_DE'], $mv . '/.ai-dev/gate-baseline.json', $mvRoots, false);
+$mvShippedGroups = static fn (array $gate): array => array_values(array_map(static fn ($f) => $f['group'], $gate['checks']['preflight']['findings']));
+check('preflight duplicateEntitySources: glossary.<locale>.csv files in one folder are locale-scoped, not a finding', array_filter($mvMoved['checks']['preflight']['findings'], static fn ($f) => $f['group'] === 'duplicateEntitySources') === []);
+check('baseline move: shipped findings in the renamed folder and in the split glossary do not gate', ($mvMoved['checks']['duplicate-keys']['findingCount'] ?? -1) === 0
+    && ($mvMoved['checks']['duplicate-keys']['baselined'] ?? 0) === 2 && $mvShippedGroups($mvMoved) === [] && ($mvMoved['checks']['preflight']['baselined'] ?? 0) === 2);
+$mvCli = json_decode((string) shell_exec("{$php} {$lib} gate " . escapeshellarg($mvYml) . ' --base ' . escapeshellarg($mv) . ' --locales en_US,de_DE --root ' . escapeshellarg($mv . '/data/import') . ' 2>/dev/null'), true);
+check('CLI gate: the auto-discovered baseline follows the moved files', ($mvCli['checks']['duplicate-keys']['findingCount'] ?? -1) === 0
+    && ($mvCli['checks']['duplicate-keys']['baselined'] ?? 0) === 2 && $mvShippedGroups($mvCli) === []);
+// New findings in the moved files still gate.
+file_put_contents($mv . '/data/import/common/XX/product_abstract.csv', "abstract_sku,name.en_US\nA1,One\nA1,Uno\nA2,Two\nA2,Dos\n");
+file_put_contents($mv . '/data/import/common/common/glossary.de_DE.csv', "key,translation,locale\ncart.title,Warenkorb,de_DE\ncart.title,Korb,de_DE\nnav.home,Start,de_DE\nnav.home,Heim,de_DE\n");
+$mvNew = validate_gate([$mvYml], $mv, ['en_US', 'de_DE'], $mv . '/.ai-dev/gate-baseline.json', $mvRoots, false);
+$mvNewValues = array_map(static fn ($f) => basename($f['file']) . ':' . $f['value'], $mvNew['checks']['duplicate-keys']['findings']);
+sort($mvNewValues);
+check('baseline move: a new finding in the renamed folder and in the split glossary still gates', $mvNew['status'] === 'error'
+    && $mvNewValues === ['glossary.de_DE.csv:nav.home|de_DE', 'product_abstract.csv:A2'] && ($mvNew['checks']['duplicate-keys']['baselined'] ?? 0) === 2);
+check('baseline move: the moved signature drops folder and row, keeps the file stem and the content', validate_finding_moved_signature(['file' => '/p/data/import/common/DE/glossary.csv', 'row' => 3, 'value' => 'k'])
+    === validate_finding_moved_signature(['file' => 'data/import/common/XX/glossary.de_DE.csv', 'row' => 9, 'value' => 'k'])
+    && validate_finding_moved_signature(['file' => 'a/glossary.csv', 'value' => 'k']) !== validate_finding_moved_signature(['file' => 'a/glossary.csv', 'value' => 'other'])
+    && validate_finding_moved_signature(['file' => 'a/glossary.csv', 'value' => 'k']) !== validate_finding_moved_signature(['file' => 'a/cms_block.csv', 'value' => 'k'])
+    && validate_finding_moved_signature(['entity' => 'x']) === null);
+file_put_contents($mv . '/pf-baseline.json', (string) json_encode(['headerOnlySources' => [['file' => 'data/import/common/DE/product_price.csv', 'entity' => 'product-price']]]));
+check('preflight --baseline: a header-only source in a renamed folder is suppressed; another entity is not', validate_preflight_apply_baseline(['headerOnlySources' => [
+    ['file' => $mv . '/data/import/common/XX/product_price.csv', 'entity' => 'product-price'],
+    ['file' => $mv . '/data/import/common/XX/product_stock.csv', 'entity' => 'product-stock'],
+]], $mv . '/pf-baseline.json', $mv)['headerOnlySources'] === [['file' => $mv . '/data/import/common/XX/product_stock.csv', 'entity' => 'product-stock']]);
+$mvIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($mv, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+foreach ($mvIt as $entry) {
+    $entry->isDir() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
+}
+@rmdir($mv);
+
+// --- gate --scope define-stores: the data rows of a removed store or locale and the threshold glossary are deferred ---
+check('scope: foreignLocaleColumns and foreignLocaleRows in a data file are deferred', validate_gate_defers('preflight', ['group' => 'foreignLocaleColumns', 'file' => './data/import/common/common/category.csv'])
+    && validate_gate_defers('preflight', ['group' => 'foreignLocaleRows', 'file' => './data/import/common/common/glossary.csv']));
+check('scope: undeclaredStore outside the directory of its store is deferred; inside it, it gates', validate_gate_defers('preflight', ['group' => 'undeclaredStore', 'file' => './data/import/common/common/comment.csv', 'values' => ['AT']])
+    && !validate_gate_defers('preflight', ['group' => 'undeclaredStore', 'file' => './data/import/common/AT/product_price.csv', 'values' => ['AT']]));
+check('scope: a finding in a store-definition source gates', !validate_gate_defers('preflight', ['group' => 'undeclaredStore', 'file' => './data/import/common/DE/locale_store.csv', 'values' => ['AT']])
+    && !validate_gate_defers('preflight', ['group' => 'foreignLocaleRows', 'file' => './data/import/common/DE/store.csv']));
+check('scope: every threshold-glossary finding is deferred; another check or group gates', validate_gate_defers('threshold-glossary', ['file' => './data/import/common/DE/sales_order_threshold.csv', 'locale' => 'en_GB'])
+    && !validate_gate_defers('preflight', ['group' => 'storeDirMismatch', 'file' => './data/import/common/DE/shipment_price.csv'])
+    && !validate_gate_defers('paths', ['manifest' => 'x.yml', 'source' => 'data/import/common/AT/x.csv'])
+    && !validate_gate_defers('cms-block-store', ['file' => './data/import/common/common/cms_block.csv']));
+$sc = sys_get_temp_dir() . '/validate_scope_' . getmypid();
+foreach ([
+    'data/import/local/full_EU.yml' => "version: 0\nactions:\n"
+        . "  - data_entity: store\n    source: data/import/common/EU/store.csv\n"
+        . "  - data_entity: locale-store\n    source: data/import/common/DE/locale_store.csv\n"
+        . "  - data_entity: sales-order-threshold\n    source: data/import/common/DE/sales_order_threshold.csv\n"
+        . "  - data_entity: glossary\n    source: data/import/common/common/glossary_en_US.csv\n"
+        . "  - data_entity: glossary\n    source: data/import/common/common/glossary_de_DE.csv\n"
+        . "  - data_entity: category\n    source: data/import/common/common/category.csv\n"
+        . "  - data_entity: comment\n    source: data/import/common/common/comment.csv\n",
+    'data/import/common/EU/store.csv' => "name\nDE\n",
+    'data/import/common/DE/locale_store.csv' => "locale_name,store_name\nen_US,DE\nen_GB,DE\n",
+    'data/import/common/DE/sales_order_threshold.csv' => "store,currency,threshold_type_key,threshold,threshold_fee,message_glossary_key\nDE,EUR,hard-minimum-threshold,1000,,\n",
+    'data/import/common/common/glossary_en_US.csv' => "key,translation,locale\nsales-order-threshold.hard-minimum-threshold.de.eur.message,Minimum,en_US\n",
+    'data/import/common/common/glossary_de_DE.csv' => "key,translation,locale\nsales-order-threshold.hard-minimum-threshold.de.eur.message,Mindest,de_DE\n",
+    'data/import/common/common/category.csv' => "category_key,parent_category_key,name.en_US,name.de_DE\nroot,,Root,Wurzel\n",
+    'data/import/common/common/comment.csv' => "comment_key,store,message\nc1,DE,Hello\nc2,AT,Servus\n",
+] as $rel => $content) {
+    @mkdir(dirname($sc . '/' . $rel), 0777, true);
+    file_put_contents($sc . '/' . $rel, $content);
+}
+$plainGate = validate_gate([], $sc, [], null, [], true);
+check('gate without --scope after a locale change: the de_DE and AT rows and the threshold glossary gate (4), nothing deferred', $plainGate['gatingCount'] === 4 && $plainGate['deferredCount'] === 0 && $plainGate['scope'] === null);
+$scoped = validate_gate([], $sc, [], null, [], false, 'define-stores');
+check('gate --scope define-stores: 0 gating, 4 deferred by group, status warning', $scoped['gatingCount'] === 0 && $scoped['deferredCount'] === 4 && $scoped['status'] === 'warning'
+    && $scoped['deferred'] === ['preflight/foreignLocaleColumns' => 1, 'preflight/foreignLocaleRows' => 1, 'preflight/undeclaredStore' => 1, 'threshold-glossary' => 1]);
+check('gate --scope define-stores: deferred findings move to deferredFindings, with a summary line', $scoped['checks']['preflight']['findingCount'] === 0 && $scoped['checks']['preflight']['deferredCount'] === 3
+    && count($scoped['checks']['threshold-glossary']['deferredFindings']) === 1 && str_contains(implode("\n", $scoped['summary']), 'deferred to project-data: 4 finding(s)'));
+file_put_contents($sc . '/data/import/common/DE/locale_store.csv', "locale_name,store_name\nen_US,DE\nen_GB,DE\nen_GB,AT\n");
+$ownedGate = validate_gate([], $sc, [], null, [], false, 'define-stores');
+check('gate --scope define-stores: a removed store in a store-definition source still gates', $ownedGate['status'] === 'error' && in_array('undeclaredStore', array_column($ownedGate['checks']['preflight']['findings'], 'group'), true));
+exec(PHP_BINARY . ' ' . escapeshellarg(SCRIPT_DIR . '/validate.php') . ' gate --base ' . escapeshellarg($sc) . ' --scope other 2>&1', $scOut, $scCode);
+check('CLI gate --scope with an unknown scope: exit 2, the known scopes named', $scCode === 2 && str_contains(implode("\n", $scOut), "unknown scope 'other' (known: define-stores)"));
+$scIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($sc, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+foreach ($scIt as $entry) {
+    $entry->isDir() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
+}
+@rmdir($sc);
+
 echo "\n{$count} checks, {$failures} failed\n";
 exit($failures === 0 ? 0 : 1);

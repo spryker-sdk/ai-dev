@@ -103,10 +103,10 @@ putenv(WS_VALIDATE_ENV);
 
 // --- done with a gate ---
 [$code, $out] = step($p, ['done', 'define-stores', '--outcome', 'stores DE, AT', '--deviations', 'none']);
-check('done define-stores, gate ok: exit 0, done, next step named', $code === 0 && str_contains($out, 'done: define-stores — gate ok') && str_contains($out, 'next: project-data (pending) — run_mode autonomous'));
+check('done define-stores, gate ok: exit 0, done, next step named', $code === 0 && str_contains($out, 'done: define-stores — gate --scope define-stores ok') && str_contains($out, 'next: project-data (pending) — run_mode autonomous'));
 check('done: the row is `done` with the outcome and the evidence path', row($p, 'define-stores') === '| define-stores | done | stores DE, AT — evidence: .ai-dev/evidence/define-stores.md |');
 $evidence = (string) file_get_contents($p . '/.ai-dev/evidence/define-stores.md');
-check('done: the evidence file holds the gate command (not strict) and its literal output', str_contains($evidence, 'fake-validate.php gate` (exit 0)') && str_contains($evidence, '"args": [') && !str_contains($evidence, '--strict') && str_contains($evidence, 'Result: done'));
+check('done: the evidence file holds the gate command (scope define-stores, not strict) and its literal output', str_contains($evidence, 'fake-validate.php gate --scope define-stores` (exit 0)') && str_contains($evidence, '"args": [') && !str_contains($evidence, '--strict') && str_contains($evidence, 'Result: done'));
 check('done: the END line in run.log, with the step number and the deviations', str_contains(runlog($p), '] STEP 5 define-stores | END done — stores DE, AT · Deviations: none'));
 
 [$code, $out] = step($p, ['done', 'project-data'], 'red');
@@ -117,9 +117,9 @@ check('red gate: the evidence holds --strict and the result; no END line', str_c
 check('gate with warnings only: done', $code === 0 && str_starts_with(row($p, 'project-data'), '| project-data | done |'));
 check('the evidence file is appended, never replaced', substr_count((string) file_get_contents($p . '/.ai-dev/evidence/project-data.md'), 'wizard-step done project-data') === 2);
 [$code, $out] = step(project('broken'), ['done', 'define-stores'], 'broken');
-check('a gate that cannot run: in-progress (gate could not run)', $code === 1 && str_contains($out, 'gate could not run (exit 255)'));
+check('a gate that cannot run: in-progress (gate could not run)', $code === 1 && str_contains($out, 'gate --scope define-stores could not run (exit 255)'));
 [$code, $out] = step(project('gate-error'), ['done', 'define-stores'], 'error');
-check('a gate error is named in the row', $code === 1 && str_contains($out, 'gate red, error: no import manifest found'));
+check('a gate error is named in the row', $code === 1 && str_contains($out, 'gate --scope define-stores red, error: no import manifest found'));
 
 // --- the stop guard reads the rows the script writes ---
 $guard = proc_open([PHP_BINARY, dirname(SCRIPT_DIR, 3) . '/hooks/guard-stop.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $p, ['PATH' => (string) getenv('PATH')]);
@@ -133,25 +133,26 @@ check('guard-stop: blocks on the next open row after the script wrote done rows'
 
 // --- boot-and-verify: verifier report and design acceptance ---
 $b = project('boot');
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '1']);
+$ids = acs_ready($b);
+[$code, $out] = step($b, ['done', 'boot-and-verify']);
 check('boot-and-verify without .ai-dev/verifier-report.md: in-progress', $code === 1 && str_contains(row($b, 'boot-and-verify'), 'in-progress (verifier report missing)'));
-file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '1']);
+file_put_contents($b . '/.ai-dev/verifier-report.md', acs_report($ids));
+[$code, $out] = step($b, ['done', 'boot-and-verify']);
 check('with the report and no changed template or style: done', $code === 0 && str_starts_with(row($b, 'boot-and-verify'), '| boot-and-verify | done |') && str_contains((string) file_get_contents($b . '/.ai-dev/evidence/boot-and-verify.md'), 'design acceptance: not needed'));
 file_put_contents($b . '/src/Pyz/Yves/Theme/main.scss', "a { color: blue; }\n");
 file_put_contents($b . '/.ai-dev/design-acceptance.md', "home: ok\n");
 touch($b . '/.ai-dev/design-acceptance.md', time() - 600);
 touch($b . '/src/Pyz/Yves/Theme/main.scss', time() - 60);
 step($b, ['start', 'boot-and-verify']); // a done row is reopened with start before the next done
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '1']);
+[$code, $out] = step($b, ['done', 'boot-and-verify']);
 check('a style edit newer than the design acceptance: in-progress (out of date)', $code === 1 && str_contains($out, 'design acceptance out of date'));
 touch($b . '/.ai-dev/design-acceptance.md', time() - 30);
 file_put_contents($b . '/.ai-dev/boot.log', "rebuild\n");
 touch($b . '/.ai-dev/boot.log', time() - 10);
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '1']);
+[$code, $out] = step($b, ['done', 'boot-and-verify']);
 check('a rebuild after the design acceptance: in-progress (out of date)', $code === 1 && str_contains($out, 'design acceptance out of date'));
 touch($b . '/.ai-dev/design-acceptance.md', time());
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '1', '--hosts-declined']);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
 check('--hosts-declined with a current acceptance: the terminal state', $code === 0 && str_contains(row($b, 'boot-and-verify'), '| done (browser ACs BLOCKED — /etc/hosts declined) |') && str_contains(runlog($b), 'STEP 8 boot-and-verify | END done (browser ACs BLOCKED — /etc/hosts declined)'));
 check('boot-and-verify gate is strict', str_contains((string) file_get_contents($b . '/.ai-dev/evidence/boot-and-verify.md'), 'gate --strict`'));
 [$code, $out] = step($b, ['done', 'cypress-migration']);
@@ -411,15 +412,16 @@ foreach (["gaps_accepted: [B2]", "gaps_accepted: ['B2: x, y', B3]", "gaps_accept
 }
 
 $b = project('hosts-declined');
-file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\nVERDICT 2: BLOCKED /etc/hosts declined, browser AC\n");
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '2']);
+$ids = acs_ready($b);
+file_put_contents($b . '/.ai-dev/verifier-report.md', acs_report($ids, [$ids[1] => 'BLOCKED /etc/hosts declined, browser AC']));
+[$code, $out] = step($b, ['done', 'boot-and-verify']);
 check('boot-and-verify with a BLOCKED AC and no flag: in-progress', $code === 1);
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '2', '--hosts-declined']);
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
 check('--hosts-declined alone accepts BLOCKED browser ACs: the terminal state', $code === 0 && str_contains(row($b, 'boot-and-verify'), WS_HOSTS_DECLINED));
-file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: FAIL x\nVERDICT 2: BLOCKED hosts\n");
+file_put_contents($b . '/.ai-dev/verifier-report.md', acs_report($ids, [$ids[0] => 'FAIL x', $ids[1] => 'BLOCKED hosts']));
 step($b, ['start', 'boot-and-verify']);
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '2', '--hosts-declined']);
-check('--hosts-declined does not accept a FAIL', $code === 1 && str_contains($out, 'AC 1'));
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
+check('--hosts-declined does not accept a FAIL', $code === 1 && str_contains($out, 'AC ' . $ids[0]));
 
 // --- paths ---
 $x = project('paths', true);
@@ -454,9 +456,10 @@ check('an unknown option: exit 2', $code === 2);
 
 // --- recheck cases ---
 $b = project('hosts-other-blocked');
-file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\nVERDICT 2: BLOCKED /etc/hosts declined, browser AC\nVERDICT 3: BLOCKED queues not drained\n");
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '3', '--hosts-declined']);
-check('--hosts-declined: a BLOCKED with another reason keeps the step in-progress, the AC named', $code === 1 && str_contains($out, 'for AC 3') && !str_contains($out, 'AC 2,'));
+$ids = acs_ready($b);
+file_put_contents($b . '/.ai-dev/verifier-report.md', acs_report($ids, [$ids[1] => 'BLOCKED /etc/hosts declined, browser AC', $ids[2] => 'BLOCKED queues not drained']));
+[$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
+check('--hosts-declined: a BLOCKED with another reason keeps the step in-progress, the AC named', $code === 1 && str_contains($out, 'for AC ' . $ids[2]) && !str_contains($out, $ids[1]));
 foreach (['space before colon' => "VERDICT B1 : FAIL no order\n", 'lower-case word' => "VERDICT B1: Fail no order\n"] as $name => $badLine) {
     $x = demo('unreadable-' . md5($name), "| B1 | order below the limit | pass |\n| B2 | approval | gap: x |\n", $badLine . "VERDICT B1: PASS ok\nVERDICT B2: FAIL x\n");
     file_put_contents($x . '/.ai-dev/demo-prep.md', str_replace('| pending |', '| done |', (string) file_get_contents($x . '/.ai-dev/demo-prep.md')));
@@ -489,22 +492,22 @@ foreach (["**Verdict lines.** One line per AC follows.\n", "Verdict: all ACs PAS
     check('a prose line "' . trim($prose) . '" in the verifier report is not a verdict line', $code === 0);
 }
 $b = project('build-prose');
-file_put_contents($b . '/.ai-dev/verifier-report.md', "**Verdict lines.**\nVerdict: all ACs PASS\nVERDICT 1: PASS\n");
-[$code] = step($b, ['done', 'boot-and-verify', '--expect', '1']);
+file_put_contents($b . '/.ai-dev/verifier-report.md', "**Verdict lines.**\nVerdict: all ACs PASS\n" . acs_report(acs_ready($b)));
+[$code] = step($b, ['done', 'boot-and-verify']);
 check('done boot-and-verify with verdict prose lead-ins: done', $code === 0);
 
 $x = project('expect-missing', true);
 file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
 $before = (string) file_get_contents($x . '/.ai-dev/demo-prep.md');
 [$code, $out] = step($x, ['done', 'build']);
-check('done build without --expect: exit 2, nothing written', $code === 2 && str_contains($out, 'needs --expect') && file_get_contents($x . '/.ai-dev/demo-prep.md') === $before && !is_dir($x . '/.ai-dev/evidence'));
+check('done build without --expect: the AC list check (no store in the setup: in-progress, named)', $code === 1 && str_contains($out, 'the verifier AC list cannot be built: no store'));
 [$code] = step($x, ['done', 'build', '--expect', '0']);
 check('--expect 0: exit 2', $code === 2);
 [$code, $out] = step($x, ['done', 'build', '--expect', '3']);
 check('--expect 3 with one verdict line: in-progress, the missing ACs named', $code === 1 && str_contains($out, 'no verdict for AC 2, 3'));
-$b = project('expect-extra');
+$b = project('expect-extra', true);
 file_put_contents($b . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\nVERDICT 2: PASS\nVERDICT store-DE: PASS\n");
-[$code, $out] = step($b, ['done', 'boot-and-verify', '--expect', '2']);
+[$code, $out] = step($b, ['done', 'build', '--expect', '2']);
 check('--expect 2 with an id outside 1..2: in-progress, the id named', $code === 1 && str_contains($out, 'unexpected AC id(s) store-DE'));
 foreach (['bold' => '**VERDICT 2: FAIL**', 'list item' => '- VERDICT 2: FAIL cart empty', 'indented' => '  VERDICT 2: BLOCKED x', 'mixed case' => 'Verdict 2: FAIL x'] as $case => $line) {
     $x = project('md-' . md5($case), true);
@@ -530,8 +533,8 @@ check('note: a `notes` column gets the note', $code === 0 && row($x, 'project-da
 // --- the design acceptance that was not checked is a remaining item ---
 $x = project('no-git');
 rename($x . '/.git', $x . '/git-off');
-file_put_contents($x . '/.ai-dev/verifier-report.md', "VERDICT 1: PASS\n");
-[$code, $out] = step($x, ['done', 'boot-and-verify', '--expect', '1']);
+file_put_contents($x . '/.ai-dev/verifier-report.md', acs_report(acs_ready($x)));
+[$code, $out] = step($x, ['done', 'boot-and-verify']);
 check('design acceptance not checked (git status did not run): in-progress, named', $code === 1 && str_contains(row($x, 'boot-and-verify'), 'in-progress (design acceptance not checked (git status did not run))') && !str_contains(runlog($x), 'boot-and-verify | END'));
 
 // --- --hosts-declined belongs to done boot-and-verify only ---
@@ -541,6 +544,43 @@ $before = (string) file_get_contents($x . '/.ai-dev/project-setup.md');
 check('--hosts-declined on done project-data: usage error, exit 2, nothing written', $code === 2 && str_contains($out, '--hosts-declined') && file_get_contents($x . '/.ai-dev/project-setup.md') === $before && !is_dir($x . '/.ai-dev/evidence'));
 [$code, $out] = step($x, ['start', 'boot-and-verify', '--hosts-declined']);
 check('--hosts-declined with start: usage error, exit 2, nothing written', $code === 2 && str_contains($out, '--hosts-declined') && file_get_contents($x . '/.ai-dev/project-setup.md') === $before && runlog($x) === '');
+
+// --- done --result: the RETURN block of a sub-agent goes into the evidence file ---
+$pass = "VERDICT: pass\nFILES: composer.json, tests/cypress-boilerplate\nFINDINGS:\n- spryker/cypress-tests removed — composer.json:12 — fixed\nLEFT: none\n";
+$x = project('result-pass');
+mkdir($x . '/.ai-dev/results');
+file_put_contents($x . '/.ai-dev/results/cypress-migration-01.md', $pass);
+[$code, $out] = step($x, ['done', 'cypress-migration', '--result', '.ai-dev/results/cypress-migration-01.md']);
+$evidence = (string) @file_get_contents($x . '/.ai-dev/evidence/cypress-migration.md');
+check('--result with VERDICT pass and LEFT none: done, the RETURN block in the evidence file', $code === 0 && str_starts_with(row($x, 'cypress-migration'), '| cypress-migration | done |') && str_contains($evidence, 'Sub-agent result: `.ai-dev/results/cypress-migration-01.md`') && str_contains($evidence, '- spryker/cypress-tests removed — composer.json:12 — fixed'));
+$x = project('result-absolute');
+mkdir($x . '/.ai-dev/results');
+file_put_contents($x . '/.ai-dev/results/a.md', $pass);
+file_put_contents($x . '/.ai-dev/results/b.md', "VERDICT: fail (2 specs red)\nFILES: none\nFINDINGS: none\nLEFT: none\n");
+[$code, $out] = step($x, ['done', 'cypress-migration', '--result', $x . '/.ai-dev/results/a.md', '--result', '.ai-dev/results/b.md']);
+check('two --result, one VERDICT fail: exit 1, in-progress names the file and the verdict; both in the evidence', $code === 1 && str_contains(row($x, 'cypress-migration'), 'in-progress (result .ai-dev/results/b.md: VERDICT fail (2 specs red))') && substr_count((string) file_get_contents($x . '/.ai-dev/evidence/cypress-migration.md'), 'Sub-agent result:') === 2);
+file_put_contents($x . '/.ai-dev/results/c.md', "VERDICT: pass\nFILES: data/import/common/common/product_abstract.csv\nFINDINGS: none\nLEFT: the CMS files\n");
+[$code] = step($x, ['done', 'project-data', '--result', '.ai-dev/results/c.md']);
+check('--result with a LEFT other than none: exit 1, the row names what is left', $code === 1 && str_contains(row($x, 'project-data'), 'result .ai-dev/results/c.md: LEFT the CMS files'));
+file_put_contents($x . '/.ai-dev/results/d.md', "All done, the migration passed.\nVERDICT: pass\nFILES: none\nFINDINGS: none\nLEFT: none\n");
+file_put_contents($x . '/.ai-dev/results/e.md', "VERDICT: pass\nFINDINGS: none\nLEFT: none\n");
+[$code] = step($x, ['done', 'cypress-migration', '--result', '.ai-dev/results/d.md']);
+$prose = row($x, 'cypress-migration');
+[$code2] = step($x, ['done', 'cypress-migration', '--result', '.ai-dev/results/e.md']);
+check('--result not in the RETURN format (prose, a missing line): exit 1, not the RETURN format', $code === 1 && $code2 === 1 && str_contains($prose, 'not the RETURN format (line 1') && str_contains(row($x, 'cypress-migration'), 'not the RETURN format (FINDINGS where FILES belongs'));
+$x = project('result-outside');
+$before = (string) file_get_contents($x . '/.ai-dev/project-setup.md');
+file_put_contents($tmp . '/outside-result.md', $pass);
+mkdir($x . '/.ai-dev/results');
+symlink($tmp . '/outside-result.md', $x . '/.ai-dev/results/link.md');
+$refused = [];
+foreach (['composer.json', $tmp . '/outside-result.md', '.ai-dev/results/link.md', '.ai-dev/results/missing.md', '.ai-dev/../composer.json'] as $file) {
+    [$code, $out] = step($x, ['done', 'cypress-migration', '--result', $file]);
+    $refused[] = $code === 2 && str_contains($out, 'refused: --result');
+}
+check('--result outside .ai-dev/ (a project file, an absolute path, a symlink out, a missing file, ..): exit 2, nothing written', !in_array(false, $refused, true) && file_get_contents($x . '/.ai-dev/project-setup.md') === $before && !is_dir($x . '/.ai-dev/evidence') && runlog($x) === '');
+[$code, $out] = step($x, ['start', 'cypress-migration', '--result', '.ai-dev/results/link.md']);
+check('--result with start: usage error, exit 2, nothing written', $code === 2 && str_contains($out, '--result belongs to done') && file_get_contents($x . '/.ai-dev/project-setup.md') === $before && runlog($x) === '');
 
 // --- the state file write holds a lock: parallel calls lose no row ---
 $x = project('parallel');
@@ -568,6 +608,225 @@ usleep(500000);
 flock($lock, LOCK_UN);
 fclose($lock);
 check('a second writer waits for the lock, then writes', proc_close($waiting) === 0 && str_contains(row($x, 'project-data'), 'after the wait'));
+
+// --- done define-stores after a locale change: the plugin validate.php, gate --scope define-stores ---
+/** @return array{0: int, 1: string} wizard-step.php with the plugin validate.php (no stand-in) */
+function step_real(string $project, array $args): array
+{
+    $process = proc_open(array_merge([PHP_BINARY, SCRIPT_DIR . '/wizard-step.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, ['PATH' => (string) getenv('PATH'), 'HOME' => $project]);
+    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return [proc_close($process), (string) $output];
+}
+
+/**
+ * A project after define-stores changed the locale set from en_US, de_DE to en_US, en_GB and removed store AT:
+ * the store definition is consistent; a category has a name.de_DE column, a glossary file holds de_DE rows,
+ * a comment row names AT, and the threshold message has no en_GB glossary row.
+ *
+ * @param array<string, string> $override relative path => content
+ */
+function locale_change_project(string $name, array $override = []): string
+{
+    $dir = project($name);
+    $files = [
+        'data/import/local/full_EU.yml' => "version: 0\nactions:\n"
+            . "  - data_entity: store\n    source: data/import/common/EU/store.csv\n"
+            . "  - data_entity: locale-store\n    source: data/import/common/DE/locale_store.csv\n"
+            . "  - data_entity: sales-order-threshold\n    source: data/import/common/DE/sales_order_threshold.csv\n"
+            . "  - data_entity: glossary\n    source: data/import/common/common/glossary_en_US.csv\n"
+            . "  - data_entity: glossary\n    source: data/import/common/common/glossary_de_DE.csv\n"
+            . "  - data_entity: category\n    source: data/import/common/common/category.csv\n"
+            . "  - data_entity: comment\n    source: data/import/common/common/comment.csv\n",
+        'data/import/common/EU/store.csv' => "name\nDE\n",
+        'data/import/common/DE/locale_store.csv' => "locale_name,store_name\nen_US,DE\nen_GB,DE\n",
+        'data/import/common/DE/sales_order_threshold.csv' => "store,currency,threshold_type_key,threshold,threshold_fee,message_glossary_key\nDE,EUR,hard-minimum-threshold,1000,,\n",
+        'data/import/common/common/glossary_en_US.csv' => "key,translation,locale\nsales-order-threshold.hard-minimum-threshold.de.eur.message,Minimum,en_US\n",
+        'data/import/common/common/glossary_de_DE.csv' => "key,translation,locale\nsales-order-threshold.hard-minimum-threshold.de.eur.message,Mindest,de_DE\n",
+        'data/import/common/common/category.csv' => "category_key,parent_category_key,name.en_US,name.de_DE\nroot,,Root,Wurzel\n",
+        'data/import/common/common/comment.csv' => "comment_key,store,message\nc1,DE,Hello\nc2,AT,Servus\n",
+    ];
+    foreach ($override + $files as $rel => $content) {
+        @mkdir(dirname($dir . '/' . $rel), 0777, true);
+        file_put_contents($dir . '/' . $rel, $content);
+    }
+
+    return $dir;
+}
+
+$lc = locale_change_project('locale-change');
+$plain =proc_open([PHP_BINARY, dirname(SCRIPT_DIR, 2) . '/spryker-import-tools/scripts/validate.php', 'gate', '--quiet'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $lc);
+check('locale change fixture: plain gate is red (the data rows of de_DE and AT gate)', proc_close($plain) === 2);
+[$code, $out] = step_real($lc, ['done', 'define-stores', '--outcome', 'store DE, locales en_US en_GB']);
+check('done define-stores after a locale change: exit 0, the gate names the deferred count', $code === 0 && str_contains($out, 'done: define-stores — gate --scope define-stores ok') && str_contains($out, '4 finding(s) deferred to project-data'));
+check('done define-stores: the row note records the deferred count', row($lc, 'define-stores') === '| define-stores | done | store DE, locales en_US en_GB — 4 finding(s) deferred to project-data — evidence: .ai-dev/evidence/define-stores.md |');
+$lcEvidence = (string) file_get_contents($lc . '/.ai-dev/evidence/define-stores.md');
+check('done define-stores: the evidence holds the scoped command, the deferred groups and the deferred line', str_contains($lcEvidence, 'validate.php gate --scope define-stores` (exit 1)') && str_contains($lcEvidence, '"preflight/undeclaredStore": 1') && str_contains($lcEvidence, '"threshold-glossary": 1') && str_contains($lcEvidence, 'Deferred: 4 finding(s) deferred to project-data'));
+[$code, $out] = step_real($lc, ['done', 'project-data']);
+check('done project-data with the deferred rows still there: exit 1, gate --strict red', $code === 1 && str_contains($out, 'not done: project-data is in-progress (gate --strict red, 4 gating finding(s))'));
+unlink($lc . '/data/import/common/common/glossary_de_DE.csv');
+file_put_contents($lc . '/data/import/common/common/glossary_en_GB.csv', "key,translation,locale\nsales-order-threshold.hard-minimum-threshold.de.eur.message,Minimum,en_GB\n");
+file_put_contents($lc . '/data/import/local/full_EU.yml', str_replace('glossary_de_DE.csv', 'glossary_en_GB.csv', (string) file_get_contents($lc . '/data/import/local/full_EU.yml')));
+file_put_contents($lc . '/data/import/common/common/category.csv', "category_key,parent_category_key,name.en_US,name.en_GB\nroot,,Root,Root\n");
+file_put_contents($lc . '/data/import/common/common/comment.csv', "comment_key,store,message\nc1,DE,Hello\n");
+[$code, $out] = step_real($lc, ['done', 'project-data']);
+check('done project-data after the rows are fixed: exit 0, gate --strict ok', $code === 0 && str_contains($out, 'done: project-data — gate --strict ok'));
+
+$owned = locale_change_project('locale-change-owned', ['data/import/common/DE/locale_store.csv' => "locale_name,store_name\nen_US,DE\nen_GB,DE\nen_GB,AT\n"]);
+[$code, $out] = step_real($owned, ['done', 'define-stores']);
+check('done define-stores: a removed store left in a store-definition file still gates (undeclaredStore, storeDirMismatch)', $code === 1 && str_contains($out, 'not done: define-stores is in-progress (gate --scope define-stores red, 2 gating finding(s))') && str_starts_with(row($owned, 'define-stores'), '| define-stores | in-progress (gate --scope define-stores red'));
+
+// --- the verifier AC list (boot-and-verify/scripts/verifier-acs.php) and done boot-and-verify ---
+/** The path of verifier-acs.php; loads it for va_read_ids(). */
+function acs_script(): string
+{
+    $path = (string) realpath(dirname(SCRIPT_DIR, 2) . '/boot-and-verify/scripts/verifier-acs.php');
+    require_once $path;
+
+    return $path;
+}
+
+/** @return array{0: int, 1: string} exit code, combined output of `verifier-acs.php write` */
+function acs_write(string $project): array
+{
+    $process = proc_open([PHP_BINARY, acs_script(), 'write'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $project, ['PATH' => (string) getenv('PATH')]);
+    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return [proc_close($process), (string) $output];
+}
+
+/** @param array<string, string> $replace text => new text in .ai-dev/project-setup.md */
+function setup_edit(string $project, array $replace): void
+{
+    $path = $project . '/.ai-dev/project-setup.md';
+    file_put_contents($path, strtr((string) file_get_contents($path), $replace));
+}
+
+/** @param array<string, string> $files path in the project => content */
+function acs_files(string $project, array $files): void
+{
+    foreach ($files as $rel => $content) {
+        @mkdir(dirname($project . '/' . $rel), 0777, true);
+        file_put_contents($project . '/' . $rel, $content);
+    }
+}
+
+/**
+ * Adds the store DE (de_DE, en_US; EUR) to the setup when it has no store, writes the AC list.
+ *
+ * @return list<string> the ids of the list
+ */
+function acs_ready(string $project): array
+{
+    $path = $project . '/.ai-dev/project-setup.md';
+    $text = (string) file_get_contents($path);
+    if (preg_match('/^stores:/m', $text) !== 1) {
+        file_put_contents($path, (string) preg_replace('/^(project:.*\n)/m', '$1' . "stores:\n  - { name: DE, locales: [de_DE, en_US], currencies: [EUR] }\n", $text, 1));
+    }
+    acs_write($project);
+
+    return va_read_ids((string) @file_get_contents($project . '/.ai-dev/verifier-acs.md'));
+}
+
+/**
+ * @param list<string> $ids
+ * @param array<string, string> $set id => verdict and reason (default `PASS checked`)
+ */
+function acs_report(array $ids, array $set = []): string
+{
+    return implode('', array_map(static fn (string $id): string => "VERDICT {$id}: " . ($set[$id] ?? 'PASS checked') . "\n", $ids));
+}
+
+$a = project('acs-two');
+setup_edit($a, ["project: { purpose: project, name: acme-shop }\n" => "project: { purpose: project, name: acme-shop, brand_colors: { primary: \"#C8102E\", accent: null }, logo: null }   # colours\nstores:\n  - { name: DE, locales: [de_DE, en_US], currencies: [EUR] }   # one store\nlocalize: { locales: [de_DE], scope: glossary }\n", '| translate-content | skipped (localize.locales empty) |' => '| translate-content | done |']);
+acs_files($a, [
+    'deploy.dev.yml' => "namespace: acme\nregions:\n    EU:\n        services: {}\ngroups:\n    EU:\n        region: EU\n        applications:\n            yves_eu:\n                application: yves\n            boffice_eu:\n                application: backoffice\n            mportal_eu:\n                application: merchant-portal\n            glue_eu:\n                application: glue\n            gluebackend_eu:\n                application: glue-backend\n",
+    'data/import/local/full_EU.yml' => "version: 0\nactions:\n  - data_entity: glossary\n    source: data/import/common/common/glossary.csv\n  - data_entity: product-configuration\n    source: data/import/common/common/product_configuration.csv\n",
+    'data/import/common/common/glossary.csv' => "key,translation,locale\nglobal.search,Suche,de_DE\nglobal.search,Search,en_US\ncart.cart,Cart,de_DE\ncart.cart,Cart,en_US\n",
+    'data/import/common/common/product_configuration.csv' => "concrete_sku,configurator_key,is_complete,default_configuration,default_display_data\nCFG-001,DATE_TIME_CONFIGURATOR,0,,\n",
+    'data/import/common/common/product_set.csv' => "product_set_key,weight\nset_1,1\n",
+]);
+[$code, $out] = acs_write($a);
+$text = (string) @file_get_contents($a . '/.ai-dev/verifier-acs.md');
+$ids = va_read_ids($text);
+check('verifier-acs write: exit 0, the count of ACs and of left-out checks', $code === 0 && str_contains($out, 'written: .ai-dev/verifier-acs.md — ' . count($ids) . ' AC(s)'));
+check('verifier-acs: storefront, listing, home blocks, boundary and raw keys per store and locale', array_diff(['storefront.DE.de_DE', 'storefront.DE.en_US', 'listing.DE.de_DE', 'home-blocks.DE.en_US', 'auth.DE.de_DE', 'auth.DE.en_US', 'raw-keys.DE.de_DE', 'raw-keys.DE.en_US', 'search.DE.en_US'], $ids) === []);
+check('verifier-acs: PDP price per store currency, cart and checkout per store, the database checks', array_diff(['pdp-price.DE.EUR', 'cart.DE', 'checkout.DE', 'db.stores', 'db.store.DE'], $ids) === []);
+check('verifier-acs: the configurable product of the manifest opens in each locale, with its SKU', in_array('type.configurable.de_DE', $ids, true) && in_array('type.configurable.en_US', $ids, true) && str_contains($text, 'the PDP of `CFG-001` opens (200), shows the configure button'));
+check('verifier-acs: a type outside the manifest is left out with its reason', !in_array('type.product-set.de_DE', $ids, true) && str_contains($text, '- `type.product-set`: no product set in the import data'));
+check('verifier-acs: every kept application of the deploy file has one probe', array_diff(['app.backoffice', 'app.merchant-portal', 'app.glue', 'app.glue-backend'], $ids) === []);
+check('verifier-acs: the brand colour is an AC, the missing logo is left out', in_array('theme.colors', $ids, true) && str_contains($text, '#C8102E') && str_contains($text, '- `theme.logo`: the setup sets no logo'));
+check('verifier-acs: the translated locale with the sample keys whose text differs from en_US', in_array('translation.de_DE', $ids, true) && str_contains($text, '`global.search` shows "Suche"') && !str_contains($text, '`cart.cart` shows'));
+check('verifier-acs: purpose project runs the full Cypress suite', in_array('cypress.full', $ids, true) && !in_array('cypress.smoke', $ids, true));
+check('verifier-acs: one AC per line: number, id, actor, pass condition', preg_match('/^1\. `storefront\.DE\.de_DE` \| guest \| `\/DE\/de\/` answers 200, and the `lang` attribute/m', $text) === 1 && count($ids) === count(array_unique($ids)));
+setup_edit($a, ["stores:\n  - { name: DE, locales: [de_DE, en_US], currencies: [EUR] }   # one store\n" => "stores:\n  - { name: AT, locales: [de_DE], currencies: [EUR] }\n  - { name: DE, locales: [de_DE, en_US], currencies: [EUR] }\n"]);
+acs_write($a);
+$more = va_read_ids((string) file_get_contents($a . '/.ai-dev/verifier-acs.md'));
+check('verifier-acs: the ids come from the check, store and locale, not the position (a store added in front keeps the DE ids)', array_diff($ids, $more) === [] && in_array('storefront.AT.de_DE', $more, true) && array_search('storefront.DE.de_DE', $more, true) !== array_search('storefront.DE.de_DE', $ids, true));
+
+$m = project('acs-mp-off');
+setup_edit($m, ["project: { purpose: project, name: acme-shop }\n" => "project: { purpose: project, name: acme-shop }\nservices:\n  applications_disabled: [merchant-portal]   # off\nstores:\n  - { name: DE, locales: [en_US], currencies: [EUR] }\n"]);
+acs_files($m, ['deploy.dev.yml' => "groups:\n    EU:\n        applications:\n            boffice_eu:\n                application: backoffice\n            mportal_eu:\n                application: merchant-portal\n            glue_eu:\n                application: glue\n"]);
+acs_write($m);
+$text = (string) file_get_contents($m . '/.ai-dev/verifier-acs.md');
+$ids = va_read_ids($text);
+check('Merchant Portal switched off: no app.merchant-portal AC, a left-out line says why', !in_array('app.merchant-portal', $ids, true) && str_contains($text, '- `app.merchant-portal`: switched off (services.applications_disabled'));
+check('Merchant Portal switched off: the other kept applications keep their probe; one not in the deploy file is left out', in_array('app.backoffice', $ids, true) && in_array('app.glue', $ids, true) && str_contains($text, '- `app.glue-backend`: not an application of deploy.dev.yml'));
+check('no translated locale: left out with the reason', !preg_grep('/^translation/', $ids) && str_contains($text, '- `translation`: no translated locale'));
+
+$dm = project('acs-demo');
+setup_edit($dm, ["project: { purpose: project, name: acme-shop }\n" => "project: { purpose: demo, name: acme-shop }\nstores:\n  - { name: DE, locales: [en_US], currencies: [EUR] }\n"]);
+acs_files($dm, ['tests/cypress-tests/cypress/e2e/smoke/cart.cy.ts' => "it('x', () => {});\n"]);
+acs_write($dm);
+$text = (string) file_get_contents($dm . '/.ai-dev/verifier-acs.md');
+check('purpose demo runs the smoke spec, not the full suite', in_array('cypress.smoke', va_read_ids($text), true) && !in_array('cypress.full', va_read_ids($text), true) && str_contains($text, 'in tests/cypress-tests, `npx cypress run --spec "cypress/e2e/smoke/**/*"`'));
+
+$n = project('acs-none');
+[$code, $out] = acs_write($n);
+check('verifier-acs write with no store in the setup: exit 2, nothing written', $code === 2 && str_contains($out, 'no store in .ai-dev/project-setup.md') && !is_file($n . '/.ai-dev/verifier-acs.md'));
+unlink($n . '/.ai-dev/project-setup.md');
+[$code] = acs_write($n);
+check('verifier-acs write with no setup file: exit 2', $code === 2);
+
+$v = project('acs-done');
+$ids = acs_ready($v);
+unlink($v . '/.ai-dev/verifier-acs.md');
+file_put_contents($v . '/.ai-dev/verifier-report.md', acs_report($ids));
+[$code, $out] = step($v, ['done', 'boot-and-verify']);
+check('done boot-and-verify without .ai-dev/verifier-acs.md: in-progress, named', $code === 1 && str_contains($out, '.ai-dev/verifier-acs.md missing'));
+acs_write($v);
+$before = (string) file_get_contents($v . '/.ai-dev/project-setup.md') . (string) file_get_contents($v . '/.ai-dev/evidence/boot-and-verify.md');
+[$code, $out] = step($v, ['done', 'boot-and-verify', '--expect', (string) count($ids)]);
+check('done boot-and-verify --expect <N>: exit 2, nothing written', $code === 2 && str_contains($out, '--expect belongs to done build only') && file_get_contents($v . '/.ai-dev/project-setup.md') . file_get_contents($v . '/.ai-dev/evidence/boot-and-verify.md') === $before);
+$gone = 'auth.DE.en_US';
+file_put_contents($v . '/.ai-dev/verifier-report.md', acs_report(array_values(array_diff($ids, [$gone]))));
+[$code, $out] = step($v, ['done', 'boot-and-verify']);
+check('done boot-and-verify refuses an id of the list with no verdict: in-progress, the id named, no END line', $code === 1 && str_contains($out, "no verdict for AC {$gone} of .ai-dev/verifier-acs.md") && !str_contains(runlog($v), 'boot-and-verify | END'));
+file_put_contents($v . '/.ai-dev/verifier-acs.md', str_replace("`{$gone}`", '`auth-removed`', (string) file_get_contents($v . '/.ai-dev/verifier-acs.md')));
+[$code, $out] = step($v, ['done', 'boot-and-verify', '--deviations', "AC {$gone} not checked"]);
+check('a list edited by hand (an id dropped): in-progress, "not the built list"', $code === 1 && str_contains($out, ".ai-dev/verifier-acs.md is not the built list (not in the file: {$gone}; not built: auth-removed)"));
+acs_write($v);
+[$code, $out] = step($v, ['done', 'boot-and-verify', '--deviations', "AC {$gone} not checked: no customer account page"]);
+check('a removed id named in --deviations as `AC <id>`: done', $code === 0 && str_starts_with(row($v, 'boot-and-verify'), '| boot-and-verify | done |') && str_contains((string) file_get_contents($v . '/.ai-dev/evidence/boot-and-verify.md'), "no verdict, named in --deviations: {$gone}"));
+step($v, ['start', 'boot-and-verify']);
+file_put_contents($v . '/.ai-dev/verifier-report.md', acs_report(array_merge($ids, ['wording.basket']), ['cypress.full' => 'PASS 42 passing, 0 failing']));
+[$code, $out] = step($v, ['done', 'boot-and-verify']);
+$evidence = (string) file_get_contents($v . '/.ai-dev/evidence/boot-and-verify.md');
+check('an added id beyond the list: done, the evidence names it', $code === 0 && str_contains($evidence, 'added: wording.basket'));
+check('the evidence records which Cypress run ran and its result', str_contains($evidence, '- cypress: cypress.full — PASS 42 passing, 0 failing'));
+step($v, ['start', 'boot-and-verify']);
+file_put_contents($v . '/.ai-dev/verifier-report.md', acs_report(array_merge($ids, ['wording.basket']), ['wording.basket' => 'FAIL title="shopping_cart"']));
+[$code, $out] = step($v, ['done', 'boot-and-verify']);
+check('a FAIL of an added id still keeps the step in-progress', $code === 1 && str_contains($out, 'FAIL or BLOCKED for AC wording.basket'));
+
+$bd = project('acs-build', true);
+file_put_contents($bd . '/.ai-dev/verifier-report.md', acs_report(acs_ready($bd)));
+[$code, $out] = step($bd, ['done', 'build', '--state', 'demo']);
+check('done build without --expect: the ids of .ai-dev/verifier-acs.md, done', $code === 0 && str_contains((string) file_get_contents($bd . '/.ai-dev/evidence/build.md'), '.ai-dev/verifier-acs.md: '));
 
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {

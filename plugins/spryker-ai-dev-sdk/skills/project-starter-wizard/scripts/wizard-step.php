@@ -5,7 +5,7 @@
  * the Steps table in the state file, and the line in .ai-dev/run.log — in that order, in one call.
  *
  * Usage (from the project root):
- *   php wizard-step.php done <step> [--expect <N>] [--outcome "<one line>"] [--deviations "<text>"] [--hosts-declined] [--state <file>]
+ *   php wizard-step.php done <step> [--expect <N>] [--outcome "<one line>"] [--deviations "<text>"] [--hosts-declined] [--result <file>]... [--state <file>]
  *   php wizard-step.php start <step> [--state <file>]
  *   php wizard-step.php note <step> "<progress note>" [--state <file>]
  *   php wizard-step.php resume [--state <file>]
@@ -16,8 +16,10 @@
  * `build (project track)`. --state names the file when the step is in both, and for `resume`
  * (default: project-setup.md, else demo-prep.md).
  *
- * done: 1. `validate.php gate` for define-stores and demo-run-sheet, `gate --strict` for project-data,
- *   boot-and-verify and rehearsal; 2. the files: .ai-dev/verifier-report.md (boot-and-verify, build),
+ * done: 1. `validate.php gate --scope define-stores` for define-stores, `gate` for demo-run-sheet, `gate --strict`
+ *   for project-data, boot-and-verify and rehearsal (the define-stores scope defers the data rows of a removed store
+ *   or locale and the threshold-glossary findings to project-data: they do not gate, and the count goes into the
+ *   row note and the evidence file); 2. the files: .ai-dev/verifier-report.md (boot-and-verify, build),
  *   a current .ai-dev/design-acceptance.md (boot-and-verify, build, rehearsal, when a template, style
  *   or theming file changed in the working tree), .ai-dev/rehearsal.md with no pending beat
  *   (rehearsal), the handover report (demo-run-sheet); 3. appends the gate command, its output and
@@ -41,12 +43,19 @@
  * A verifier report older than the last rebuild log is out of date. `close` runs the rehearsal checks of `done`
  * again. --hosts-declined accepts BLOCKED verdicts whose reason holds `/etc/hosts declined` (no other BLOCKED, no FAIL);
  * it belongs to `done boot-and-verify` only, any other use is a usage error (exit 2, nothing written).
+ * --result <file> (done only, repeatable): the RETURN block a sub-agent wrote (VERDICT, FILES, FINDINGS, LEFT, in this
+ * order); `done` appends it to the evidence file. Not that format, a VERDICT other than pass or a LEFT other than none
+ * is a remaining item. A file that does not resolve (symlinks included) inside .ai-dev/ is refused (exit 2, nothing written).
  * done, start and note write the row under a lock: flock on `<state file>.lock`. A second call waits up to
  * 10 s, then exits 2 and writes nothing. The state file is written to a temporary file and renamed.
  * A line that reads as a verdict line and does not parse is a finding (vd_unreadable() of verdict.php: `VERDICT <id>`
  * at the line start, or a verdict line in Markdown, indented or not in upper case); any other line is prose.
- * --expect <N> is required for boot-and-verify and build: each AC of 1..N needs a verdict line, and no other id
- * is allowed (the check of `verdict.php --expect`). .ai-dev/evidence and .ai-dev/run.log
+ * The AC ids of boot-and-verify, and of build without --expect: .ai-dev/verifier-acs.md, which
+ * boot-and-verify/scripts/verifier-acs.php writes. `done` builds the list again: the file must hold the built ids,
+ * and each id needs a verdict line or `AC <id>` in --deviations; more ids in the report are added ACs. The verdict of
+ * the cypress.* AC goes into the evidence file. --expect <N> (build only; with boot-and-verify: exit 2, nothing
+ * written): each AC of 1..N needs a verdict line, and no other id is allowed (the check of `verdict.php --expect`).
+ * .ai-dev/evidence and .ai-dev/run.log
  * must not be symlinks. An absolute --state inside the project is read as its relative path.
  *
  * Rehearsal verdicts: .ai-dev/rehearsal-verifier-report.md (the first walk), then
@@ -75,6 +84,11 @@ const WS_DONE_STATUSES = ['done', 'skipped'];
 
 /** Steps whose `done` needs a gate: step => strict. */
 const WS_GATED = ['define-stores' => false, 'project-data' => true, 'boot-and-verify' => true, 'rehearsal' => true, 'demo-run-sheet' => false];
+/**
+ * Steps whose gate runs with `--scope <step>`: step => scope. `gate --scope define-stores` defers the data rows of a
+ * removed store or locale and the threshold-glossary findings to project-data; `done project-data` gates them.
+ */
+const WS_GATE_SCOPE = ['define-stores' => 'define-stores'];
 const WS_NEEDS_VERIFIER = ['boot-and-verify', 'build'];
 const WS_NEEDS_DESIGN = ['boot-and-verify', 'build', 'rehearsal'];
 const WS_VERIFIER_REPORT = '.ai-dev/verifier-report.md';
@@ -91,6 +105,9 @@ const WS_REBUILD_LOGS = ['.ai-dev/boot.log', '.ai-dev/reset.log'];
 const WS_HOSTS_DECLINED = 'done (browser ACs BLOCKED — /etc/hosts declined)';
 /** The reason text of a verdict line for a browser AC that could not run because /etc/hosts was declined. */
 const WS_HOSTS_REASON = '/etc/hosts declined';
+/** The folder a --result file must resolve into, and the RETURN lines of a sub-agent brief, in order. */
+const WS_AI_DEV = '.ai-dev';
+const WS_RESULT_KEYS = ['VERDICT', 'FILES', 'FINDINGS', 'LEFT'];
 
 /** A working-tree file whose change asks for a design acceptance: templates, styles, theming files. */
 const WS_FRONTEND_PATTERN = '#(\.(twig|scss|sass|css|less)$)|(^data/configuration/[^/]+\.ya?ml$)#';
@@ -105,7 +122,7 @@ const WS_LOCK_WAIT_ENV = 'SPRYKER_WIZARD_STEP_LOCK_WAIT';
 
 const WS_HELP = <<<'HELP'
 Usage (from the project root):
-  php wizard-step.php done <step> [--expect <N>] [--outcome "<one line>"] [--deviations "<text>"] [--hosts-declined] [--state <file>]
+  php wizard-step.php done <step> [--expect <N>] [--outcome "<one line>"] [--deviations "<text>"] [--hosts-declined] [--result <file>]... [--state <file>]
   php wizard-step.php start <step> [--state <file>]
   php wizard-step.php note <step> "<progress note>" [--state <file>]
   php wizard-step.php resume [--state <file>]
@@ -117,25 +134,39 @@ project-setup.md, else demo-prep.md. A state file must resolve (symlinks include
 project's .ai-dev/ folder, and the working folder must hold composer.json; else exit 2, nothing
 written.
 
-done      In this order: runs validate.php gate (define-stores, demo-run-sheet) or gate --strict
-          (project-data, boot-and-verify, rehearsal); checks the files the step needs
-          (.ai-dev/verifier-report.md for boot-and-verify and build; a .ai-dev/design-acceptance.md
+done      In this order: runs validate.php gate --scope define-stores (define-stores), gate
+          (demo-run-sheet) or gate --strict (project-data, boot-and-verify, rehearsal); checks
+          the files the step needs (.ai-dev/verifier-report.md for boot-and-verify and build; a .ai-dev/design-acceptance.md
           newer than every changed template, style or theming file and the last rebuild log, for
           boot-and-verify, build and rehearsal; .ai-dev/rehearsal.md with no pending beat, written
           after the last rebuild; the handover report for demo-run-sheet); appends the gate command,
           its output and the checks to .ai-dev/evidence/<step>.md; sets the row to `done`, or to
           `in-progress (<what is left>)` when a check failed; on `done` appends the `| END` line to
           .ai-dev/run.log. Prints the verdict, the evidence file and the next open step.
+          define-stores: the scope defers to project-data the data rows of a removed store or locale
+          and the threshold-glossary findings (validate.php --help gate). They do not gate; the
+          count goes into the evidence file and the row note (`<N> finding(s) deferred to
+          project-data`). done project-data runs gate --strict, which gates them.
           When git status cannot run, the design acceptance is not checked, and that is a remaining
           item: the step stays in-progress.
-          --expect <N>: required for boot-and-verify and build; the count of ACs handed to the
-          verifier, numbered 1..N. Each of 1..N needs a verdict line, and another id is a finding.
+          boot-and-verify, and build without --expect: the AC ids come from .ai-dev/verifier-acs.md
+          (boot-and-verify/scripts/verifier-acs.php write). done builds the list again; a file that
+          is missing or holds other ids is a remaining item. Each id needs a verdict line or `AC <id>`
+          in --deviations; more ids in the report are added ACs and are accepted. The verdict of the
+          cypress.full or cypress.smoke AC goes into the evidence file.
+          --expect <N>: build only (boot-and-verify: exit 2, nothing written); the ACs are numbered
+          1..N. Each of 1..N needs a verdict line, and another id is a finding.
           --outcome: the one-line result for the note and the END line. --deviations: the
           Deviations text of the END line. --hosts-declined (done boot-and-verify only; with another
           step or mode: exit 2, nothing written): the terminal state
           `done (browser ACs BLOCKED — /etc/hosts declined)`; the verifier report is still required,
           and a BLOCKED verdict whose reason holds `/etc/hosts declined` is accepted without
           --deviations (any other BLOCKED, and FAIL, is not).
+          --result <file> (done only; give it once per file): the RETURN block that a sub-agent
+          wrote to a file under .ai-dev/: the lines VERDICT, FILES, FINDINGS (one line or more)
+          and LEFT, in this order, each once. done appends the file to the evidence file. Another
+          format, a VERDICT other than pass, or a LEFT other than none is a remaining item. A file
+          that is missing or resolves (symlinks included) outside .ai-dev/: exit 2, nothing written.
           A verifier report (.ai-dev/verifier-report.md, .ai-dev/rehearsal-verifier-report.md) older
           than the last rebuild log is out of date. Two verdict lines that disagree for one id, a
           verdict word followed by other than a space or the line end (`PASS-ish`), and a verdict
@@ -523,29 +554,37 @@ function ws_run(array $command, string $cwd): array
 /**
  * The gate for a step: the command line, the output, and what is left (null = passed).
  *
- * @return array{command: string, exit: int, output: string, left: ?string, summary: string}
+ * @return array{command: string, exit: int, output: string, left: ?string, summary: string, deferred: int}
  */
-function ws_gate(string $root, bool $strict): array
+function ws_gate(string $root, bool $strict, ?string $scope = null): array
 {
     $validate = ws_validate_path();
-    $args = $strict ? ['gate', '--strict'] : ['gate'];
+    $args = array_merge(['gate'], $strict ? ['--strict'] : [], $scope !== null ? ['--scope', $scope] : []);
     $command = 'php ' . $validate . ' ' . implode(' ', $args);
     [$exit, $output] = ws_run(array_merge([PHP_BINARY, $validate], $args), $root);
     $json = json_decode($output, true);
     $gating = is_array($json) ? (int) ($json['gatingCount'] ?? 0) : 0;
     $warnings = is_array($json) ? (int) ($json['warningCount'] ?? 0) : 0;
     $errors = is_array($json) ? (array) ($json['errors'] ?? []) : [];
-    $name = $strict ? 'gate --strict' : 'gate';
+    $deferred = is_array($json) ? (int) ($json['deferredCount'] ?? 0) : 0;
+    $name = implode(' ', $args);
     if (!is_array($json) || !in_array($exit, [0, 1, 2], true)) {
-        return ['command' => $command, 'exit' => $exit, 'output' => $output, 'left' => "{$name} could not run (exit {$exit})", 'summary' => "{$name} could not run (exit {$exit})"];
+        return ['command' => $command, 'exit' => $exit, 'output' => $output, 'left' => "{$name} could not run (exit {$exit})", 'summary' => "{$name} could not run (exit {$exit})", 'deferred' => 0];
     }
     if ($exit === 2) {
         $what = $errors !== [] ? 'error: ' . mb_strimwidth((string) $errors[0], 0, 120, '…') : "{$gating} gating finding(s)";
 
-        return ['command' => $command, 'exit' => $exit, 'output' => $output, 'left' => "{$name} red, {$what}", 'summary' => "{$name} red ({$what})"];
+        return ['command' => $command, 'exit' => $exit, 'output' => $output, 'left' => "{$name} red, {$what}", 'summary' => "{$name} red ({$what})", 'deferred' => $deferred];
     }
 
-    return ['command' => $command, 'exit' => $exit, 'output' => $output, 'left' => null, 'summary' => "{$name} " . ($exit === 0 ? 'ok' : "ok, {$warnings} warning(s)")];
+    return ['command' => $command, 'exit' => $exit, 'output' => $output, 'left' => null, 'deferred' => $deferred,
+        'summary' => "{$name} " . ($exit === 0 ? 'ok' : "ok, {$warnings} warning(s)") . ($deferred > 0 ? ', ' . ws_deferred_text($deferred) : '')];
+}
+
+/** The text a deferred gate count leaves in the row note and the evidence file. */
+function ws_deferred_text(int $deferred): string
+{
+    return "{$deferred} finding(s) deferred to project-data";
 }
 
 /** The newest mtime of the rebuild logs, 0 without one. */
@@ -624,6 +663,10 @@ function ws_file_checks(string $root, string $key, string $deviations = '', bool
                 foreach (vd_expect_problems(array_map('strval', array_keys($verdicts)), $expect) as $problem) {
                     $left[] = 'verifier report: ' . $problem;
                 }
+            } elseif ($expect === null) {
+                $acs = ws_acs_checks($root, $verdicts, $deviations);
+                $lines = array_merge($lines, $acs['lines']);
+                $left = array_merge($left, $acs['left']);
             }
             $left = array_merge($left, $problems);
             if ($rebuild > 0 && (int) filemtime($path) < $rebuild) {
@@ -686,6 +729,38 @@ function ws_file_checks(string $root, string $key, string $deviations = '', bool
             foreach (ws_gap_problems($root) as $problem) {
                 $left[] = $problem;
             }
+        }
+    }
+
+    return ['lines' => $lines, 'left' => $left];
+}
+
+/**
+ * The AC ids of the verifier list (.ai-dev/verifier-acs.md, built again by verifier-acs.php): each id needs a
+ * verdict line, or `AC <id>` in --deviations. An id of the report that the list does not hold is an added AC.
+ * The verdict of the cypress.* AC is an evidence line.
+ *
+ * @param array<string, array{0: string, 1: string}> $verdicts
+ * @return array{lines: list<string>, left: list<string>}
+ */
+function ws_acs_checks(string $root, array $verdicts, string $deviations): array
+{
+    require_once dirname(__DIR__, 2) . '/boot-and-verify/scripts/verifier-acs.php';
+    ['ids' => $ids, 'problems' => $left] = va_expected($root);
+    $have = array_map('strval', array_keys($verdicts));
+    $missing = array_values(array_diff($ids, $have));
+    $waived = array_values(array_filter($missing, static fn (string $id): bool => (bool) preg_match('/\bAC\s*' . preg_quote($id, '/') . '(?![\w.-])/i', $deviations)));
+    $open = array_values(array_diff($missing, $waived));
+    $added = array_values(array_diff($have, $ids));
+    $lines = [VA_FILE . ': ' . count($ids) . ' AC(s); ' . (count($ids) - count($missing)) . ' with a verdict'
+        . ($waived !== [] ? '; no verdict, named in --deviations: ' . implode(', ', $waived) : '')
+        . ($added !== [] ? '; added: ' . implode(', ', $added) : '')];
+    if ($left === [] && $open !== []) {
+        $left[] = 'no verdict for AC ' . implode(', ', array_slice($open, 0, 8)) . (count($open) > 8 ? ' and ' . (count($open) - 8) . ' more' : '') . ' of ' . VA_FILE . ' (hand them to the verifier, or name each as `AC <id>` in --deviations)';
+    }
+    foreach ($ids as $id) {
+        if (str_starts_with($id, 'cypress.')) {
+            $lines[] = 'cypress: ' . $id . ' — ' . (isset($verdicts[$id]) ? trim($verdicts[$id][0] . ' ' . $verdicts[$id][1]) : 'no verdict');
         }
     }
 
@@ -1082,7 +1157,79 @@ function ws_rehearsal_beats(string $markdown): array
 }
 
 /**
- * @param array<string, string|bool> $options
+ * The --result files of `done`: each must resolve (symlinks included) to a file inside the project's .ai-dev/ folder.
+ *
+ * @param list<string> $paths
+ *
+ * @return list<string>|string the paths relative to the project, or the reason of the refusal
+ */
+function ws_result_paths(string $root, array $paths): array|string
+{
+    $rels = [];
+    foreach ($paths as $path) {
+        $real = realpath(str_starts_with($path, '/') ? $path : $root . '/' . $path);
+        if ($real === false || !is_file($real)) {
+            return "refused: --result {$path} is not a file; nothing written";
+        }
+        if (!str_starts_with($real, $root . '/' . WS_AI_DEV . '/')) {
+            return "refused: --result {$path} resolves to {$real}, outside the project's " . WS_AI_DEV . "/ folder; nothing written";
+        }
+        $rels[] = substr($real, strlen($root) + 1);
+    }
+
+    return $rels;
+}
+
+/**
+ * The check of one sub-agent result: the RETURN lines of the brief (VERDICT, FILES, FINDINGS, LEFT, in this
+ * order, each once; FINDINGS may go on over the next lines), VERDICT pass and LEFT none. Blank lines are allowed.
+ *
+ * @return array{left: list<string>, evidence: string}
+ */
+function ws_result_check(string $root, string $rel): array
+{
+    $text = (string) file_get_contents($root . '/' . $rel);
+    $seen = [];
+    $values = [];
+    $problem = null;
+    foreach (preg_split('/\R/', $text) ?: [] as $i => $line) {
+        if (trim($line) === '') {
+            continue;
+        }
+        if (preg_match('/^(' . implode('|', WS_RESULT_KEYS) . '):[ \t]*(.*)$/', $line, $m)) {
+            $expected = WS_RESULT_KEYS[count($seen)] ?? null;
+            if ($m[1] !== $expected) {
+                $problem = $expected === null ? "a second {$m[1]} line" : "{$m[1]} where {$expected} belongs";
+
+                break;
+            }
+            $seen[] = $m[1];
+            $values[$m[1]] = trim($m[2]);
+
+            continue;
+        }
+        if (end($seen) !== 'FINDINGS') {
+            $problem = 'line ' . ($i + 1) . ' is not a RETURN line';
+
+            break;
+        }
+    }
+    if ($problem === null && count($seen) < count(WS_RESULT_KEYS)) {
+        $problem = 'no ' . WS_RESULT_KEYS[count($seen)] . ' line';
+    }
+    $left = [];
+    if ($problem !== null) {
+        $left[] = "result {$rel}: not the RETURN format ({$problem}) — send the brief once more";
+    } else {
+        preg_match('/^pass\b/i', $values['VERDICT']) || $left[] = "result {$rel}: VERDICT {$values['VERDICT']}";
+        strcasecmp($values['LEFT'], 'none') === 0 || $left[] = "result {$rel}: LEFT {$values['LEFT']}";
+    }
+
+    return ['left' => $left, 'evidence' => "Sub-agent result: `{$rel}`\n\n```\n" . rtrim($text) . "\n```"];
+}
+
+/**
+ * @param array<string, string|bool|list<string>> $options
  */
 function ws_done(string $root, string $step, array $options): int
 {
@@ -1112,8 +1259,14 @@ function ws_done(string $root, string $step, array $options): int
         return 0;
     }
     $expect = isset($options['expect']) && is_string($options['expect']) ? (int) $options['expect'] : null;
-    if ($expect === null && in_array($key, WS_NEEDS_VERIFIER, true)) {
-        fwrite(STDERR, "done {$key} needs --expect <N>: the count of ACs handed to the verifier, numbered 1..N. Nothing written.\n");
+    if ($expect !== null && $key !== 'build') {
+        fwrite(STDERR, "--expect belongs to done build only, not to {$row['step']}: done boot-and-verify takes its AC ids from .ai-dev/verifier-acs.md (verifier-acs.php write). Nothing written.\n");
+
+        return 2;
+    }
+    $results = ws_result_paths($root, is_array($options['result'] ?? null) ? $options['result'] : []);
+    if (is_string($results)) {
+        fwrite(STDERR, $results . "\n");
 
         return 2;
     }
@@ -1126,9 +1279,12 @@ function ws_done(string $root, string $step, array $options): int
 
             return 2;
         }
-        $gate = ws_gate($root, WS_GATED[$key]);
+        $gate = ws_gate($root, WS_GATED[$key], WS_GATE_SCOPE[$key] ?? null);
         $gateSummary = $gate['summary'];
         $evidence[] = "Gate: `{$gate['command']}` (exit {$gate['exit']})\n\n```json\n" . rtrim($gate['output']) . "\n```";
+        if ($gate['deferred'] > 0) {
+            $evidence[] = 'Deferred: ' . ws_deferred_text($gate['deferred']) . ' (`deferred` and `deferredFindings` in the gate output; `done project-data` runs `gate --strict`, which gates them).';
+        }
         if ($gate['left'] !== null) {
             $left[] = $gate['left'];
         }
@@ -1137,6 +1293,11 @@ function ws_done(string $root, string $step, array $options): int
     $left = array_merge($left, $files['left']);
     if ($files['lines'] !== []) {
         $evidence[] = "Files:\n" . implode("\n", array_map(static fn (string $l): string => '- ' . $l, $files['lines']));
+    }
+    foreach ($results as $resultRel) {
+        $result = ws_result_check($root, $resultRel);
+        $left = array_merge($left, $result['left']);
+        $evidence[] = $result['evidence'];
     }
     if ($evidence === []) {
         $evidence[] = 'No gate and no file check for this step.';
@@ -1156,7 +1317,8 @@ function ws_done(string $root, string $step, array $options): int
     }
 
     $outcome = isset($options['outcome']) && is_string($options['outcome']) && $options['outcome'] !== '' ? $options['outcome'] : null;
-    $note = $done ? ($outcome !== null ? $outcome . ' — ' : '') . 'evidence: ' . $evidenceRel : null;
+    $deferredNote = isset($gate) && $gate['deferred'] > 0 ? ws_deferred_text($gate['deferred']) . ' — ' : '';
+    $note = $done ? ($outcome !== null ? $outcome . ' — ' : '') . $deferredNote . 'evidence: ' . $evidenceRel : null;
     $updated = ws_update_row($root, $state, $number, static fn (array $current): array => [$status, $note]);
     if (is_string($updated)) {
         fwrite(STDERR, $updated . "\n");
@@ -1335,6 +1497,13 @@ function ws_main(array $argv): int
         $arg = $args[$i];
         if ($arg === '--hosts-declined') {
             $options['hosts-declined'] = true;
+        } elseif ($arg === '--result') {
+            if (!isset($args[$i + 1])) {
+                fwrite(STDERR, "--result needs a file. Run: php wizard-step.php --help\n");
+
+                return 2;
+            }
+            $options['result'][] = $args[++$i];
         } elseif (in_array($arg, ['--state', '--outcome', '--deviations', '--expect'], true)) {
             if (!isset($args[$i + 1])) {
                 fwrite(STDERR, "{$arg} needs a value. Run: php wizard-step.php --help\n");
@@ -1386,6 +1555,11 @@ function ws_main(array $argv): int
     $step = $positional[1] ?? '';
     if (!empty($options['hosts-declined']) && $mode !== 'done') {
         fwrite(STDERR, "--hosts-declined belongs to done boot-and-verify only. Nothing written. Run: php wizard-step.php --help\n");
+
+        return 2;
+    }
+    if (isset($options['result']) && $mode !== 'done') {
+        fwrite(STDERR, "--result belongs to done only. Nothing written. Run: php wizard-step.php --help\n");
 
         return 2;
     }

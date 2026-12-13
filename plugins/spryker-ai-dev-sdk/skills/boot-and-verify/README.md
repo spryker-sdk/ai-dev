@@ -97,14 +97,15 @@ flowchart TD
 | [`references/iteration-ladder.md`](references/iteration-ladder.md) | The §3b ladder in full — which rung (validate, targeted import, reset, clean-data + up) each kind of change needs, and how a rebuild is gated and counted. |
 | [`references/verify-gates.md`](references/verify-gates.md) | The §4 per-store gates in detail — what each one asserts and what a false green looks like. |
 | [`references/test-infrastructure.md`](references/test-infrastructure.md) | The test-infrastructure checks behind §4c — the codeception seed and the `cy:run` half that boot-and-verify carries. |
-| [`references/verifier-acs.md`](references/verifier-acs.md) | The §4c ACs to hand the `spryker-verifier` agent, and how to treat a verifier FAIL/BLOCKED. |
+| [`references/verifier-acs.md`](references/verifier-acs.md) | The §4c AC list that `verifier-acs.php` builds (the ids and what passes), facts for the verifier prompt, and how to treat a verifier FAIL/BLOCKED. |
+| [`scripts/verifier-acs.php`](scripts/verifier-acs.php) | Builds `.ai-dev/verifier-acs.md` from the setup decisions and the project: one AC per line with a stable id, the actor and the pass condition, and the checks left out with the reason. `wizard-step.php done boot-and-verify` builds it again and takes the expected ids from it. |
 | [`references/close.md`](references/close.md) | The §5 go-live debt list and the `/etc/hosts` line at the close. |
 | [`references/verify-recipes.md`](references/verify-recipes.md) | The **mechanics** of every gate and probe — exact commands, clients, schema notes and the known false-signal traps. SKILL.md owns the order; this owns how each is run. Read it before probing rather than hand-building commands. |
 
 Scripts this skill calls: `validate.php boot-log` in
 [`spryker-import-tools`](../spryker-import-tools/README.md) reads the boot or reset log; in
 [`project-starter-wizard/scripts/`](../project-starter-wizard/README.md), `wizard-step.php done
-boot-and-verify` closes the step (gate, verifier report, design acceptance) and `pitfalls.php` looks an
+boot-and-verify` closes the step (gate, verifier report against the AC list, design acceptance) and `pitfalls.php` looks an
 error up in the Known-traps catalog
 ([`pitfalls.md`](../project-starter-wizard/references/pitfalls.md)) before any diagnosis from scratch.
 

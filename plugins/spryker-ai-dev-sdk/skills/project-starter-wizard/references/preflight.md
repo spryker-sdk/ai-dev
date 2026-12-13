@@ -28,6 +28,10 @@
 - **Some missing** → ONE `⚠ ACTION NEEDED` at the top of the interview: one sentence ("lets your browser open the demo shop; it asks for your computer password once") and the command the script prints, in its own `bash` block, listing only the missing names. Never run `sudo` yourself. `boot-and-verify` §2 re-checks against the line `docker/sdk bootstrap` prints — that line is the final word, because a region or domain change alters the names.
 - **NOT CHECKED** → the script cannot see the hosts file: it runs inside the Docker PHP fallback container (the container has its own `/etc/hosts`), or the file cannot be read. This is not a missing-names finding: ask for no line now. `boot-and-verify` §2 checks the names.
 
+## Before step 1 — the gate baseline check
+
+`php $WZ/preflight.php --only baseline` checks `baselineSafe: true`, no errors, findings in at least one group (captured in §0, on the pristine clone; without it, a `preflight-baseline.json` is checked). `gate baseline: sound` → go on. Any other `gate baseline:` line (missing, or a poisoned all-empty or `baselineSafe: false` file, §0) counts as missing. With the state file present the exit is 0 either way: read the line. If it is missing, say so and do NOT capture one now — the clone is no longer untouched, and a late "baseline" records this run's own damage as shipped state.
+
 ## Still an unmodified demoshop — the gate
 
 - **Still an unmodified demoshop — the question that decides this gate.** This run deletes CI files, region dirs, catalog rows and (at boot) re-imports data. On an untouched demoshop that destroys nothing. On a project someone has already customized it destroys their work. So the gate is **"has this been customized into a project?"** — not "has it been booted" and not "is the tree clean".

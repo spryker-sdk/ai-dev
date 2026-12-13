@@ -213,7 +213,8 @@ Hand off to the project track. Nothing here is this skill's to do:
 - **`define-stores`** for the store/locale/currency shape the demo needs;
 - **`translate-content`** when the demo names wording in another language or register;
 - **`match-reference-design`** for the look, against the phase-3 spec;
-- **`boot-and-verify`** for the boot and the independent verdict; for an AC behind a login, do the
+- **`boot-and-verify`** for the boot and the independent verdict, on its built AC list
+  (`.ai-dev/verifier-acs.md`; `done build` checks the same ids); for an AC behind a login, do the
   script logins of [references/logins.md](references/logins.md) first and put its table into the verifier prompt;
 - **`spryker-customization`** for every row confirmed as "a small working version", invoked with the
   **demo preset** (its Step 0): PoC quality bar, screenshots on, everything else off. Hand it the row
@@ -357,12 +358,11 @@ harvesting, design or data mechanics.**
   phase-3 spec, and take its coverage record; do not pre-fetch, do not fetch on its behalf, and do not reach into the
   source site yourself.
 - **Sub-agents, in every run mode:** read `../project-starter-wizard/references/autonomous-runs.md` § 2
-  before the first dispatch. Delegate only large, independent steps (the catalogue, each small working
-  version, the rehearsal walks, verification) and keep short steps here. Give each sub-agent one item:
-  one small working version, one group of defects on the same page or in the same module, or one stage
-  of a large catalogue (harvest conversion, catalogue import files, content). Use `spryker-verifier`
-  for verification and `spryker-data-seeder` for a small seed. A sub-agent past about 150k tokens of
-  context hands its rest to a fresh one with a short hand-over: what is done, what is left, the files.
+  before the first dispatch. Its table names where each step runs: phase 5 as the wizard steps, each
+  small working version and each fix batch in a sub-agent, the walks in `spryker-verifier`, the
+  bookkeeping here. Give each sub-agent one item and the brief of § 2. Close the step with
+  `php $WZ/wizard-step.php done <step> --result <file>`. Before the first sub-agent after the boot,
+  write `.ai-dev/subagent-handover.md`.
 
 ---
 

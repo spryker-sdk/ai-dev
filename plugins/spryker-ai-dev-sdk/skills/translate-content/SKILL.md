@@ -69,6 +69,10 @@ Repeat per column family and per file group. Because apply is one command over m
 
 Before you dispatch a translator sub-agent, read `references/translator-prompt.md` and paste its block into every dispatch.
 
+## Where it runs
+
+Standalone, the skill runs in the session that loaded it. In a wizard run, it runs in sub-agents (`../project-starter-wizard/references/autonomous-runs.md` § 2, translate-content). A sub-agent with no sub-agent tool does not dispatch the translators. It writes each translator prompt, with the block above, to `.ai-dev/translate/prompts/<locale>.<NN>.md` and returns `LEFT: translators: <prompt files>`. The main session starts one translator per file, then a new sub-agent for the rest: assemble, gates, apply, import, Verify.
+
 ## Preservation rules (bake into the translator prompt)
 
 Keep intact, translating only the surrounding prose: `{{tokens}}` / `%s` / `%min%`-style placeholders, HTML markup + attributes (translate text nodes only), units and numbers, and brand / proper names. A translation that drops a token or breaks markup is a defect.

@@ -66,9 +66,11 @@ up_front:                               # the one sitting (SKILL.md, Run modes) 
   the confirmation.
 - **A step is `done` only with its evidence, and only
   `php $WZ/wizard-step.php done <step>` writes it** (`$WZ`: `SKILL.md` → Locations). It checks
-  `build` → `--expect <N>`, the count of ACs handed to the verifier (numbered 1..N), and
-  `.ai-dev/verifier-report.md` with a `VERDICT <ac>: PASS|FAIL|BLOCKED` line for each AC of 1..N (a FAIL or BLOCKED
-  refuses `done` unless `--deviations` names it as `AC <id>`; two lines that disagree for one AC are a
+  `build` → `.ai-dev/verifier-report.md` with a `VERDICT <ac>: PASS|FAIL|BLOCKED` line for each id of
+  `.ai-dev/verifier-acs.md`, the list that `boot-and-verify` builds with `verifier-acs.php` (more ids are added ACs
+  and are accepted). On a clone with no `.ai-dev/project-setup.md` there is no list: pass `--expect <N>` and number
+  the ACs 1..N; then each of 1..N needs a verdict and no other id is allowed. A FAIL or BLOCKED
+  refuses `done` unless `--deviations` names it as `AC <id>`, and so does an id of the list without a verdict; two lines that disagree for one AC are a
   finding; a report older than the last rebuild log is out of date), and a `.ai-dev/design-acceptance.md` newer than the newest
   template or style edit and the last rebuild; `rehearsal` → `gate --strict`, `.ai-dev/rehearsal.md`
   with no pending beat, one row for each `### <id>` of `## Needs` and no other row, each result `pass`,
