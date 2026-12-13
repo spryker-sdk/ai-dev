@@ -18,7 +18,7 @@
  * Usage:
  *   php $UP/api-smoke.php [--app glue,glue-backend] [--user <app>=<user>]... [--spec <app>=<file>]...
  *                         [--deploy-file deploy.dev.yml] [--region <region or store>] [--max 300]
- *                         [--timeout 30] [--insecure] [--allow-remote] [--baseline [--force]] [--limit N] [--category <name>]
+ *                         [--timeout 30] [--insecure] [--baseline [--force]] [--limit N] [--category <name>]
  *
  *   --app       the Glue applications to call (default: each of glue, glue-storefront, glue-backend
  *               that the deploy file names)
@@ -29,7 +29,7 @@
  * GET only. A path with a parameter is called with the id of the first item (`data[0].id`) of the
  * collection route before the parameter (`/carts/{id}` with the first id of `/carts`); a path with a
  * second parameter, or without such an id, is skipped and named in the report. Only hosts the deploy
- * file names; redirects are not followed.
+ * file names, and only when each of them is local (df_is_local_host()); redirects are not followed.
  *
  * Findings: a 5xx (new against the baseline), a changed status code, changed top-level response keys,
  * no answer. A route that answers 200 without credentials is a NOTE, not a finding.
@@ -72,8 +72,9 @@ const AS_ACTIONS = [
 const AS_HELP = <<<'HELP'
 Usage: php api-smoke.php [--app glue,glue-backend] [--user <app>=<user>]... [--spec <app>=<file>]...
                          [--deploy-file deploy.dev.yml] [--region <region or store>] [--max 300]
-                         [--timeout 30] [--insecure] [--allow-remote] [--baseline [--force]] [--limit N] [--category <name>]
-Only local hosts (localhost, 127.0.0.1, ::1, *.local, *.localhost, *.test); others with --allow-remote.
+                         [--timeout 30] [--insecure] [--baseline [--force]] [--limit N] [--category <name>]
+Local hosts only: localhost, 127.0.0.0/8, ::1, *.local, *.localhost, *.test, or a name with loopback addresses only.
+Not local: a private address, host.docker.internal, a name that does not resolve. Requests go to the checked address, no proxy.
 Calls every GET route of the Glue applications without credentials and, with --user, with a token.
 --baseline writes api-smoke-baseline.json; a run without it compares with that file.
 No Glue application in the deploy file, or no OpenAPI document: --baseline records "not applicable"
@@ -247,7 +248,8 @@ function as_fill_path(string $template, array $ids): array
 }
 
 /**
- * One GET without redirects.
+ * One GET without redirects, only to a local host, at the address its check saw, without a proxy
+ * (df_curl_options()); else no request and the reason in 'error'.
  *
  * @param list<string> $headers
  *
@@ -255,6 +257,10 @@ function as_fill_path(string $template, array $ids): array
  */
 function as_request(string $url, array $headers, int $timeout, bool $insecure): array
 {
+    $pin = df_curl_options($url);
+    if (is_string($pin)) {
+        return ['status' => 0, 'body' => '', 'error' => $pin];
+    }
     static $handle = null;
     $handle ??= curl_init();
     curl_setopt_array($handle, [
@@ -267,7 +273,7 @@ function as_request(string $url, array $headers, int $timeout, bool $insecure): 
         CURLOPT_SSL_VERIFYHOST => $insecure ? 0 : 2,
         CURLOPT_USERAGENT => 'spryker-upgrade-api-smoke',
         CURLOPT_HTTPHEADER => $headers,
-    ]);
+    ] + $pin);
     $body = curl_exec($handle);
 
     return [
@@ -474,8 +480,7 @@ function as_main(array $argv): int
         $options[$name] = $values;
     }
     $insecure = in_array('--insecure', $argv, true);
-    $allowRemote = in_array('--allow-remote', $argv, true);
-    $unknown = array_values(array_filter(array_slice($argv, 1), static fn (string $a): bool => !in_array($a, ['--insecure', '--allow-remote'], true)));
+    $unknown = array_values(array_filter(array_slice($argv, 1), static fn (string $a): bool => $a !== '--insecure'));
     if ($unknown !== []) {
         fwrite(STDERR, 'Unknown argument: ' . $unknown[0] . "\n" . AS_HELP);
 
@@ -528,9 +533,9 @@ function as_main(array $argv): int
 
         return 2;
     }
-    $remote = df_remote_hosts($deploy);
-    if ($remote !== [] && !$allowRemote) {
-        fwrite(STDERR, sprintf("%s names hosts that are not local (%s): no request sent. Add --allow-remote only when the person names that environment.\n", $deployFile, implode(', ', $remote)));
+    $remote = df_remote_refusal($deploy, $deployFile);
+    if ($remote !== null) {
+        fwrite(STDERR, $remote . ".\n");
 
         return 2;
     }
@@ -638,7 +643,7 @@ function as_main(array $argv): int
         $user = isset($users[$app]) ? end($users[$app]) : null;
         if ($user !== null) {
             ob_start();
-            $loginExit = sr_login($root, $deploy, $deployFile, AS_APPS[$app]['login'], $user, $region, null, null, $insecure, $allowRemote);
+            $loginExit = sr_login($root, $deploy, $deployFile, AS_APPS[$app]['login'], $user, $region, null, null, $insecure);
             $loginOutput = (string)ob_get_clean();
             $tokenFile = $loginExit === 0 ? sr_session_file($root, AS_APPS[$app]['login'], $user, 'token') : '';
             $token = $tokenFile !== '' && is_file($tokenFile) ? trim((string)file_get_contents($tokenFile)) : '';

@@ -241,8 +241,9 @@ unlink($project . '/vendor/autoload.php');
 [$helpCode, $helpOut] = runtime($project, ['--help']);
 check('--help: exit 0, the output, flags and exit codes of each call', $helpCode === 0 && str_contains($helpOut, 'env       One line per application endpoint') && str_contains($helpOut, '--limit: lines per role') && str_contains($helpOut, '--insecure: accept a self-signed certificate') && str_contains($helpOut, 'Exit codes:') && runtime($project, ['login', '--help'])[0] === 0);
 check('--help: the fetch call and its exit codes', str_contains($helpOut, 'php runtime.php fetch <app> <path> --as <user>') && str_contains($helpOut, 'fetch     One GET') && str_contains($helpOut, "  fetch          0 HTTP 200"));
-check('--help: at most 25 lines', substr_count($helpOut, "\n") <= 25);
-check('--help: local hosts only, --allow-remote for login, fetch and smoke', str_contains($helpOut, 'Login, fetch, smoke: only local hosts (localhost, 127.0.0.1, ::1, *.local, *.localhost, *.test); others with --allow-remote.') && substr_count($helpOut, '[--allow-remote]') === 3);
+check('--help: at most 26 lines', substr_count($helpOut, "\n") <= 26);
+check('--help: local hosts only for login, fetch and smoke, the rule and what is not local, no --allow-remote', str_contains($helpOut, 'Login, fetch, smoke: local hosts only: localhost, 127.0.0.0/8, ::1, *.local, *.localhost, *.test, a name with loopback addresses only.')
+    && str_contains($helpOut, 'Not local: a private address, host.docker.internal, a name that does not resolve. Requests go to the checked address, no proxy.') && !str_contains($helpOut, 'allow-remote'));
 $fileHead = strstr((string)file_get_contents(SCRIPT_DIR . '/runtime.php'), 'const SR_HELP', true);
 check('--help is the only usage text: the file docblock points to it', str_contains($fileHead, '`php runtime.php --help`') && !str_contains($fileHead, 'Exit codes') && !str_contains($fileHead, 'php runtime.php login'));
 check('--help: the endpoint order (primal, then without an entry-point)', str_contains($helpOut, 'else the primal endpoint, then one without an entry-point'));
@@ -627,21 +628,90 @@ $outputs[] = $ignoreOut;
 check('login: a dangling .gitignore symlink -> exit 2, its target is not created', $ignoreCode === 2 && !file_exists($tmp . '/outside-gitignore') && !is_dir($ignoreLinked . '/.ai-dev/runtime/sessions'));
 
 // --- hosts that are not local ---
-check('local hosts: localhost, 127.0.0.1, ::1, *.local, *.localhost, *.test', df_is_local_host('localhost') && df_is_local_host('127.0.0.1') && df_is_local_host('[::1]') && df_is_local_host('Yves.DE.Shop.Local') && df_is_local_host('a.localhost') && df_is_local_host('shop.test') && !df_is_local_host('shop.example.com') && !df_is_local_host('local.example.com') && !df_is_local_host('127.0.0.2') && !df_is_local_host('shop.local.example.com'));
-write_file($project . '/deploy.remote.yml', str_replace("            boffice:\n                application: backoffice\n                endpoints:\n                    $local:", "            boffice:\n                application: backoffice\n                endpoints:\n                    backoffice.shop-prod.example.com:", (string)file_get_contents($project . '/deploy.local.yml')));
-check('remote hosts: the application hosts of the deploy file that are not local', df_remote_hosts(df_parse_yaml((string)file_get_contents($project . '/deploy.remote.yml'))) === ['backoffice.shop-prod.example.com']);
-$postsBeforeRemote = substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post');
-foreach (['login yves (a local host of a deploy file with a remote host)' => ['login', 'yves', 'sonia@shop.local'], 'login backoffice' => ['login', 'backoffice', 'admin@shop.local'], 'fetch' => ['fetch', 'yves', '/customer/overview', '--as', 'sonia@shop.local']] as $case => $remoteArgs) {
-    [$remoteCode, $remoteOut] = runtime($project, array_merge($remoteArgs, ['--deploy-file', 'deploy.remote.yml']));
-    $outputs[] = $remoteOut;
-    check("$case: a deploy file with a host that is not local -> exit 2, nothing requested, names --allow-remote", $remoteCode === 2 && str_contains($remoteOut, 'deploy.remote.yml names hosts that are not local: backoffice.shop-prod.example.com. Nothing was requested. Give --allow-remote') && !str_contains($remoteOut, 'logged in'));
+// The test seam of the resolver: a name the map does not hold does not resolve.
+$resolveMap = ['shop.test' => ['127.0.0.1'], 'shop.custom' => ['127.0.0.1'], 'shop.six' => ['::1'], 'shop.public' => ['93.184.216.34'], 'shop.vpn' => ['10.1.2.3'],
+    'shop.mixed' => ['127.0.0.1', '93.184.216.34'], 'host.docker.internal' => ['192.168.65.254']];
+$seam = ['AIDEV_HOOK_TEST' => '1', 'AIDEV_RESOLVE_MAP' => (string)json_encode($resolveMap)];
+putenv('AIDEV_HOOK_TEST=1');
+putenv('AIDEV_RESOLVE_MAP=' . $seam['AIDEV_RESOLVE_MAP']);
+check('local by the name rule: localhost, 127.0.0.0/8, ::1, *.local, *.localhost, *.test', df_is_local_host('localhost') && df_is_local_host('127.0.0.1') && df_is_local_host('127.0.0.2') && df_is_local_host('[::1]') && df_is_local_host('Yves.DE.Shop.Local') && df_is_local_host('a.localhost') && df_is_local_host('shop.test'));
+check('local by the resolver: a name whose addresses are all loopback (IPv4 or IPv6)', df_is_local_host('shop.custom') && df_is_local_host('SHOP.CUSTOM.') && df_is_local_host('shop.six'));
+check('not local, with what the name resolves to: a public, a private, a mixed, a Docker Desktop name, a name that does not resolve, a private or public IP', function_exists('df_host_text')
+    && df_host_text('shop.vpn') === 'shop.vpn (resolves to 10.1.2.3)' && df_host_text('shop.nowhere') === 'shop.nowhere (does not resolve)' && df_host_text('[::1]') === '::1'
+    && !df_is_local_host('shop.public') && !df_is_local_host('shop.vpn') && !df_is_local_host('shop.mixed') && !df_is_local_host('host.docker.internal')
+    && !df_is_local_host('shop.nowhere') && !df_is_local_host('local.example.com') && !df_is_local_host('shop.local.example.com') && !df_is_local_host('10.0.0.5') && !df_is_local_host('192.168.1.10') && !df_is_local_host('172.16.0.1') && !df_is_local_host('0.0.0.0') && !df_is_local_host('8.8.8.8'));
+check('the resolver seam counts only with AIDEV_HOOK_TEST=1', (static function (): bool {
+    $withFlag = df_is_local_host('shop.custom');
+    putenv('AIDEV_HOOK_TEST');
+    $withoutFlag = df_is_local_host('shop.custom');
+    putenv('AIDEV_HOOK_TEST=1');
+
+    return $withFlag && !$withoutFlag;
+})());
+$pinned = function_exists('df_curl_options') ? df_curl_options('http://shop.custom:8080/x') : null;
+check('a resolved local name: the request connects to the checked address, no proxy', $pinned === [CURLOPT_PROXY => '', CURLOPT_RESOLVE => ['shop.custom:8080:127.0.0.1']]
+    && df_curl_options('https://shop.six/x') === [CURLOPT_PROXY => '', CURLOPT_RESOLVE => ['shop.six:443:[::1]']] && df_curl_options('http://127.0.0.1:1/') === [CURLOPT_PROXY => '']);
+check('no request to a name that is not local, or to a local name that does not resolve', function_exists('df_curl_options') && df_curl_options('http://shop.mixed/') === 'shop.mixed (resolves to 127.0.0.1, 93.184.216.34) is not a local host: nothing requested'
+    && df_curl_options('http://shop.nowhere.local/') === 'shop.nowhere.local does not resolve: nothing requested');
+
+$hostDeploy = static fn (string $endpoint): string => str_replace("            boffice:\n                application: backoffice\n                endpoints:\n                    $local:", "            boffice:\n                application: backoffice\n                endpoints:\n                    $endpoint:", (string)file_get_contents($project . '/deploy.local.yml'));
+foreach (['a .test name' => 'shop.test', 'a custom name that resolves to 127.0.0.1' => 'shop.custom', 'a name that resolves to ::1' => 'shop.six'] as $case => $name) {
+    write_file($project . '/deploy.named.yml', $hostDeploy("$name:$port"));
+    [$namedCode, $namedOut] = runtime($project, ['login', 'backoffice', 'admin@shop.local', '--deploy-file', 'deploy.named.yml'], $seam);
+    $outputs[] = $namedOut;
+    // The system resolver does not know the name: a login proves the connection to the checked address.
+    $expected = $name === 'shop.six' ? 'no login: the host did not answer' : "backoffice admin@shop.local at http://$name:$port: logged in";
+    check("login: $case -> " . ($name === 'shop.six' ? 'local, connects to ::1 only' : 'local, logged in at the checked address'), $namedCode === ($name === 'shop.six' ? 3 : 0) && str_contains($namedOut, $expected));
 }
-check('login, fetch: nothing sent to the remote deploy file', substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post') === $postsBeforeRemote);
-[$allowCode, $allowOut] = runtime($project, ['login', 'yves', 'sonia@shop.local', '--deploy-file', 'deploy.remote.yml', '--allow-remote']);
-$outputs[] = $allowOut;
-check('login --allow-remote: the login runs', $allowCode === 0 && str_contains($allowOut, 'logged in (HTTP 200'));
+$postsBeforeRemote = substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post');
+$remoteCases = [
+    'a public address' => ['shop.public', 'shop.public (resolves to 93.184.216.34)'],
+    'a private address' => ['shop.vpn', 'shop.vpn (resolves to 10.1.2.3)'],
+    'loopback and another address' => ['shop.mixed', 'shop.mixed (resolves to 127.0.0.1, 93.184.216.34)'],
+    'a name that does not resolve' => ['shop.nowhere', 'shop.nowhere (does not resolve)'],
+    'host.docker.internal' => ['host.docker.internal', 'host.docker.internal (resolves to 192.168.65.254)'],
+    'a private IP address' => ['192.168.1.10', '192.168.1.10.'],
+];
+foreach ($remoteCases as $case => [$name, $text]) {
+    write_file($project . '/deploy.remote.yml', $hostDeploy("$name:$port"));
+    foreach (['login yves (a local host of the deploy file)' => ['login', 'yves', 'sonia@shop.local'], 'login backoffice' => ['login', 'backoffice', 'admin@shop.local'], 'fetch' => ['fetch', 'yves', '/customer/overview', '--as', 'sonia@shop.local']] as $call => $remoteArgs) {
+        [$remoteCode, $remoteOut] = runtime($project, array_merge($remoteArgs, ['--deploy-file', 'deploy.remote.yml']), $seam);
+        $outputs[] = $remoteOut;
+        check("$call, $case -> exit 2, one line: the host, what it resolves to, local shop only", $remoteCode === 2 && count(explode("\n", trim($remoteOut))) === 1
+            && str_contains($remoteOut, "deploy.remote.yml names a host that is not local: $text") && str_contains($remoteOut, 'These scripts work on a local shop only') && !str_contains($remoteOut, 'logged in'));
+    }
+}
+check('login, fetch: nothing sent to a deploy file with a host that is not local', substr_count((string)@file_get_contents($tmp . '/server/posts.log'), 'post') === $postsBeforeRemote);
+foreach (['login' => ['login', 'yves', 'sonia@shop.local', '--deploy-file', 'deploy.local.yml'], 'fetch' => $fetchArgs('yves', '/customer/overview', 'sonia@shop.local'), 'smoke' => ['smoke', '--app', 'backoffice', '--deploy-file', 'deploy.local.yml'], 'accounts' => ['accounts']] as $call => $callArgs) {
+    [$allowCode, $allowOut] = runtime($project, array_merge($callArgs, ['--allow-remote']));
+    check("$call --allow-remote: an unknown option -> exit 2, nothing requested", $allowCode === 2 && str_contains($allowOut, 'Unknown option or missing value: --allow-remote') && !str_contains($allowOut, 'logged in'));
+}
 [$remoteEnvCode, $remoteEnvOut] = runtime($project, ['env', '--deploy-file', 'deploy.remote.yml', '--app', 'backoffice']);
-check('env: sends no request, prints a deploy file with a remote host', $remoteEnvCode === 0 && str_contains($remoteEnvOut, 'http://backoffice.shop-prod.example.com '));
+check('env: sends no request, prints a deploy file with a host that is not local', $remoteEnvCode === 0 && str_contains($remoteEnvOut, 'http://192.168.1.10:' . $port . ' '));
+
+// --- no proxy, no redirect to a host that is not local: no cookie, no password leaves the machine ---
+$proxyEnv = ['http_proxy' => "http://127.0.0.1:$port2", 'HTTP_PROXY' => "http://127.0.0.1:$port2", 'ALL_PROXY' => "http://127.0.0.1:$port2", 'no_proxy' => '', 'NO_PROXY' => ''];
+$proxyBefore = (string)@file_get_contents($tmp . '/server2/requests.log');
+[$proxyCode, $proxyOut] = runtime($project, ['login', 'backoffice', 'admin@shop.local', '--deploy-file', 'deploy.local.yml'], $proxyEnv);
+$outputs[] = $proxyOut;
+[$proxyFetchCode, $proxyFetchOut] = runtime($project, $fetchArgs('yves', '/customer/overview', 'sonia@shop.local'), $proxyEnv);
+$outputs[] = $proxyFetchOut;
+check('login, fetch with a proxy in the environment: no request to the proxy, the login runs at the shop', $proxyCode === 0 && str_contains($proxyOut, 'logged in (HTTP 200') && $proxyFetchCode === 0 && (string)@file_get_contents($tmp . '/server2/requests.log') === $proxyBefore);
+$jarFile = $tmp . '/redirect.cookies';
+file_put_contents($jarFile, "# Netscape HTTP Cookie File\nshop.public\tFALSE\t/\tFALSE\t0\tsession\t$cookieValue\n");
+foreach ($proxyEnv as $name => $value) {
+    putenv("$name=$value");
+}
+$bypassDeploy = df_parse_yaml($hostDeploy("shop.public:$port2"));
+$redirected = sr_follow($bypassDeploy, ['status' => 302, 'url' => "http://$local/x", 'location' => "http://shop.public:$port2/steal", 'body' => '', 'error' => null], ['timeout' => 5, 'insecure' => false, 'cookieJar' => $jarFile]);
+foreach (array_keys($proxyEnv) as $name) {
+    putenv($name);
+}
+$proxyAfter = (string)@file_get_contents($tmp . '/server2/requests.log');
+check('a redirect to a host that is not local: refused before the request, no cookie sent (a host of the deploy file, the up-front check passed by)', str_contains((string)$redirected['response']['error'], 'shop.public (resolves to 93.184.216.34) is not a local host: nothing requested')
+    && $proxyAfter === $proxyBefore && !str_contains($proxyAfter, $cookieValue));
+putenv('AIDEV_HOOK_TEST');
+putenv('AIDEV_RESOLVE_MAP');
 proc_terminate($server);
 proc_close($server);
 proc_terminate($server2);
@@ -704,15 +774,17 @@ $recorder = static function (string $url) use (&$probed): array {
 
     return ['status' => 200, 'url' => $url, 'location' => null, 'body' => '', 'error' => null];
 };
+putenv('AIDEV_HOOK_TEST=1');
+putenv('AIDEV_RESOLVE_MAP=' . json_encode(['bo.example.com' => ['93.184.216.34']]));
 $smokeRemote = sr_smoke($remoteSmoke, ['backoffice'], null, false, $recorder, 'deploy.prod.yml');
-check('smoke: a host that is not local -> refused, no request', is_string($smokeRemote) && str_contains($smokeRemote, 'deploy.prod.yml names hosts that are not local: bo.example.com') && $probed === []);
-$smokeAllowed = sr_smoke($remoteSmoke, ['backoffice'], null, false, $recorder, 'deploy.prod.yml', true);
-check('smoke with --allow-remote: the request goes to the host', is_array($smokeAllowed) && $probed === ['http://bo.example.com/security-gui/login']);
+putenv('AIDEV_HOOK_TEST');
+putenv('AIDEV_RESOLVE_MAP');
+check('smoke: a host that is not local -> refused, no request', is_string($smokeRemote) && str_contains($smokeRemote, 'deploy.prod.yml names a host that is not local: bo.example.com (resolves to 93.184.216.34)') && $probed === []);
 $smokeRemoteProject = $tmp . '/smoke-remote';
 write_file($smokeRemoteProject . '/composer.json', '{}');
 write_file($smokeRemoteProject . '/deploy.dev.yml', str_replace("'127.0.0.1:1'", 'bo.example.com', (string)file_get_contents($smokeProject . '/deploy.dev.yml')));
-[$smokeRemoteCode, $smokeRemoteOut] = runtime($smokeRemoteProject, ['smoke', '--app', 'backoffice']);
-check('smoke CLI: a host that is not local -> exit 2, nothing written', $smokeRemoteCode === 2 && str_contains($smokeRemoteOut, '--allow-remote') && !is_dir($smokeRemoteProject . '/.ai-dev'));
+[$smokeRemoteCode, $smokeRemoteOut] = runtime($smokeRemoteProject, ['smoke', '--app', 'backoffice'], ['AIDEV_HOOK_TEST' => '1', 'AIDEV_RESOLVE_MAP' => '{"bo.example.com":["93.184.216.34"]}']);
+check('smoke CLI: a host that is not local -> exit 2, the host and its address, nothing written', $smokeRemoteCode === 2 && str_contains($smokeRemoteOut, 'bo.example.com (resolves to 93.184.216.34)') && !is_dir($smokeRemoteProject . '/.ai-dev'));
 
 $cleanup = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($cleanup as $entry) {

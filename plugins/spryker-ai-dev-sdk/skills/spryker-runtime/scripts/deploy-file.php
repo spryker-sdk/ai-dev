@@ -4,8 +4,9 @@
  * The facts of a Spryker deploy file (deploy.*.yml), read with the project's symfony/yaml in a child
  * process or, without a result from it, with a YAML subset that refuses syntax outside the subset: the applications
  * with their hosts, scheme, port, session cookie name and container, the services, the Glue entry
- * points, the dynamic multi-store mode and the hosts that are not local. Shared by spryker-runtime
- * and spryker-refresher.
+ * points, the dynamic multi-store mode, the rule for a local shop host, and the curl options that
+ * connect a request to the checked address of its host. Shared by spryker-runtime, spryker-refresher,
+ * spryker-upgrade and boot-and-verify.
  */
 
 declare(strict_types=1);
@@ -372,19 +373,114 @@ function df_applications(array $deploy): array
 }
 
 /**
- * Is $host a local development host: localhost, 127.0.0.1, ::1, or a name under .local, .localhost
- * or .test?
+ * Test seam: a JSON object, host name => list of addresses, in place of the system resolver. It counts
+ * only when AIDEV_HOOK_TEST=1 is set too. A name that the map does not hold does not resolve.
  */
-function df_is_local_host(string $host): bool
-{
-    $host = strtolower(trim($host, '[]'));
+const DF_RESOLVE_SEAM = 'AIDEV_RESOLVE_MAP';
 
-    return in_array($host, ['localhost', '127.0.0.1', '::1'], true) || preg_match('/\.(local|localhost|test)$/', $host) === 1;
+/** The rule of df_is_local_host(), for help texts and refusals. */
+const DF_LOCAL_RULE = 'localhost, 127.0.0.0/8, ::1, a name under .local, .localhost or .test, or a name whose addresses are all loopback addresses';
+
+/**
+ * Is $address a loopback address: 127.0.0.0/8, ::1, or 127.0.0.0/8 mapped to IPv6 (::ffff:127.x.x.x)?
+ */
+function df_is_loopback(string $address): bool
+{
+    $packed = @inet_pton(trim($address, '[]'));
+    if (!is_string($packed)) {
+        return false;
+    }
+    if (strlen($packed) === 4) {
+        return $packed[0] === "\x7f";
+    }
+
+    return $packed === inet_pton('::1') || (substr($packed, 0, 12) === str_repeat("\0", 10) . "\xff\xff" && $packed[12] === "\x7f");
 }
 
 /**
- * The application hosts of the deploy file that are not local (df_is_local_host()). A caller that
- * sends requests to the hosts refuses them unless the person gives --allow-remote.
+ * Is $host local by its name alone: localhost, a loopback address, or a name under .local, .localhost
+ * or .test? The name rule does not resolve the name.
+ */
+function df_is_local_name(string $host): bool
+{
+    $host = rtrim(strtolower(trim($host, '[]')), '.');
+
+    return $host === 'localhost' || df_is_loopback($host) || preg_match('/\.(local|localhost|test)$/', $host) === 1;
+}
+
+/**
+ * The addresses of $host, IPv4 and IPv6, sorted, without duplicates; [] when the name does not
+ * resolve. An IP address is its own address. The system resolver answers: getaddrinfo() through
+ * socket_addrinfo_lookup() (ext-sockets) reads /etc/hosts and DNS for both families. Without
+ * ext-sockets, gethostbynamel() gives IPv4 (it reads /etc/hosts) and dns_get_record(DNS_AAAA) gives
+ * IPv6: on Linux it asks DNS only, so an IPv6 line of /etc/hosts is not seen. The answer is cached per
+ * name: the check and the connection use the same addresses (df_curl_options()).
+ *
+ * @return list<string>
+ */
+function df_resolve(string $host): array
+{
+    static $cache = [];
+    $host = rtrim(strtolower(trim($host, '[]')), '.');
+    if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+        return [$host];
+    }
+    $seam = getenv('AIDEV_HOOK_TEST') === '1' ? getenv(DF_RESOLVE_SEAM) : false;
+    $key = (is_string($seam) ? $seam : '') . '|' . $host;
+    if (isset($cache[$key])) {
+        return $cache[$key];
+    }
+    $addresses = [];
+    if (is_string($seam) && $seam !== '') {
+        $map = json_decode($seam, true);
+        $addresses = is_array($map) ? array_map('strval', (array)($map[$host] ?? [])) : [];
+    } elseif ($host !== '' && function_exists('socket_addrinfo_lookup')) {
+        foreach (@socket_addrinfo_lookup($host, null, ['ai_socktype' => SOCK_STREAM]) ?: [] as $info) {
+            $address = socket_addrinfo_explain($info)['ai_addr'] ?? [];
+            $addresses[] = (string)($address['sin_addr'] ?? $address['sin6_addr'] ?? '');
+        }
+    } elseif ($host !== '') {
+        $addresses = array_merge(gethostbynamel($host) ?: [], array_column(@dns_get_record($host, DNS_AAAA) ?: [], 'ipv6'));
+    }
+    $addresses = array_values(array_unique(array_filter($addresses, static fn (string $a): bool => filter_var($a, FILTER_VALIDATE_IP) !== false)));
+    sort($addresses);
+
+    return $cache[$key] = $addresses;
+}
+
+/**
+ * Is $host a shop host on the developer's machine? Local: the name rule (df_is_local_name()), or every
+ * address of the name is a loopback address. Not local: a name that does not resolve, a name with one
+ * address that is not loopback, a private address (10/8, 172.16/12, 192.168/16: a staging host in a
+ * VPN has one too), and Docker Desktop names such as host.docker.internal (a private or special address).
+ */
+function df_is_local_host(string $host): bool
+{
+    if (df_is_local_name($host)) {
+        return true;
+    }
+    $addresses = df_resolve($host);
+
+    return $addresses !== [] && array_filter($addresses, static fn (string $a): bool => !df_is_loopback($a)) === [];
+}
+
+/**
+ * $host with what it resolves to: `shop.example.com (resolves to 10.0.0.5)`, `shop.example.com (does
+ * not resolve)`, or the address alone.
+ */
+function df_host_text(string $host): string
+{
+    $host = trim($host, '[]');
+    if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+        return $host;
+    }
+    $addresses = df_resolve($host);
+
+    return $host . ($addresses === [] ? ' (does not resolve)' : ' (resolves to ' . implode(', ', $addresses) . ')');
+}
+
+/**
+ * The application hosts of the deploy file that are not local (df_is_local_host()).
  *
  * @return list<string>
  */
@@ -393,6 +489,55 @@ function df_remote_hosts(array $deploy): array
     $hosts = array_filter(array_column(df_applications($deploy), 'host'), static fn (string $host): bool => !df_is_local_host($host));
 
     return array_values(array_unique($hosts));
+}
+
+/**
+ * Why a script must not send requests to the hosts of the deploy file, or null: one line with each
+ * host that is not local and what it resolves to.
+ */
+function df_remote_refusal(array $deploy, string $deployFile): ?string
+{
+    $remote = df_remote_hosts($deploy);
+
+    return $remote === [] ? null : sprintf(
+        '%s names a host that is not local: %s. These scripts work on a local shop only (%s). Nothing was requested',
+        $deployFile,
+        implode(', ', array_map('df_host_text', $remote)),
+        DF_LOCAL_RULE
+    );
+}
+
+/**
+ * The curl options of a request to $url: CURLOPT_RESOLVE with the checked addresses of the host, so
+ * curl connects to the address that the check saw (a DNS change between the check and the request
+ * has no effect), and no proxy (a proxy from the environment would receive the request, its cookies
+ * and its credentials). A string with the reason when the host is not local or does not resolve:
+ * then send nothing.
+ *
+ * @return array<int, mixed>|string
+ */
+function df_curl_options(string $url): array|string
+{
+    $parts = parse_url($url);
+    $host = is_array($parts) ? trim((string)($parts['host'] ?? ''), '[]') : '';
+    if ($host === '') {
+        return sprintf('%s has no host: nothing requested', $url);
+    }
+    if (!df_is_local_host($host)) {
+        return sprintf('%s is not a local host: nothing requested', df_host_text($host));
+    }
+    $options = [CURLOPT_PROXY => ''];
+    if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+        return $options;
+    }
+    $addresses = df_resolve($host);
+    if ($addresses === []) {
+        return sprintf('%s does not resolve: nothing requested', $host);
+    }
+    $port = $parts['port'] ?? (strtolower((string)($parts['scheme'] ?? '')) === 'https' ? 443 : 80);
+    $list = implode(',', array_map(static fn (string $a): string => str_contains($a, ':') ? '[' . $a . ']' : $a, $addresses));
+
+    return $options + [CURLOPT_RESOLVE => array_values(array_unique([$host . ':' . $port . ':' . $list, strtolower($host) . ':' . $port . ':' . $list]))];
 }
 
 /**

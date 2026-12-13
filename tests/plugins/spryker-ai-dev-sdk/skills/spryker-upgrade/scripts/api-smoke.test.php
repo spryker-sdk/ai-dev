@@ -136,6 +136,8 @@ write_file($project . '/deploy.dev.yml', $deploy('127.0.0.1:' . $port));
 write_file($project . '/deploy.down.yml', $deploy('127.0.0.1:1'));
 $files = static fn (): bool => is_file($state . '/api-smoke-report.json') || is_file($state . '/api-smoke-baseline.json');
 
+[$allowCode, $allowOut] = smoke($project, $state, ['--allow-remote']);
+check('CLI: --allow-remote is an unknown argument -> exit 2, nothing written', $allowCode === 2 && str_contains($allowOut, 'Unknown argument: --allow-remote') && !$files());
 [$noListCode, $noListOut] = smoke($project, $state, []);
 check('CLI compare: no OpenAPI document and no baseline -> exit 2, nothing written', $noListCode === 2 && str_contains($noListOut, 'No route list') && !$files());
 [$naDocCode, $naDocOut] = smoke($project, $state, ['--baseline']);
@@ -162,9 +164,22 @@ write_file($state . '/openapi-glue-backend.json', (string)json_encode(['openapi'
 check('CLI: --user for an application that is not a Glue application -> exit 2', $badUserCode === 2 && !$files());
 [$noAppCode, $noAppOut] = smoke($project, $state, ['--app', 'glue-storefront']);
 check('CLI: an application the deploy file does not name -> exit 2', $noAppCode === 2 && str_contains($noAppOut, 'deploy.dev.yml has no such application') && !$files());
-write_file($project . '/deploy.remote.yml', $deploy('glue.example.com'));
-[$remoteCode, $remoteOut] = smoke($project, $state, ['--deploy-file', 'deploy.remote.yml', '--baseline']);
-check('CLI: a deploy file with a host that is not local -> exit 2 before any request, nothing written', $remoteCode === 2 && str_contains($remoteOut, 'not local (glue.example.com)') && str_contains($remoteOut, '--allow-remote') && !$files());
+/** The test seam of the resolver (deploy-file.php): a name the map does not hold does not resolve. */
+$resolveEnv = ['AIDEV_HOOK_TEST' => '1', 'AIDEV_RESOLVE_MAP' => (string)json_encode(['glue.example.com' => ['93.184.216.34'], 'glue.mixed' => ['127.0.0.1', '93.184.216.34'], 'glue.custom' => ['127.0.0.1']])];
+@unlink($serverDir . '/requests.log');
+foreach (['a public address' => ['glue.example.com', 'glue.example.com (resolves to 93.184.216.34)'], 'loopback and a public address' => ["glue.mixed:{$port}", 'glue.mixed (resolves to 127.0.0.1, 93.184.216.34)'], 'a name that does not resolve' => ['glue.nowhere', 'glue.nowhere (does not resolve)']] as $case => [$remoteHost, $text]) {
+    write_file($project . '/deploy.remote.yml', $deploy($remoteHost));
+    [$remoteCode, $remoteOut] = smoke($project, $state, ['--deploy-file', 'deploy.remote.yml', '--user', 'glue=karl@shop.local', '--baseline'], $resolveEnv);
+    check("CLI: a deploy file with a host that is not local ({$case}) -> exit 2 before any request, the host and what it resolves to, nothing written", $remoteCode === 2
+        && str_contains($remoteOut, "deploy.remote.yml names a host that is not local: {$text}") && str_contains($remoteOut, 'local shop only') && !$files() && !is_file($serverDir . '/requests.log'));
+}
+$customState = $tmp . '/custom-state';
+write_file($project . '/deploy.custom.yml', $deploy("glue.custom:{$port}"));
+[$customCode, $customOut] = smoke($project, $customState, ['--deploy-file', 'deploy.custom.yml', '--user', 'glue=karl@shop.local', '--baseline'], $resolveEnv);
+$customRequests = (string)@file_get_contents($serverDir . '/requests.log');
+check('CLI: a custom name that resolves to 127.0.0.1 -> local; the token request and the calls connect to the checked address', $customCode === 0 && is_file($customState . '/api-smoke-baseline.json')
+    && str_contains($customRequests, 'POST /access-tokens -') && str_contains($customRequests, 'GET /carts auth'));
+@unlink($serverDir . '/requests.log');
 [$downCode, $downOut] = smoke($project, $state, ['--deploy-file', 'deploy.down.yml', '--timeout', '2', '--baseline']);
 check('CLI: an application that answers no call -> exit 2, nothing written', $downCode === 2 && str_contains($downOut, 'answered no call') && !$files());
 [$badLoginCode, $badLoginOut] = smoke($project, $state, ['--user', 'glue=karl@shop.local', '--baseline'], ['SPRYKER_RUNTIME_PASSWORD' => 'wrong']);

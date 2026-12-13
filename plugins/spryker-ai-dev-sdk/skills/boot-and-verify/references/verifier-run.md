@@ -9,12 +9,13 @@ Detail behind `SKILL.md` §4c and `references/verifier-acs.md`.
 Run it from the project root, after `verifier-acs.php write` and after the stack is up:
 
 ```
-php <skill-dir>/scripts/verifier-run.php [--only <id,...>] [--allow-remote] [--insecure]
+php <skill-dir>/scripts/verifier-run.php [--only <id,...>] [--insecure]
 ```
 
 - `--only <id,...>`: check these script ids again. The other verdicts stay with their own time.
-- `--allow-remote`: send requests to deploy file hosts that are not local. Without it, such a host stops the run (exit 2). The first tile image of `listing.S.L` does not need it (see the table).
 - `--insecure`: accept a self-signed certificate.
+
+Every host of `deploy.dev.yml` must be local, or the run stops before any request (exit 2, one line with the host and what it resolves to). Local: `localhost`, `127.0.0.0/8`, `::1`, `*.local`, `*.localhost`, `*.test`, or a name whose addresses are all loopback addresses. A private address and `host.docker.internal` are not local. Each request connects to the checked address, never through a proxy. The first tile image of `listing.S.L` is the exception (see the table).
 
 Before the run, write the database and search data: `cp <skill-dir>/scripts/verifier-data.php .ai-dev/verifier-data.php`, then `script -q /dev/null docker/sdk cli php .ai-dev/verifier-data.php`. With mutagen, run `mutagen sync flush --all` before `verifier-run.php` reads the file. The search counts are the active product documents (`type:product_abstract`, `is-active:true`). Without a copy in the project, `--stdout` prints the JSON: `docker exec -i <namespace>_cli_1 bash -c 'set -a; . ~/env/<region>.env; set +a; php -- --stdout' < <skill-dir>/scripts/verifier-data.php > <file>`.
 
@@ -82,4 +83,4 @@ A script verdict BLOCKED means that the script cannot decide. The verifier check
 
 The ids for the verifier: the ids with the owner `verifier`, the ids that the script does not know (no verdict), and the script ids with BLOCKED. Hand them to spryker-verifier with their AC lines. Its verdict for a script id with BLOCKED counts instead of the script verdict.
 
-Exit codes: 0 every script id PASS; 1 a FAIL or a BLOCKED; 2 usage, no list, no setup, no deploy file, a host that is not local without `--allow-remote`, a symlinked `.ai-dev` folder or output file (nothing written).
+Exit codes: 0 every script id PASS; 1 a FAIL or a BLOCKED; 2 usage, no list, no setup, no deploy file, a host that is not local, a symlinked `.ai-dev` folder or output file (nothing written).

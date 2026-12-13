@@ -5,8 +5,8 @@
  * va_owner()). spryker-verifier checks the other ids. Usage, output and exit codes: VR_HELP.
  *
  * Read-only: GET requests, and the logins of runtime.php (a login form or a token request). Hosts: only those
- * of deploy.dev.yml, local ones only unless --allow-remote; the first tile image also from the host of its img
- * src (vr_image()). The database and search facts come from
+ * of deploy.dev.yml, and only when each of them is local (df_is_local_host()); the first tile image also from
+ * the host of its img src (vr_image()). The database and search facts come from
  * .ai-dev/verifier-data.json (verifier-data.php in the project container).
  */
 
@@ -60,7 +60,7 @@ const VR_NOT_KEY_ENDS = ['com', 'net', 'org', 'de', 'at', 'ch', 'nl', 'fr', 'uk'
 
 const VR_HELP = <<<'HELP'
 Usage (from the project root):
-  php verifier-run.php [--only <id,...>] [--allow-remote] [--insecure]
+  php verifier-run.php [--only <id,...>] [--insecure]
 
 Reads .ai-dev/verifier-acs.md (verifier-acs.php write) and checks every id with the owner `script`:
 storefront, auth, listing, home-blocks, type.<kind>, pdp-price, translation, raw-keys and app.* over HTTP
@@ -69,14 +69,16 @@ from .ai-dev/verifier-data.json. Writes .ai-dev/verifier-script.json (verdict, r
 the ids for the verifier), .ai-dev/verifier-script-report.md (`VERDICT <id>: PASS|FAIL|BLOCKED <reason>`)
 and .ai-dev/verifier-script-detail.md (the evidence per id: URL, status, the value found).
 --only        check these ids again; the other verdicts stay with their own time.
---allow-remote  send requests to deploy file hosts that are not local. The first tile image of the listing
-              check comes from the host that its img src names (a CDN is normal), with or without this
-              option: a GET of its first 1 KiB, no cookies, no redirect to another host.
 --insecure    accept a self-signed certificate.
+Hosts: every host of deploy.dev.yml must be local: localhost, 127.0.0.0/8, ::1, *.local, *.localhost, *.test,
+or a name with loopback addresses only. Not local: a private address, host.docker.internal, a name that does
+not resolve. Requests go to the checked address, no proxy. The first tile image of the listing check comes
+from the host that its img src names (a CDN is normal): a GET of its first 1 KiB, no cookies, no redirect to
+another host.
 The ids for the verifier: the ids with the owner `verifier`, the ids the script does not know, and the
 script ids with BLOCKED. Hand them to spryker-verifier.
 Exit codes: 0 every script id PASS; 1 a FAIL or a BLOCKED; 2 usage, no list, no setup, no deploy file, a
-host that is not local without --allow-remote, or a symlinked .ai-dev folder or output file (nothing written).
+host that is not local, or a symlinked .ai-dev folder or output file (nothing written).
 
 HELP;
 
@@ -161,7 +163,7 @@ function vr_path(string $url): string
  *
  * @return array<string, mixed>
  */
-function vr_context(string $root, ?array $deploy, array $setup, bool $insecure, bool $allowRemote): array
+function vr_context(string $root, ?array $deploy, array $setup, bool $insecure): array
 {
     $stores = [];
     $locales = [];
@@ -175,7 +177,7 @@ function vr_context(string $root, ?array $deploy, array $setup, bool $insecure, 
     }
 
     return ['root' => $root, 'deploy' => $deploy, 'setup' => $setup, 'stores' => $stores, 'locales' => $locales, 'storeOf' => $storeOf,
-        'insecure' => $insecure, 'allowRemote' => $allowRemote, 'files' => null, 'rows' => [], 'pages' => [], 'logins' => [], 'listing' => []];
+        'insecure' => $insecure, 'files' => null, 'rows' => [], 'pages' => [], 'logins' => [], 'listing' => []];
 }
 
 /** @return array<string, string> the import files: path => entity (cached) */
@@ -291,7 +293,7 @@ function vr_login(array &$ctx, string $app, ?string $store = null): array
         return $ctx['logins'][$app . '|' . $host] = ['ok' => false, 'file' => '', 'reason' => "no seeded account for the {$app} login (see `runtime.php accounts`)", 'user' => ''];
     }
     $args = ['login', $app, $user, '--host', $host];
-    $args = array_merge($args, $ctx['insecure'] ? ['--insecure'] : [], $ctx['allowRemote'] ? ['--allow-remote'] : []);
+    $args = array_merge($args, $ctx['insecure'] ? ['--insecure'] : []);
     $runtime = (string)realpath(__DIR__ . '/../../spryker-runtime/scripts/runtime.php');
     $process = proc_open(array_merge([PHP_BINARY, $runtime], $args), [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $ctx['root']);
     $output = is_resource($process) ? stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]) : '';
@@ -1232,14 +1234,13 @@ function vr_main(array $argv): int
     }
     $only = null;
     $insecure = false;
-    $allowRemote = false;
     for ($i = 0; $i < count($args); $i++) {
-        if ($args[$i] === '--insecure' || $args[$i] === '--allow-remote') {
-            $args[$i] === '--insecure' ? $insecure = true : $allowRemote = true;
+        if ($args[$i] === '--insecure') {
+            $insecure = true;
         } elseif ($args[$i] === '--only' && isset($args[$i + 1]) && trim($args[$i + 1]) !== '') {
             $only = array_values(array_filter(array_map('trim', explode(',', $args[++$i])), 'strlen'));
         } else {
-            fwrite(STDERR, "Unknown option or missing value: {$args[$i]}. Usage: php verifier-run.php [--only <id,...>] [--allow-remote] [--insecure]\n");
+            fwrite(STDERR, "Unknown option or missing value: {$args[$i]}. Usage: php verifier-run.php [--only <id,...>] [--insecure]\n");
 
             return 2;
         }
@@ -1268,7 +1269,7 @@ function vr_main(array $argv): int
     $deploy = null;
     if (array_filter($run, 'vr_needs_http') !== []) {
         $deploy = df_load($root, VA_DEPLOY);
-        $refusal = $deploy === null ? 'no ' . VA_DEPLOY . ' in the project root' : (is_string($deploy) ? $deploy : sr_remote_refusal($deploy, VA_DEPLOY, $allowRemote));
+        $refusal = $deploy === null ? 'no ' . VA_DEPLOY . ' in the project root' : (is_string($deploy) ? $deploy : df_remote_refusal($deploy, VA_DEPLOY));
         if ($refusal !== null) {
             fwrite(STDERR, $refusal . ". Nothing written.\n");
 
@@ -1286,7 +1287,7 @@ function vr_main(array $argv): int
     $previous = json_decode((string)@file_get_contents($root . '/' . VR_JSON), true);
     $previousVerdicts = $only !== null && is_array($previous['verdicts'] ?? null) ? $previous['verdicts'] : [];
     $previousDetail = $only !== null ? vr_read_detail($root . '/' . VR_DETAIL) : [];
-    $ctx = vr_context($root, is_array($deploy) ? $deploy : null, $setup, $insecure, $allowRemote);
+    $ctx = vr_context($root, is_array($deploy) ? $deploy : null, $setup, $insecure);
     $verdicts = [];
     $detail = [];
     $unknown = [];

@@ -16,11 +16,12 @@ const SR_HELP = <<<'HELP'
 Usage (from the project root; env, login, fetch, smoke take --deploy-file <file>, default deploy.dev.yml):
   php runtime.php env [--app <application>] [--region <region or store>]
   php runtime.php accounts [--role <role>] [--user <text>] [--limit N]
-  php runtime.php login <app> <user> [--region <region or store>] [--host <host>] [--path <path>] [--insecure] [--allow-remote]
-  php runtime.php fetch <app> <path> --as <user> [--find <text>] [--region <region>] [--host <host>] [--insecure] [--allow-remote]
-  php runtime.php smoke [--app backoffice,backend-gateway] [--region <region or store>] [--insecure] [--allow-remote]
+  php runtime.php login <app> <user> [--region <region or store>] [--host <host>] [--path <path>] [--insecure]
+  php runtime.php fetch <app> <path> --as <user> [--find <text>] [--region <region>] [--host <host>] [--insecure]
+  php runtime.php smoke [--app backoffice,backend-gateway] [--region <region or store>] [--insecure]
 Hosts: only those of the deploy file. --region or --host picks one; else the primal endpoint, then one without an entry-point.
-Login, fetch, smoke: only local hosts (localhost, 127.0.0.1, ::1, *.local, *.localhost, *.test); others with --allow-remote.
+Login, fetch, smoke: local hosts only: localhost, 127.0.0.0/8, ::1, *.local, *.localhost, *.test, a name with loopback addresses only.
+  Not local: a private address, host.docker.internal, a name that does not resolve. Requests go to the checked address, no proxy.
 Redirects: GET only, at most 5. --insecure: accept a self-signed certificate. No call prints a password, cookie value or token.
 env       One line per application endpoint: store or region, URL, session cookie, container; then the services, no credentials.
 accounts  The seeded Back Office users and agents (UserConfig.php), merchant users and customers (merchant_user.csv,
@@ -83,14 +84,14 @@ const SR_SMOKE_ROUTES = [
  *
  * @return list<array{app: string, url: string, status: int, ok: bool}>|string the rows, or why the call cannot run
  */
-function sr_smoke(array $deploy, array $apps, ?string $region, bool $insecure, ?callable $request = null, string $deployFile = 'the deploy file', bool $allowRemote = false): array|string
+function sr_smoke(array $deploy, array $apps, ?string $region, bool $insecure, ?callable $request = null, string $deployFile = 'the deploy file'): array|string
 {
     $request ??= 'sr_request';
     $apps = array_values(array_filter(array_map('trim', $apps), static fn (string $a): bool => $a !== ''));
     if ($apps === []) {
         return 'no application named: --app <application>[,<application>]';
     }
-    $remote = sr_remote_refusal($deploy, $deployFile, $allowRemote);
+    $remote = df_remote_refusal($deploy, $deployFile);
     if ($remote !== null) {
         return $remote;
     }
@@ -551,11 +552,17 @@ function sr_login_password(string $root, string $user): array
 /**
  * One HTTP request that does not follow redirects; cookies stay in the handle and go to the cookie
  * jar. A POST sends $body with $contentType, and $settings['referer'] as the Referer header when it is set.
+ * Only to a local host, at the address its check saw, without a proxy (df_curl_options()); else no
+ * request and the reason in 'error'.
  *
  * @return array{status: int, url: string, location: ?string, body: string, error: ?string}
  */
 function sr_request(string $url, ?string $body, ?string $contentType, array $settings): array
 {
+    $pin = df_curl_options($url);
+    if (is_string($pin)) {
+        return ['status' => 0, 'url' => $url, 'location' => null, 'body' => '', 'error' => $pin];
+    }
     $headers = $contentType !== null ? ['Content-Type: ' . $contentType, 'Accept: application/json'] : [];
     if (isset($settings['referer'])) {
         $headers[] = 'Referer: ' . $settings['referer'];
@@ -579,7 +586,7 @@ function sr_request(string $url, ?string $body, ?string $contentType, array $set
         CURLOPT_SSL_VERIFYHOST => $settings['insecure'] ? 0 : 2,
         CURLOPT_USERAGENT => 'spryker-runtime-login',
         CURLOPT_HTTPHEADER => $headers,
-    ]);
+    ] + $pin);
     if ($body !== null) {
         curl_setopt($handle, CURLOPT_POST, true);
         curl_setopt($handle, CURLOPT_POSTFIELDS, $body);
@@ -774,21 +781,6 @@ function sr_write(string $root, string $file, string $contents): ?string
 }
 
 /**
- * Why login, fetch and smoke must not send requests to the hosts of the deploy file, or null: a host
- * that is not local, without --allow-remote.
- */
-function sr_remote_refusal(array $deploy, string $deployFile, bool $allowRemote): ?string
-{
-    $remote = $allowRemote ? [] : df_remote_hosts($deploy);
-
-    return $remote === [] ? null : sprintf(
-        '%s names hosts that are not local: %s. Nothing was requested. Give --allow-remote to send requests to them',
-        $deployFile,
-        implode(', ', $remote)
-    );
-}
-
-/**
  * The session or token file of `login <app> <user>`, relative to the project root.
  */
 function sr_session_path(string $app, string $user, string $extension): string
@@ -845,7 +837,7 @@ function sr_endpoint_order(array $a, array $b): int
  * One GET of $path with the cookie jar that `login <app> <user>` wrote. Read-only: no form, no POST;
  * redirects are followed as GET requests to hosts of the deploy file only.
  */
-function sr_fetch(string $root, array $deploy, string $deployFile, string $app, string $user, string $path, ?string $find, ?string $region, ?string $host, bool $insecure, bool $allowRemote = false): int
+function sr_fetch(string $root, array $deploy, string $deployFile, string $app, string $user, string $path, ?string $find, ?string $region, ?string $host, bool $insecure): int
 {
     $login = SR_LOGINS[$app];
     if (!sr_is_host_path($path)) {
@@ -853,7 +845,7 @@ function sr_fetch(string $root, array $deploy, string $deployFile, string $app, 
 
         return 2;
     }
-    $remote = sr_remote_refusal($deploy, $deployFile, $allowRemote);
+    $remote = df_remote_refusal($deploy, $deployFile);
     if ($remote !== null) {
         fwrite(STDERR, $remote . ".\n");
 
@@ -919,7 +911,7 @@ function sr_fetch(string $root, array $deploy, string $deployFile, string $app, 
     return $final['status'] === 200 && $count !== 0 ? 0 : 1;
 }
 
-function sr_login(string $root, array $deploy, string $deployFile, string $app, string $user, ?string $region, ?string $host, ?string $path, bool $insecure, bool $allowRemote = false): int
+function sr_login(string $root, array $deploy, string $deployFile, string $app, string $user, ?string $region, ?string $host, ?string $path, bool $insecure): int
 {
     $login = SR_LOGINS[$app];
     if ($path !== null && !sr_is_host_path($path)) {
@@ -927,7 +919,7 @@ function sr_login(string $root, array $deploy, string $deployFile, string $app, 
 
         return 2;
     }
-    $remote = sr_remote_refusal($deploy, $deployFile, $allowRemote);
+    $remote = df_remote_refusal($deploy, $deployFile);
     if ($remote !== null) {
         fwrite(STDERR, $remote . ".\n");
 
@@ -1086,8 +1078,8 @@ function sr_main(array $argv): int
     $options = ['deploy-file' => 'deploy.dev.yml'];
     $args = array_slice($argv, 2);
     for ($i = 0; $i < count($args); $i++) {
-        if ($args[$i] === '--insecure' || $args[$i] === '--allow-remote') {
-            $options[substr($args[$i], 2)] = true;
+        if ($args[$i] === '--insecure') {
+            $options['insecure'] = true;
             continue;
         }
         if (str_starts_with($args[$i], '--')) {
@@ -1114,13 +1106,13 @@ function sr_main(array $argv): int
         return sr_print_accounts($root, sr_accounts($root), $options['role'] ?? null, $options['user'] ?? null, (int)($options['limit'] ?? SR_DEFAULT_LIMIT));
     }
     $sessionApps = implode('|', array_keys(array_filter(SR_LOGINS, static fn (array $l): bool => $l['kind'] === 'session')));
-    $fetchUsage = "php runtime.php fetch <{$sessionApps}> <path> --as <user> [--find <text>] [--deploy-file <file>] [--region <region>] [--host <host>] [--insecure] [--allow-remote]\n";
+    $fetchUsage = "php runtime.php fetch <{$sessionApps}> <path> --as <user> [--find <text>] [--deploy-file <file>] [--region <region>] [--host <host>] [--insecure]\n";
     if (!in_array($mode, ['env', 'login', 'fetch', 'smoke'], true)) {
         fwrite(STDERR, "Usage: php runtime.php env [--deploy-file <file>] [--app <application>] [--region <region>]\n"
             . "       php runtime.php accounts [--role <role>] [--user <text>] [--limit N]\n"
-            . "       php runtime.php login <" . implode('|', array_keys(SR_LOGINS)) . "> <user> [--deploy-file <file>] [--region <region>] [--host <host>] [--path <login or token path>] [--insecure] [--allow-remote]\n"
+            . "       php runtime.php login <" . implode('|', array_keys(SR_LOGINS)) . "> <user> [--deploy-file <file>] [--region <region>] [--host <host>] [--path <login or token path>] [--insecure]\n"
             . '       ' . $fetchUsage
-            . "       php runtime.php smoke [--app backoffice,backend-gateway] [--region <region>] [--deploy-file <file>] [--insecure] [--allow-remote]\n"
+            . "       php runtime.php smoke [--app backoffice,backend-gateway] [--region <region>] [--deploy-file <file>] [--insecure]\n"
             . "       php runtime.php --help\n");
 
         return 2;
@@ -1142,7 +1134,7 @@ function sr_main(array $argv): int
         return 2;
     }
     if ($mode === 'smoke') {
-        $rows = sr_smoke($deploy, array_filter(explode(',', $options['app'] ?? 'backoffice,backend-gateway')), $options['region'] ?? null, isset($options['insecure']), null, $options['deploy-file'], isset($options['allow-remote']));
+        $rows = sr_smoke($deploy, array_filter(explode(',', $options['app'] ?? 'backoffice,backend-gateway')), $options['region'] ?? null, isset($options['insecure']), null, $options['deploy-file']);
         if (is_string($rows)) {
             fwrite(STDERR, $rows . ".\n");
 
@@ -1172,15 +1164,15 @@ function sr_main(array $argv): int
             return 2;
         }
 
-        return sr_fetch($root, $deploy, $options['deploy-file'], $positional[0], $options['as'], $positional[1], $options['find'] ?? null, $options['region'] ?? null, $options['host'] ?? null, isset($options['insecure']), isset($options['allow-remote']));
+        return sr_fetch($root, $deploy, $options['deploy-file'], $positional[0], $options['as'], $positional[1], $options['find'] ?? null, $options['region'] ?? null, $options['host'] ?? null, isset($options['insecure']));
     }
     if (count($positional) !== 2 || !isset(SR_LOGINS[$positional[0]])) {
-        fwrite(STDERR, 'Usage: php runtime.php login <' . implode('|', array_keys(SR_LOGINS)) . "> <user> [--region <region>] [--host <host>] [--path <login or token path>] [--insecure] [--allow-remote]\n");
+        fwrite(STDERR, 'Usage: php runtime.php login <' . implode('|', array_keys(SR_LOGINS)) . "> <user> [--region <region>] [--host <host>] [--path <login or token path>] [--insecure]\n");
 
         return 2;
     }
 
-    return sr_login($root, $deploy, $options['deploy-file'], $positional[0], $positional[1], $options['region'] ?? null, $options['host'] ?? null, $options['path'] ?? null, isset($options['insecure']), isset($options['allow-remote']));
+    return sr_login($root, $deploy, $options['deploy-file'], $positional[0], $positional[1], $options['region'] ?? null, $options['host'] ?? null, $options['path'] ?? null, isset($options['insecure']));
 }
 
 if (realpath($argv[0] ?? '') === __FILE__) {

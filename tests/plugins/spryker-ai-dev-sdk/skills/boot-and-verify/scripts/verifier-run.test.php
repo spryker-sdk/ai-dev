@@ -163,9 +163,21 @@ check('no .ai-dev/verifier-acs.md: exit 2, the write command named, nothing writ
 check('an unknown option: exit 2', $code === 2 && str_contains($out, 'Usage'));
 [$code, $out] = run_verifier($p, ['--only', 'cart.DE']);
 check('--only with a verifier id: exit 2, nothing written', $code === 2 && str_contains($out, 'not script ids') && !is_file($p . '/.ai-dev/verifier-script.json'));
-$remote = project('remote', 'shop.example.com');
-[$code, $out] = run_verifier($remote);
-check('a deploy file host that is not local: refused (exit 2), nothing written', $code === 2 && str_contains($out, 'not local: shop.example.com') && str_contains($out, '--allow-remote') && !is_file($remote . '/.ai-dev/verifier-script.json'));
+[$code, $out] = run_verifier($p, ['--allow-remote']);
+check('--allow-remote: an unknown option, exit 2, nothing written', $code === 2 && str_contains($out, 'Unknown option or missing value: --allow-remote') && !is_file($p . '/.ai-dev/verifier-script.json'));
+/** The test seam of the resolver (deploy-file.php): a name the map does not hold does not resolve. */
+$resolveEnv = ['AIDEV_HOOK_TEST' => '1', 'AIDEV_RESOLVE_MAP' => (string)json_encode(['shop.example.com' => ['93.184.216.34'], 'shop.mixed' => ['127.0.0.1', '10.0.0.7'], 'shop.custom' => ['127.0.0.1']])];
+foreach (['a public address' => ['shop.example.com', 'shop.example.com (resolves to 93.184.216.34)'], 'loopback and a private address' => ["shop.mixed:{$port}", 'shop.mixed (resolves to 10.0.0.7, 127.0.0.1)'], 'a name that does not resolve' => ['shop.nowhere', 'shop.nowhere (does not resolve)']] as $case => [$remoteHost, $text]) {
+    $remote = project('remote-' . md5($case), $remoteHost);
+    [$code, $out] = run_verifier($remote, [], $resolveEnv);
+    check("a deploy file host that is not local ({$case}): refused (exit 2), one line with the host and what it resolves to, nothing written", $code === 2 && count(explode("\n", trim($out))) === 1
+        && str_contains($out, "deploy.dev.yml names a host that is not local: {$text}") && str_contains($out, 'local shop only') && !is_file($remote . '/.ai-dev/verifier-script.json'));
+}
+$custom = project('custom-name', "shop.custom:{$port}");
+mode([]);
+[$code, $out] = run_verifier($custom, ['--only', 'storefront.DE.de_DE,app.glue,app.backoffice'], $resolveEnv);
+check('a custom name that resolves to 127.0.0.1: local; the pages, the logins and the token calls connect to the checked address', $code === 0 && str_starts_with(verdict($custom, 'storefront.DE.de_DE'), 'PASS')
+    && str_starts_with(verdict($custom, 'app.glue'), 'PASS') && str_starts_with(verdict($custom, 'app.backoffice'), 'PASS'));
 
 // --- every check passes ---
 mode([]);
@@ -234,12 +246,12 @@ write_file($b . '/.ai-dev/boot.log', "rebuild\n");
 [$code] = run_verifier($b, ['--only', 'db.stores,search.DE.de_DE']);
 check('verifier-data.json older than the last rebuild log: BLOCKED with the run command', $code === 1 && str_contains(verdict($b, 'db.stores'), 'older than the last rebuild or data import') && str_contains(verdict($b, 'search.DE.de_DE'), 'cp '));
 
-// --- the first tile image on another host (a CDN): requested without --allow-remote, the first bytes only ---
+// --- the first tile image on another host (a CDN): requested, the first bytes only ---
 $c = project('shop-cdn', $host);
 mode(['remoteImage' => true, 'imageBase' => "http://{$cdn}", 'imageLog' => $imageLog]);
 [$code, $out] = run_verifier($c, ['--only', 'listing.DE.de_DE'], $cdnEnv);
 $requests = array_map(static fn (string $line): array => (array)json_decode($line, true), array_filter(explode("\n", (string)@file_get_contents($imageLog))));
-check('a tile image on another host: PASS without --allow-remote, the host named', $code === 0 && str_contains(verdict($c, 'listing.DE.de_DE'), "PASS /DE/de/kategorie shows 2 product tile(s); the first tile image loads from {$cdn} (206, image/jpeg)"));
+check('a tile image on another host: PASS, the host named', $code === 0 && str_contains(verdict($c, 'listing.DE.de_DE'), "PASS /DE/de/kategorie shows 2 product tile(s); the first tile image loads from {$cdn} (206, image/jpeg)"));
 check('the evidence names the image host and the ranged GET', str_contains((string)file_get_contents($c . '/.ai-dev/verifier-script-detail.md'), "first tile image on {$cdn} (the host of the img src): GET http://{$cdn}/cdn/a.jpg (Range bytes=0-1023, no cookies) → HTTP 206, Content-Type image/jpeg, 1024 byte(s) read"));
 check('the image request: one GET with a Range header, no cookie, no credentials', count($requests) === 1 && $requests[0]['method'] === 'GET' && $requests[0]['range'] === 'bytes=0-1023' && $requests[0]['cookie'] === null && $requests[0]['authorization'] === null && $requests[0]['host'] === $cdn);
 mode(['remoteImage' => true, 'imageBase' => "http://{$cdn}", 'imagePath' => '/cdn/moved.jpg', 'imageLog' => $imageLog]);

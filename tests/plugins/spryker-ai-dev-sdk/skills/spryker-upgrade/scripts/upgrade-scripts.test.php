@@ -600,8 +600,14 @@ write_file($smokeDir . '/router.php', <<<'PHP'
 <?php
 $path = (string)parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $scenario = explode('/', trim($path, '/'))[0] ?? '';
-$form = '<form method="post" action="/' . $scenario . '/login_check"><input type="text" name="u"><input type="password" name="p"><input type="hidden" name="_token" value="t"></form>';
-if ($scenario === 'noform') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    file_put_contents(__DIR__ . '/posts.log', $path . ' ' . http_build_query($_POST) . "\n", FILE_APPEND);
+}
+$action = $scenario === 'foreignform' ? 'http://localhost:' . $_SERVER['SERVER_PORT'] . '/foreignform/login_check' : '/' . $scenario . '/login_check';
+$form = '<form method="post" action="' . $action . '"><input type="text" name="u"><input type="password" name="p"><input type="hidden" name="_token" value="t"></form>';
+if ($scenario === 'steal' && $path === '/steal/login_check') {
+    header('Location: http://localhost:' . $_SERVER['SERVER_PORT'] . '/steal/sink', true, 307);
+} elseif ($scenario === 'noform') {
     echo '<html><body>Maintenance</body></html>';
 } elseif ($scenario === 'fail500') {
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -655,6 +661,16 @@ check('smoke CLI: wrong password -> exit 2, no baseline', $smokeBadCreds === 2 &
 $smokeBaseline = read_json($smokeState . '/backoffice-smoke-baseline.json');
 check('smoke CLI: successful login -> exit 0, baseline written with pages and table endpoints', $smokeOk === 0 && ($smokeBaseline['pages'] ?? 0) === 2 && ($smokeBaseline['tables'] ?? 0) === 1);
 check('smoke CLI: a successful baseline passes the baseline content check', bl_content_problem('backoffice-smoke-baseline.json', (string)@file_get_contents($smokeState . '/backoffice-smoke-baseline.json')) === null);
+/** The test seam of the resolver (deploy-file.php): a name the map does not hold does not resolve. */
+$smokeResolve = ['AIDEV_HOOK_TEST' => '1', 'AIDEV_RESOLVE_MAP' => (string)json_encode(['bo.public' => ['93.184.216.34'], 'bo.custom' => ['127.0.0.1']])];
+[$smokeRemote, $smokeRemoteOut] = run_script('backoffice-smoke.php', ['--url', 'http://bo.public/ok', '--baseline'], $smokeDir, $smokeDir . '/.state-remote', $smokeCreds + $smokeResolve);
+check('smoke CLI: a --url host that is not local -> exit 2, the host and what it resolves to, nothing requested', $smokeRemote === 2 && str_contains($smokeRemoteOut, '--url names a host that is not local: bo.public (resolves to 93.184.216.34)') && !is_file($smokeDir . '/.state-remote/backoffice-smoke-baseline.json'));
+[$smokeCustom] = run_script('backoffice-smoke.php', ['--url', 'http://bo.custom:' . $port . '/ok', '--baseline'], $smokeDir, $smokeDir . '/.state-custom', $smokeCreds + $smokeResolve + ['http_proxy' => 'http://127.0.0.1:1', 'no_proxy' => '', 'NO_PROXY' => '']);
+check('smoke CLI: a custom name that resolves to 127.0.0.1 -> local, requests at the checked address, no proxy', $smokeCustom === 0 && is_file($smokeDir . '/.state-custom/backoffice-smoke-baseline.json'));
+foreach (['a login form action on another origin' => ['foreignform', '/foreignform/login_check'], 'a 307 of the login POST to another origin' => ['steal', '/steal/sink']] as $case => [$scenario, $sink]) {
+    [$smokeLeak, $smokeLeakOut] = run_script('backoffice-smoke.php', ['--url', $base . '/' . $scenario, '--baseline'], $smokeDir, $smokeDir . '/.state-' . $scenario, $smokeCreds);
+    check("smoke CLI: {$case} -> exit 2, the password not sent there", $smokeLeak === 2 && !str_contains((string)@file_get_contents($smokeDir . '/posts.log'), $sink . ' ') && str_contains($smokeLeakOut, 'No report or baseline written'));
+}
 if (is_resource($server)) {
     proc_terminate($server);
     proc_close($server);

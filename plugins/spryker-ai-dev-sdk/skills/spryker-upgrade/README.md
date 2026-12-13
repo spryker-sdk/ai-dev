@@ -294,8 +294,12 @@ those pages. A vendor-to-vendor conflict can break every page with a table while
 touched still render, so a check limited to the touched pages misses it. `--baseline` writes
 `backoffice-smoke-baseline.json` (Phase 0); without it the script writes `backoffice-smoke-report.json`
 and marks each problem `inBaseline`. Links that look destructive (delete, remove, cancel, logout,
-deactivate) are never followed. Exit 0 ok, 1 any problem, 2 usage error, unreachable URL, login page
-without a login form, or failed login; exit 2 writes no report and no baseline.
+deactivate) are never followed. The `--url` host must be local (the rule of `spryker-runtime`
+`deploy-file.php` `df_is_local_host()`); each request connects to the checked address, never through a
+proxy. Redirects are followed as GET on the `--url` origin only, and the password goes only to a login
+form action on that origin. Exit 0 ok, 1 any problem, 2 usage error, a host that is not local,
+unreachable URL, login page without a login form, a form action on another origin, or failed login;
+exit 2 writes no report and no baseline.
 
 Table endpoints are requested as a plain GET without DataTables parameters, so a table endpoint that
 fails only here is confirmed in the browser (the skill hands that to the `spryker-verifier` agent)

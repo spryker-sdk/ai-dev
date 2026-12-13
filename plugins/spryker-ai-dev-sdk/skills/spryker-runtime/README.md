@@ -82,13 +82,13 @@ flowchart TD
 |---|---|
 | `runtime.php env [--deploy-file <file>] [--app <application>] [--region <region or store>]` | One line per application endpoint of the deploy file (`deploy.dev.yml` by default): application, store or region, URL with scheme (`docker.ssl.enabled`) and port, session cookie name (the host with `.` → `-`), container (`<namespace>_<application key>_1`); then the services with their containers and endpoints. No credentials of the deploy file. |
 | `runtime.php accounts [--role <role>] [--user <text>] [--limit N]` | The seeded accounts: Back Office users and agents from `src/<Ns>/Zed/User/UserConfig.php` (else the vendor `UserConfig.php`), merchant users and customers from `data/import/**` (`data/import/common` first). One line per user name under one header line per file, with the line and where its password is; at most 200 lines per role. Never a password. |
-| `runtime.php login <app> <user> [--region …] [--host …] [--path …] [--insecure] [--allow-remote]` | Logs in to a host the deploy file names, a local one (`localhost`, `127.0.0.1`, `::1`, `*.local`, `*.localhost`, `*.test`) unless `--allow-remote` is given; `fetch` and `smoke` follow the same rule: a session for `yves`, `agent`, `backoffice`, `merchant-portal` (cookie jar), a token for `glue` (`/access-tokens`), `glue-storefront`, `glue-backend` (`/token`). The login POST does not follow a redirect; the script follows it by hand as GET, only to a host and port of the deploy file, and checks the final URL before it prints "logged in". The POST sends the login page as the Referer, as a browser does: without it, the Yves login answers HTTP 500. The Merchant Portal login form is a set of web components (`web-mp-form`), and its answer is a JSON redirect action; the script reads both, no browser is necessary. Password from `SPRYKER_RUNTIME_PASSWORD`, else from the project's files (a hashed one is matched against the plain passwords in the project's files and E2E fixtures). Writes `.ai-dev/runtime/sessions/` (ignored by git) and prints one line, never a secret. A file under `.ai-dev/runtime/` is never written through a symlink or outside the project root. |
+| `runtime.php login <app> <user> [--region …] [--host …] [--path …] [--insecure]` | Logs in to a host the deploy file names, only when every host of the deploy file is local (`deploy-file.php` `df_is_local_host()`); `fetch` and `smoke` follow the same rule: a session for `yves`, `agent`, `backoffice`, `merchant-portal` (cookie jar), a token for `glue` (`/access-tokens`), `glue-storefront`, `glue-backend` (`/token`). The login POST does not follow a redirect; the script follows it by hand as GET, only to a host and port of the deploy file, and checks the final URL before it prints "logged in". The POST sends the login page as the Referer, as a browser does: without it, the Yves login answers HTTP 500. The Merchant Portal login form is a set of web components (`web-mp-form`), and its answer is a JSON redirect action; the script reads both, no browser is necessary. Password from `SPRYKER_RUNTIME_PASSWORD`, else from the project's files (a hashed one is matched against the plain passwords in the project's files and E2E fixtures). Writes `.ai-dev/runtime/sessions/` (ignored by git) and prints one line, never a secret. A file under `.ai-dev/runtime/` is never written through a symlink or outside the project root. |
 
 `scripts/deploy-file.php` reads the deploy file: with the project's `symfony/yaml` in a child PHP process without `SPRYKER_RUNTIME_PASSWORD` in its environment, so a project autoloader that stops (the Composer platform check) or fails (a `vendor/` in the middle of an update) does not stop the script; when the child gives no result, with a YAML subset that stops with an error on anchors, aliases, merge keys and flow collections.
 
 `runtime.php --help` prints the output, the flags and the exit codes of each call.
 
-Dependencies inside the plugin: `runtime.php` requires `spryker-upgrade/scripts/backoffice-smoke.php` (the login form parser), and `spryker-refresher/scripts/refresh.php` requires `scripts/deploy-file.php`. Copy the skills together. Tests:
+Dependencies inside the plugin: `runtime.php` requires `spryker-upgrade/scripts/backoffice-smoke.php` (the login form parser), and `spryker-refresher/scripts/refresh.php` and `spryker-upgrade/scripts/backoffice-smoke.php` require `scripts/deploy-file.php`. Copy the skills together. Tests:
 `php tests/plugins/spryker-ai-dev-sdk/skills/spryker-runtime/scripts/runtime.test.php` from the repository root (fixture deploy and data files, a local `php -S` server for the login).
 
 ## Actors and login
@@ -113,8 +113,19 @@ guessing. Passwords are hashed and cannot be read back.
 - **Hosts are resolved, never hard-coded.** `runtime.php env` reads them from
   `groups.<group>.applications.<app>.endpoints` of the active deploy file, with the scheme, the port,
   the cookie name and the container. A user-named target — a cloud or staging URL — always wins over
-  the local default. `login`, `fetch` and `smoke` send requests to a host that is not local only with
-  `--allow-remote`.
+  the local default in the browser and in hand-written requests.
+- **The scripts work on a local shop only.** `login`, `fetch` and `smoke` (and `verifier-run.php`,
+  `api-smoke.php`, `backoffice-smoke.php`) refuse a host that is not local with exit 2 and one line:
+  the host and what it resolves to. Local (`df_is_local_host()` in `scripts/deploy-file.php`):
+  `localhost`, a loopback address (`127.0.0.0/8`, `::1`), a name under `.local`, `.localhost` or
+  `.test`, or a name whose addresses are all loopback addresses. Not local: a name that does not
+  resolve, a name with one address that is not loopback, a private address (`10/8`, `172.16/12`,
+  `192.168/16`: a staging host in a VPN has one too), and Docker Desktop names such as
+  `host.docker.internal`. The system resolver answers (`getaddrinfo()` through ext-sockets: `/etc/hosts`
+  and DNS, IPv4 and IPv6; without ext-sockets, `gethostbynamel()` for IPv4 and `dns_get_record()` for
+  IPv6, which on Linux does not read `/etc/hosts`). Each request connects to the addresses that the
+  check saw (`CURLOPT_RESOLVE`), never through a proxy, so a DNS change between the check and the
+  request has no effect, and an address that the check did not see gets no request.
 - **No secret on the output.** The accounts call names where a password is; the login call puts the
   session or token in a file under `.ai-dev/runtime/` and prints its path.
 - **Pick the lightest mode that answers the question.** Chrome only when rendered UI or a real
