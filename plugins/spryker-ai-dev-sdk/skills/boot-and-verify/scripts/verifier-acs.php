@@ -12,13 +12,14 @@
  * deploy.dev.yml (the applications), the import data (the manifests data/import/local/full_*.yml that
  * the validate.php gate reads; without one, every CSV under data/import) and the Cypress folder
  * (tests/cypress-boilerplate, else tests/cypress-tests). Writes .ai-dev/verifier-acs.md: one AC per line,
- * `<n>. \`<id>\` | <actor> | <pass condition>`, and a `## Left out` list with the reason of each check that
- * does not apply. The id comes from the check and its store, locale or currency, never from the position:
- * letters, digits, `.`, `_` and `-` only (the verdict line form of verdict.php).
+ * `<n>. \`<id>\` | <owner> | <actor> | <pass condition>`, and a `## Left out` list with the reason of each check
+ * that does not apply. The id comes from the check and its store, locale or currency, never from the position:
+ * letters, digits, `.`, `_` and `-` only (the verdict line form of verdict.php). The owner is `script`
+ * (verifier-run.php checks it over HTTP or from .ai-dev/verifier-data.json) or `verifier` (spryker-verifier
+ * checks it in a browser or with judgement): va_owner().
  *
  * `wizard-step.php done boot-and-verify` builds the list again and compares the ids with the file: the
- * file must hold the built ids, and each id needs a verdict line in .ai-dev/verifier-report.md or
- * `AC <id>` in --deviations. The verifier report may hold more ids (added ACs).
+ * file must hold the built ids, and each id needs a verdict of its owner or `AC <id>` in --deviations.
  *
  * Exit codes: 0 written; 2 usage, no composer.json, no or unreadable setup file, no store in it, or the
  * file cannot be written (.ai-dev or the file is a symlink).
@@ -46,7 +47,7 @@ const VA_APPS = [
  * A type is in the list when its import data holds a row.
  */
 const VA_TYPES = [
-    'configurable' => ['product-configuration', 'concrete_sku', 'configurable product', 'the PDP of `%s` opens (200), shows the configure button, and its configurator page opens'],
+    'configurable' => ['product-configuration', 'concrete_sku', 'configurable product', 'the PDP of `%s` opens (200) and shows the configure button'],
     'bundle' => ['product-concrete', 'concrete_sku', 'product bundle', 'the PDP of the bundle `%s` opens (200) and lists its bundled products'],
     'configurable-bundle' => ['configurable-bundle-template', 'configurable_bundle_template_key', 'configurable bundle', 'the configurable bundle page lists the template `%s`, and its first slot page opens (200)'],
     'product-set' => ['product-set', 'product_set_key', 'product set', 'the product set page of `%s` opens (200) and shows its products'],
@@ -64,6 +65,15 @@ const VA_SAMPLE_SIZE = 5;
 /** The pages of the raw glossary key sweep. */
 const VA_KEY_PAGES = 'the home page, a category listing, a PDP, the login page and the cart page';
 
+/** The owner of an AC that verifier-run.php checks. */
+const VA_OWNER_SCRIPT = 'script';
+
+/** The owner of an AC that spryker-verifier checks: a browser flow, a judgement, or an id the script does not know. */
+const VA_OWNER_VERIFIER = 'verifier';
+
+/** The ids verifier-run.php checks (type.<kind> for the kinds of VA_TYPES only: va_owner()). */
+const VA_SCRIPT_IDS = '/^(storefront|auth|listing|home-blocks|pdp-price|search|raw-keys)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$|^(translation|db\.store)\.[A-Za-z0-9_-]+$|^db\.stores$|^app\.(backoffice|merchant-portal|glue|glue-backend)$/';
+
 const VA_HELP = <<<'HELP'
 Usage (from the project root):
   php verifier-acs.php write
@@ -72,12 +82,13 @@ Builds the acceptance criteria of the boot-and-verify verifier from .ai-dev/proj
 (stores, locales, currencies, purpose, logo, brand colours, applications_disabled, localize, the
 translate-content row), deploy.dev.yml, the import data (the full_*.yml manifests the validate.php gate
 reads; without one, every CSV under data/import) and the Cypress folder. Writes .ai-dev/verifier-acs.md:
-`<n>. `<id>` | <actor> | <pass condition>` per AC, then `## Left out` with the reason of each check that
-does not apply. The id is built from the check and its store, locale or currency.
+`<n>. `<id>` | <owner> | <actor> | <pass condition>` per AC, then `## Left out` with the reason of each check
+that does not apply. The id is built from the check and its store, locale or currency.
 
-Hand every AC to spryker-verifier with its id; the verdict line is `VERDICT <id>: PASS|FAIL|BLOCKED <reason>`.
-`wizard-step.php done boot-and-verify` builds the list again: the file must hold the same ids, and each id
-needs a verdict or `AC <id>` in --deviations. More ids in the report are added ACs and are accepted.
+Owner `script`: verifier-run.php checks the AC. Owner `verifier`: hand the AC to spryker-verifier with its id;
+the verdict line is `VERDICT <id>: PASS|FAIL|BLOCKED <reason>`. `wizard-step.php done boot-and-verify` builds
+the list again: the file must hold the same ids, and each id needs a verdict of its owner or `AC <id>` in
+--deviations. More ids in the report are added ACs and are accepted.
 
 Exit codes: 0 written; 2 usage, no composer.json, no or unreadable setup file, no store in it, or a
 symlinked .ai-dev folder or target file.
@@ -586,6 +597,9 @@ function va_build(string $root): array|string
         foreach ($storeOf as $locale => $s) {
             $lang = va_lang($locale);
             $add("type.{$kind}." . va_part($locale), 'company user (logged in)', "{$title}, store {$s}, `/{$s}/{$lang}/`: " . sprintf($pass, $sku) . " (from {$file})");
+            if ($kind === 'configurable') {
+                $add('configurator.' . va_part($locale), 'company user (logged in)', "store {$s}, `/{$s}/{$lang}/`: on the PDP of `{$sku}`, the configure button opens the configurator page; a choice saved there returns to the PDP, and add to cart puts the configured item in the cart (from {$file})");
+            }
         }
     }
 
@@ -632,10 +646,10 @@ function va_render(array $built): string
 {
     $out = "# Verifier ACs\n\n"
         . "Written by `verifier-acs.php write` from " . VA_SETUP . " and the project. Do not edit this file: `wizard-step.php done boot-and-verify` builds the list again and compares the ids.\n\n"
-        . "Hand every AC to spryker-verifier with its id. The verdict line is `VERDICT <id>: PASS|FAIL|BLOCKED <reason>`. Add an AC with a new id when needed; never drop one (a missing verdict needs `AC <id>` in --deviations).\n\n"
+        . "Each line: number, id, owner, actor, pass condition. Owner `script`: `verifier-run.php` checks the AC. Owner `verifier`: hand the AC to spryker-verifier with its id, with the ids that `verifier-run.php` lists for the verifier. The verdict line is `VERDICT <id>: PASS|FAIL|BLOCKED <reason>`. Add an AC with a new id when needed; never drop one (a missing verdict needs `AC <id>` in --deviations).\n\n"
         . "## ACs\n\n";
     foreach ($built['acs'] as $n => [$id, $actor, $pass]) {
-        $out .= sprintf("%d. `%s` | %s | %s\n", $n + 1, $id, $actor, $pass);
+        $out .= sprintf("%d. `%s` | %s | %s | %s\n", $n + 1, $id, va_owner($id), $actor, $pass);
     }
     $out .= "\n## Left out\n\n";
     $out .= $built['left'] === [] ? "- none\n" : implode('', array_map(static fn (string $l): string => "- {$l}\n", $built['left']));
@@ -653,6 +667,36 @@ function va_read_ids(string $text): array
     preg_match_all('/^\d+\.\s+`([A-Za-z0-9._-]+)`/m', $text, $m);
 
     return $m[1];
+}
+
+/**
+ * The owner of an id: `script` for the ids verifier-run.php checks (VA_SCRIPT_IDS, and `type.<kind>.<locale>`
+ * for a kind of VA_TYPES), else `verifier` (cart, checkout, configurator, theme, cypress, an added id).
+ */
+function va_owner(string $id): string
+{
+    $parts = explode('.', $id);
+    $type = count($parts) === 3 && $parts[0] === 'type' && isset(VA_TYPES[$parts[1]]);
+
+    return $type || preg_match(VA_SCRIPT_IDS, $id) === 1 ? VA_OWNER_SCRIPT : VA_OWNER_VERIFIER;
+}
+
+/**
+ * The owner of each id of a written list: the field after the id (`script` or `verifier`); a line without
+ * it (an older list) or with another word gets va_owner() of the id.
+ *
+ * @return array<string, string> id => owner
+ */
+function va_read_owners(string $text): array
+{
+    preg_match_all('/^\d+\.\s+`([A-Za-z0-9._-]+)`(?:\s*\|\s*([a-z]+)\s*\|)?/m', $text, $m, PREG_SET_ORDER);
+    $owners = [];
+    foreach ($m as $match) {
+        $owner = $match[2] ?? '';
+        $owners[$match[1]] = in_array($owner, [VA_OWNER_SCRIPT, VA_OWNER_VERIFIER], true) ? $owner : va_owner($match[1]);
+    }
+
+    return $owners;
 }
 
 /**
@@ -722,7 +766,8 @@ function va_main(array $argv): int
 
         return 2;
     }
-    echo 'written: ' . VA_FILE . ' — ' . count($built['acs']) . ' AC(s), ' . count($built['left']) . " left out\n";
+    $script = count(array_filter(array_column($built['acs'], 0), static fn (string $id): bool => va_owner($id) === VA_OWNER_SCRIPT));
+    echo 'written: ' . VA_FILE . ' — ' . count($built['acs']) . ' AC(s) (' . $script . ' for verifier-run.php, ' . (count($built['acs']) - $script) . ' for the verifier), ' . count($built['left']) . " left out\n";
     foreach ($built['left'] as $line) {
         echo '  left out: ' . str_replace('`', '', $line) . "\n";
     }

@@ -57,7 +57,8 @@ jobs:
                   S=plugins/spryker-ai-dev-sdk/skills
                   php bin/php74-check.php $S/spryker-upgrade/scripts/coverage-gaps/coverage-gaps.php $S/spryker-upgrade/scripts/bootstrap.php \
                       $S/spryker-upgrade/scripts/storage-search-counts.php $S/spryker-feature-install/scripts/dump-state.php \
-                      $S/demo-run-sheet/scripts/demo-facts.php $S/spryker-profiler/scripts/profiler-read.php
+                      $S/demo-run-sheet/scripts/demo-facts.php $S/spryker-profiler/scripts/profiler-read.php \
+                      $S/boot-and-verify/scripts/verifier-data.php
                   php bin/php74-check.php --polyfills $S/spryker-upgrade/scripts/bootstrap.php $S/spryker-upgrade/scripts/detector-output.php
 
     plugins:
@@ -103,6 +104,12 @@ jobs:
 
             - name: Known-traps lookup
               run: php tests/plugins/spryker-ai-dev-sdk/skills/project-starter-wizard/scripts/pitfalls.test.php
+
+            - name: Verifier database and search data
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/boot-and-verify/scripts/verifier-data.test.php
+
+            - name: Verifier script checks
+              run: php tests/plugins/spryker-ai-dev-sdk/skills/boot-and-verify/scripts/verifier-run.test.php
 
             - name: Run folder of customization and bugfix runs
               run: php tests/plugins/spryker-ai-dev-sdk/skills/spryker-customization/scripts/run-log.test.php
@@ -219,6 +226,7 @@ jobs:
                       plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/detector-output.php \
                       plugins/spryker-ai-dev-sdk/skills/spryker-upgrade/scripts/storage-search-counts.php \
                       plugins/spryker-ai-dev-sdk/skills/spryker-feature-install/scripts/dump-state.php \
+                      plugins/spryker-ai-dev-sdk/skills/boot-and-verify/scripts/verifier-data.php \
                       plugins/spryker-ai-dev-sdk/skills/demo-run-sheet/scripts/demo-facts.php \
                       plugins/spryker-ai-dev-sdk/skills/spryker-profiler/scripts/profiler-read.php; do
                       php -l "$file" || exit 1

@@ -136,7 +136,7 @@ $b = project('boot');
 $ids = acs_ready($b);
 [$code, $out] = step($b, ['done', 'boot-and-verify']);
 check('boot-and-verify without .ai-dev/verifier-report.md: in-progress', $code === 1 && str_contains(row($b, 'boot-and-verify'), 'in-progress (verifier report missing)'));
-file_put_contents($b . '/.ai-dev/verifier-report.md', acs_report($ids));
+owner_verdicts($b, $ids);
 [$code, $out] = step($b, ['done', 'boot-and-verify']);
 check('with the report and no changed template or style: done', $code === 0 && str_starts_with(row($b, 'boot-and-verify'), '| boot-and-verify | done |') && str_contains((string) file_get_contents($b . '/.ai-dev/evidence/boot-and-verify.md'), 'design acceptance: not needed'));
 file_put_contents($b . '/src/Pyz/Yves/Theme/main.scss', "a { color: blue; }\n");
@@ -413,12 +413,12 @@ foreach (["gaps_accepted: [B2]", "gaps_accepted: ['B2: x, y', B3]", "gaps_accept
 
 $b = project('hosts-declined');
 $ids = acs_ready($b);
-file_put_contents($b . '/.ai-dev/verifier-report.md', acs_report($ids, [$ids[1] => 'BLOCKED /etc/hosts declined, browser AC']));
+owner_verdicts($b, $ids, [$ids[1] => 'BLOCKED /etc/hosts declined, browser AC', 'cart.DE' => 'BLOCKED /etc/hosts declined, browser AC']);
 [$code, $out] = step($b, ['done', 'boot-and-verify']);
 check('boot-and-verify with a BLOCKED AC and no flag: in-progress', $code === 1);
 [$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
 check('--hosts-declined alone accepts BLOCKED browser ACs: the terminal state', $code === 0 && str_contains(row($b, 'boot-and-verify'), WS_HOSTS_DECLINED));
-file_put_contents($b . '/.ai-dev/verifier-report.md', acs_report($ids, [$ids[0] => 'FAIL x', $ids[1] => 'BLOCKED hosts']));
+owner_verdicts($b, $ids, [$ids[0] => 'FAIL x', $ids[1] => 'BLOCKED hosts']);
 step($b, ['start', 'boot-and-verify']);
 [$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
 check('--hosts-declined does not accept a FAIL', $code === 1 && str_contains($out, 'AC ' . $ids[0]));
@@ -457,7 +457,7 @@ check('an unknown option: exit 2', $code === 2);
 // --- recheck cases ---
 $b = project('hosts-other-blocked');
 $ids = acs_ready($b);
-file_put_contents($b . '/.ai-dev/verifier-report.md', acs_report($ids, [$ids[1] => 'BLOCKED /etc/hosts declined, browser AC', $ids[2] => 'BLOCKED queues not drained']));
+owner_verdicts($b, $ids, [$ids[1] => 'BLOCKED /etc/hosts declined, browser AC', $ids[2] => 'BLOCKED queues not drained']);
 [$code, $out] = step($b, ['done', 'boot-and-verify', '--hosts-declined']);
 check('--hosts-declined: a BLOCKED with another reason keeps the step in-progress, the AC named', $code === 1 && str_contains($out, 'for AC ' . $ids[2]) && !str_contains($out, $ids[1]));
 foreach (['space before colon' => "VERDICT B1 : FAIL no order\n", 'lower-case word' => "VERDICT B1: Fail no order\n"] as $name => $badLine) {
@@ -492,7 +492,8 @@ foreach (["**Verdict lines.** One line per AC follows.\n", "Verdict: all ACs PAS
     check('a prose line "' . trim($prose) . '" in the verifier report is not a verdict line', $code === 0);
 }
 $b = project('build-prose');
-file_put_contents($b . '/.ai-dev/verifier-report.md', "**Verdict lines.**\nVerdict: all ACs PASS\n" . acs_report(acs_ready($b)));
+owner_verdicts($b, acs_ready($b));
+file_put_contents($b . '/.ai-dev/verifier-report.md', "**Verdict lines.**\nVerdict: all ACs PASS\n" . file_get_contents($b . '/.ai-dev/verifier-report.md'));
 [$code] = step($b, ['done', 'boot-and-verify']);
 check('done boot-and-verify with verdict prose lead-ins: done', $code === 0);
 
@@ -533,7 +534,7 @@ check('note: a `notes` column gets the note', $code === 0 && row($x, 'project-da
 // --- the design acceptance that was not checked is a remaining item ---
 $x = project('no-git');
 rename($x . '/.git', $x . '/git-off');
-file_put_contents($x . '/.ai-dev/verifier-report.md', acs_report(acs_ready($x)));
+owner_verdicts($x, acs_ready($x));
 [$code, $out] = step($x, ['done', 'boot-and-verify']);
 check('design acceptance not checked (git status did not run): in-progress, named', $code === 1 && str_contains(row($x, 'boot-and-verify'), 'in-progress (design acceptance not checked (git status did not run))') && !str_contains(runlog($x), 'boot-and-verify | END'));
 
@@ -756,13 +757,20 @@ $ids = va_read_ids($text);
 check('verifier-acs write: exit 0, the count of ACs and of left-out checks', $code === 0 && str_contains($out, 'written: .ai-dev/verifier-acs.md — ' . count($ids) . ' AC(s)'));
 check('verifier-acs: storefront, listing, home blocks, boundary and raw keys per store and locale', array_diff(['storefront.DE.de_DE', 'storefront.DE.en_US', 'listing.DE.de_DE', 'home-blocks.DE.en_US', 'auth.DE.de_DE', 'auth.DE.en_US', 'raw-keys.DE.de_DE', 'raw-keys.DE.en_US', 'search.DE.en_US'], $ids) === []);
 check('verifier-acs: PDP price per store currency, cart and checkout per store, the database checks', array_diff(['pdp-price.DE.EUR', 'cart.DE', 'checkout.DE', 'db.stores', 'db.store.DE'], $ids) === []);
-check('verifier-acs: the configurable product of the manifest opens in each locale, with its SKU', in_array('type.configurable.de_DE', $ids, true) && in_array('type.configurable.en_US', $ids, true) && str_contains($text, 'the PDP of `CFG-001` opens (200), shows the configure button'));
+check('verifier-acs: the configurable product of the manifest opens in each locale with the configure button, with its SKU', in_array('type.configurable.de_DE', $ids, true) && in_array('type.configurable.en_US', $ids, true) && str_contains($text, 'the PDP of `CFG-001` opens (200) and shows the configure button (from'));
+check('verifier-acs: the configurator flow of the configurable product is a verifier AC per locale', in_array('configurator.de_DE', $ids, true) && in_array('configurator.en_US', $ids, true) && preg_match('/^\d+\. `configurator\.de_DE` \| verifier \| company user \(logged in\) \| .*the PDP of `CFG-001`, the configure button opens the configurator page/m', $text) === 1);
 check('verifier-acs: a type outside the manifest is left out with its reason', !in_array('type.product-set.de_DE', $ids, true) && str_contains($text, '- `type.product-set`: no product set in the import data'));
 check('verifier-acs: every kept application of the deploy file has one probe', array_diff(['app.backoffice', 'app.merchant-portal', 'app.glue', 'app.glue-backend'], $ids) === []);
 check('verifier-acs: the brand colour is an AC, the missing logo is left out', in_array('theme.colors', $ids, true) && str_contains($text, '#C8102E') && str_contains($text, '- `theme.logo`: the setup sets no logo'));
 check('verifier-acs: the translated locale with the sample keys whose text differs from en_US', in_array('translation.de_DE', $ids, true) && str_contains($text, '`global.search` shows "Suche"') && !str_contains($text, '`cart.cart` shows'));
 check('verifier-acs: purpose project runs the full Cypress suite', in_array('cypress.full', $ids, true) && !in_array('cypress.smoke', $ids, true));
-check('verifier-acs: one AC per line: number, id, actor, pass condition', preg_match('/^1\. `storefront\.DE\.de_DE` \| guest \| `\/DE\/de\/` answers 200, and the `lang` attribute/m', $text) === 1 && count($ids) === count(array_unique($ids)));
+check('verifier-acs: one AC per line: number, id, owner, actor, pass condition', preg_match('/^1\. `storefront\.DE\.de_DE` \| script \| guest \| `\/DE\/de\/` answers 200, and the `lang` attribute/m', $text) === 1 && count($ids) === count(array_unique($ids)));
+$owners = va_read_owners($text);
+$scriptIds = ['storefront.DE.de_DE', 'auth.DE.en_US', 'listing.DE.de_DE', 'home-blocks.DE.en_US', 'type.configurable.de_DE', 'pdp-price.DE.EUR', 'db.stores', 'db.store.DE', 'search.DE.en_US', 'app.backoffice', 'app.merchant-portal', 'app.glue', 'app.glue-backend', 'translation.de_DE', 'raw-keys.DE.de_DE'];
+$verifierIds = ['cart.DE', 'checkout.DE', 'configurator.de_DE', 'theme.colors', 'cypress.full'];
+check('va_read_owners: every id of the list with its owner; the mechanical checks are script, the browser flows and judgements verifier', array_keys($owners) === $ids && array_filter($scriptIds, static fn (string $id): bool => ($owners[$id] ?? '') !== 'script') === [] && array_filter($verifierIds, static fn (string $id): bool => ($owners[$id] ?? '') !== 'verifier') === []);
+check('verifier-acs write: the summary counts the ACs of each owner', str_contains($out, ' AC(s) (' . count(array_keys($owners, 'script', true)) . ' for verifier-run.php, ' . count(array_keys($owners, 'verifier', true)) . ' for the verifier)'));
+check('va_read_owners: a line without the owner field (an older list) and an unknown id get the owner of the id', va_read_owners("1. `storefront.DE.de_DE` | guest | x\n2. `wording.basket` | guest | y\n3. `type.unknown-kind.de_DE` | script | z\n") === ['storefront.DE.de_DE' => 'script', 'wording.basket' => 'verifier', 'type.unknown-kind.de_DE' => 'script']);
 setup_edit($a, ["stores:\n  - { name: DE, locales: [de_DE, en_US], currencies: [EUR] }   # one store\n" => "stores:\n  - { name: AT, locales: [de_DE], currencies: [EUR] }\n  - { name: DE, locales: [de_DE, en_US], currencies: [EUR] }\n"]);
 acs_write($a);
 $more = va_read_ids((string) file_get_contents($a . '/.ai-dev/verifier-acs.md'));
@@ -794,39 +802,114 @@ check('verifier-acs write with no setup file: exit 2', $code === 2);
 
 $v = project('acs-done');
 $ids = acs_ready($v);
+owner_verdicts($v, $ids);
 unlink($v . '/.ai-dev/verifier-acs.md');
-file_put_contents($v . '/.ai-dev/verifier-report.md', acs_report($ids));
 [$code, $out] = step($v, ['done', 'boot-and-verify']);
 check('done boot-and-verify without .ai-dev/verifier-acs.md: in-progress, named', $code === 1 && str_contains($out, '.ai-dev/verifier-acs.md missing'));
 acs_write($v);
 $before = (string) file_get_contents($v . '/.ai-dev/project-setup.md') . (string) file_get_contents($v . '/.ai-dev/evidence/boot-and-verify.md');
 [$code, $out] = step($v, ['done', 'boot-and-verify', '--expect', (string) count($ids)]);
 check('done boot-and-verify --expect <N>: exit 2, nothing written', $code === 2 && str_contains($out, '--expect belongs to done build only') && file_get_contents($v . '/.ai-dev/project-setup.md') . file_get_contents($v . '/.ai-dev/evidence/boot-and-verify.md') === $before);
-$gone = 'auth.DE.en_US';
-file_put_contents($v . '/.ai-dev/verifier-report.md', acs_report(array_values(array_diff($ids, [$gone]))));
+$gone = 'cart.DE';
+owner_verdicts($v, array_values(array_diff($ids, [$gone])));
 [$code, $out] = step($v, ['done', 'boot-and-verify']);
 check('done boot-and-verify refuses an id of the list with no verdict: in-progress, the id named, no END line', $code === 1 && str_contains($out, "no verdict for AC {$gone} of .ai-dev/verifier-acs.md") && !str_contains(runlog($v), 'boot-and-verify | END'));
-file_put_contents($v . '/.ai-dev/verifier-acs.md', str_replace("`{$gone}`", '`auth-removed`', (string) file_get_contents($v . '/.ai-dev/verifier-acs.md')));
+file_put_contents($v . '/.ai-dev/verifier-acs.md', str_replace("`{$gone}`", '`cart-removed`', (string) file_get_contents($v . '/.ai-dev/verifier-acs.md')));
 [$code, $out] = step($v, ['done', 'boot-and-verify', '--deviations', "AC {$gone} not checked"]);
-check('a list edited by hand (an id dropped): in-progress, "not the built list"', $code === 1 && str_contains($out, ".ai-dev/verifier-acs.md is not the built list (not in the file: {$gone}; not built: auth-removed)"));
+check('a list edited by hand (an id dropped): in-progress, "not the built list"', $code === 1 && str_contains($out, ".ai-dev/verifier-acs.md is not the built list (not in the file: {$gone}; not built: cart-removed)"));
 acs_write($v);
-[$code, $out] = step($v, ['done', 'boot-and-verify', '--deviations', "AC {$gone} not checked: no customer account page"]);
+[$code, $out] = step($v, ['done', 'boot-and-verify', '--deviations', "AC {$gone} not checked: no cart page"]);
 check('a removed id named in --deviations as `AC <id>`: done', $code === 0 && str_starts_with(row($v, 'boot-and-verify'), '| boot-and-verify | done |') && str_contains((string) file_get_contents($v . '/.ai-dev/evidence/boot-and-verify.md'), "no verdict, named in --deviations: {$gone}"));
 step($v, ['start', 'boot-and-verify']);
-file_put_contents($v . '/.ai-dev/verifier-report.md', acs_report(array_merge($ids, ['wording.basket']), ['cypress.full' => 'PASS 42 passing, 0 failing']));
+owner_verdicts($v, $ids, ['cypress.full' => 'PASS 42 passing, 0 failing'], ['wording.basket' => 'PASS checked']);
 [$code, $out] = step($v, ['done', 'boot-and-verify']);
 $evidence = (string) file_get_contents($v . '/.ai-dev/evidence/boot-and-verify.md');
 check('an added id beyond the list: done, the evidence names it', $code === 0 && str_contains($evidence, 'added: wording.basket'));
 check('the evidence records which Cypress run ran and its result', str_contains($evidence, '- cypress: cypress.full — PASS 42 passing, 0 failing'));
 step($v, ['start', 'boot-and-verify']);
-file_put_contents($v . '/.ai-dev/verifier-report.md', acs_report(array_merge($ids, ['wording.basket']), ['wording.basket' => 'FAIL title="shopping_cart"']));
+owner_verdicts($v, $ids, [], ['wording.basket' => 'FAIL title="shopping_cart"']);
 [$code, $out] = step($v, ['done', 'boot-and-verify']);
 check('a FAIL of an added id still keeps the step in-progress', $code === 1 && str_contains($out, 'FAIL or BLOCKED for AC wording.basket'));
 
 $bd = project('acs-build', true);
-file_put_contents($bd . '/.ai-dev/verifier-report.md', acs_report(acs_ready($bd)));
+owner_verdicts($bd, acs_ready($bd));
 [$code, $out] = step($bd, ['done', 'build', '--state', 'demo']);
 check('done build without --expect: the ids of .ai-dev/verifier-acs.md, done', $code === 0 && str_contains((string) file_get_contents($bd . '/.ai-dev/evidence/build.md'), '.ai-dev/verifier-acs.md: '));
+
+// --- done boot-and-verify and done build: each AC needs a verdict of its owner (verifier-run.php or the verifier) ---
+/**
+ * Writes the verdicts by owner (va_read_owners() of .ai-dev/verifier-acs.md): a script id goes to
+ * .ai-dev/verifier-script.json with `at` = $at (default now), any other id to .ai-dev/verifier-report.md.
+ *
+ * @param list<string> $ids
+ * @param array<string, string> $set id => verdict and reason (default `PASS checked`)
+ * @param array<string, string> $report more lines of the verifier report: id => verdict and reason
+ */
+function owner_verdicts(string $project, array $ids, array $set = [], array $report = [], ?int $at = null): void
+{
+    $owners = va_read_owners((string) file_get_contents($project . '/.ai-dev/verifier-acs.md'));
+    $script = [];
+    $lines = [];
+    foreach ($ids as $id) {
+        $text = $set[$id] ?? 'PASS checked';
+        if (($owners[$id] ?? 'verifier') === 'script') {
+            $parts = explode(' ', $text, 2);
+            $script[$id] = ['verdict' => $parts[0], 'reason' => $parts[1] ?? '', 'at' => gmdate('Y-m-d\TH:i:s\Z', $at ?? time())];
+        } else {
+            $lines[$id] = $text;
+        }
+    }
+    file_put_contents($project . '/.ai-dev/verifier-script.json', (string) json_encode(['verdicts' => $script, 'forVerifier' => array_keys($lines)], JSON_PRETTY_PRINT));
+    $lines = array_merge($lines, $report);
+    file_put_contents($project . '/.ai-dev/verifier-report.md', acs_report(array_map('strval', array_keys($lines)), $lines));
+}
+
+$o = project('owner-verdicts');
+$ids = acs_ready($o);
+$owners = va_read_owners((string) file_get_contents($o . '/.ai-dev/verifier-acs.md'));
+check('the fixture list holds script ids and verifier ids', ($owners['storefront.DE.de_DE'] ?? '') === 'script' && ($owners['search.DE.de_DE'] ?? '') === 'script' && ($owners['cart.DE'] ?? '') === 'verifier');
+owner_verdicts($o, $ids);
+[$code, $out] = step($o, ['done', 'boot-and-verify']);
+$evidence = (string) @file_get_contents($o . '/.ai-dev/evidence/boot-and-verify.md');
+check('script verdicts for the script ids and verifier verdicts for the verifier ids: done', $code === 0 && str_starts_with(row($o, 'boot-and-verify'), '| boot-and-verify | done |'));
+check('the evidence lists each id with its verdict and its source', str_contains($evidence, '- AC storefront.DE.de_DE: PASS (script) checked') && str_contains($evidence, '- AC cart.DE: PASS (verifier) checked'));
+step($o, ['start', 'boot-and-verify']);
+owner_verdicts($o, array_values(array_diff($ids, ['auth.DE.de_DE'])), [], ['auth.DE.de_DE' => 'PASS checked by hand']);
+[$code, $out] = step($o, ['done', 'boot-and-verify']);
+check('a script id with only a verifier verdict (no script BLOCKED): in-progress, the id named', $code === 1 && str_contains($out, 'no script verdict for AC auth.DE.de_DE in .ai-dev/verifier-script.json'));
+[$code, $out] = step($o, ['done', 'boot-and-verify', '--deviations', 'AC auth.DE.de_DE not checked']);
+check('a script id without a script verdict, named in --deviations as `AC <id>`: done', $code === 0);
+step($o, ['start', 'boot-and-verify']);
+owner_verdicts($o, $ids, ['search.DE.de_DE' => 'BLOCKED .ai-dev/verifier-data.json missing'], ['search.DE.de_DE' => 'PASS 42 product documents']);
+[$code, $out] = step($o, ['done', 'boot-and-verify']);
+check('a script BLOCKED replaced by a verifier PASS for that id: done, the source named', $code === 0 && str_contains((string) file_get_contents($o . '/.ai-dev/evidence/boot-and-verify.md'), '- AC search.DE.de_DE: PASS (verifier, after script BLOCKED) 42 product documents'));
+step($o, ['start', 'boot-and-verify']);
+owner_verdicts($o, $ids, ['search.DE.de_DE' => 'FAIL 0 product documents'], ['search.DE.de_DE' => 'PASS 42 product documents']);
+[$code, $out] = step($o, ['done', 'boot-and-verify']);
+check('a script FAIL is not replaced by a verifier PASS: in-progress, the id named', $code === 1 && str_contains($out, 'FAIL or BLOCKED for AC search.DE.de_DE'));
+owner_verdicts($o, $ids, ['search.DE.de_DE' => 'BLOCKED .ai-dev/verifier-data.json missing']);
+[$code, $out] = step($o, ['done', 'boot-and-verify']);
+check('a script BLOCKED without a verifier verdict: in-progress, the id named', $code === 1 && str_contains($out, 'FAIL or BLOCKED for AC search.DE.de_DE'));
+file_put_contents($o . '/.ai-dev/boot.log', "rebuild\n");
+touch($o . '/.ai-dev/boot.log', time() - 100);
+owner_verdicts($o, $ids, [], [], time() - 200);
+[$code, $out] = step($o, ['done', 'boot-and-verify']);
+check('a script verdict older than the last rebuild log: in-progress, the ids named', $code === 1 && str_contains($out, 'script verdict older than the last rebuild log for AC storefront.DE.de_DE'));
+owner_verdicts($o, array_values(array_diff($ids, ['cart.DE'])));
+[$code, $out] = step($o, ['done', 'boot-and-verify']);
+check('a verifier id without a verdict of the verifier: in-progress, only that id named', $code === 1 && str_contains($out, 'no verdict for AC cart.DE of .ai-dev/verifier-acs.md') && !str_contains($out, 'storefront.DE'));
+unlink($o . '/.ai-dev/verifier-script.json');
+[$code, $out] = step($o, ['done', 'boot-and-verify']);
+check('no .ai-dev/verifier-script.json: in-progress, the script ids named', $code === 1 && str_contains($out, 'no script verdict for AC storefront.DE.de_DE'));
+file_put_contents($o . '/.ai-dev/verifier-script.json', '{"verdicts": {"storefront.DE.de_DE": {"verdict": "OK", "at": "2026-12-01T10:00:00Z"}}}');
+[$code, $out] = step($o, ['done', 'boot-and-verify']);
+check('a script entry without a PASS, FAIL or BLOCKED word: in-progress, named', $code === 1 && str_contains($out, 'no PASS, FAIL or BLOCKED word or no readable `at` for storefront.DE.de_DE'));
+
+$ob = project('owner-build', true);
+$ids = acs_ready($ob);
+owner_verdicts($ob, array_values(array_diff($ids, ['auth.DE.de_DE'])), [], ['auth.DE.de_DE' => 'PASS checked by hand']);
+[$code, $out] = step($ob, ['done', 'build', '--state', 'demo']);
+check('done build (demo flow) shares the owner rule: a script id with only a verifier verdict is refused', $code === 1 && str_contains($out, 'no script verdict for AC auth.DE.de_DE'));
 
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
 foreach ($it as $entry) {

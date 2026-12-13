@@ -66,9 +66,11 @@ up_front:                               # the one sitting (SKILL.md, Run modes) 
   the confirmation.
 - **A step is `done` only with its evidence, and only
   `php $WZ/wizard-step.php done <step>` writes it** (`$WZ`: `SKILL.md` → Locations). It checks
-  `build` → `.ai-dev/verifier-report.md` with a `VERDICT <ac>: PASS|FAIL|BLOCKED` line for each id of
-  `.ai-dev/verifier-acs.md`, the list that `boot-and-verify` builds with `verifier-acs.php` (more ids are added ACs
-  and are accepted). On a clone with no `.ai-dev/project-setup.md` there is no list: pass `--expect <N>` and number
+  `build` → a verdict of its owner for each id of `.ai-dev/verifier-acs.md`, the list that `boot-and-verify`
+  builds with `verifier-acs.php`: a `script` id needs its verdict in `.ai-dev/verifier-script.json`
+  (`verifier-run.php`), not older than the last rebuild log (after a script BLOCKED, the verifier verdict
+  counts); a `verifier` id needs a `VERDICT <ac>: PASS|FAIL|BLOCKED` line in `.ai-dev/verifier-report.md`
+  (more ids there are added ACs and are accepted). On a clone with no `.ai-dev/project-setup.md` there is no list: pass `--expect <N>` and number
   the ACs 1..N; then each of 1..N needs a verdict and no other id is allowed. A FAIL or BLOCKED
   refuses `done` unless `--deviations` names it as `AC <id>`, and so does an id of the list without a verdict; two lines that disagree for one AC are a
   finding; a report older than the last rebuild log is out of date), and a `.ai-dev/design-acceptance.md` newer than the newest

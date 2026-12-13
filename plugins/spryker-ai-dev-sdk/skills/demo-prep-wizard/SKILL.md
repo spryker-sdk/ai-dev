@@ -214,7 +214,9 @@ Hand off to the project track. Nothing here is this skill's to do:
 - **`translate-content`** when the demo names wording in another language or register;
 - **`match-reference-design`** for the look, against the phase-3 spec;
 - **`boot-and-verify`** for the boot and the independent verdict, on its built AC list
-  (`.ai-dev/verifier-acs.md`; `done build` checks the same ids); for an AC behind a login, do the
+  (`.ai-dev/verifier-acs.md`; `done build` checks the same ids with the same owner rule): `verifier-run.php`
+  checks the `script` ACs, `spryker-verifier` the `verifier` ACs and each script FAIL or BLOCKED that
+  remains (`../boot-and-verify/references/verifier-acs.md`); for a verifier AC behind a login, do the
   script logins of [references/logins.md](references/logins.md) first and put its table into the verifier prompt;
 - **`spryker-customization`** for every row confirmed as "a small working version", invoked with the
   **demo preset** (its Step 0): PoC quality bar, screenshots on, everything else off. Hand it the row

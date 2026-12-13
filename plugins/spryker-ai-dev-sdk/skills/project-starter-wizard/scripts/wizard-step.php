@@ -19,7 +19,7 @@
  * done: 1. `validate.php gate --scope define-stores` for define-stores, `gate` for demo-run-sheet, `gate --strict`
  *   for project-data, boot-and-verify and rehearsal (the define-stores scope defers the data rows of a removed store
  *   or locale and the threshold-glossary findings to project-data: they do not gate, and the count goes into the
- *   row note and the evidence file); 2. the files: .ai-dev/verifier-report.md (boot-and-verify, build),
+ *   row note and the evidence file); 2. the files: .ai-dev/verifier-report.md and .ai-dev/verifier-script.json (boot-and-verify, build),
  *   a current .ai-dev/design-acceptance.md (boot-and-verify, build, rehearsal, when a template, style
  *   or theming file changed in the working tree), .ai-dev/rehearsal.md with no pending beat
  *   (rehearsal), the handover report (demo-run-sheet); 3. appends the gate command, its output and
@@ -52,8 +52,11 @@
  * at the line start, or a verdict line in Markdown, indented or not in upper case); any other line is prose.
  * The AC ids of boot-and-verify, and of build without --expect: .ai-dev/verifier-acs.md, which
  * boot-and-verify/scripts/verifier-acs.php writes. `done` builds the list again: the file must hold the built ids,
- * and each id needs a verdict line or `AC <id>` in --deviations; more ids in the report are added ACs. The verdict of
- * the cypress.* AC goes into the evidence file. --expect <N> (build only; with boot-and-verify: exit 2, nothing
+ * and each id needs a verdict of its owner or `AC <id>` in --deviations. Owner `script`: the verdict of
+ * .ai-dev/verifier-script.json (verifier-run.php), not older than the last rebuild log; after a script BLOCKED, a
+ * verdict line of the verifier report for the id counts instead. Owner `verifier`: the verdict line of the verifier
+ * report. More ids in the report are added ACs. The evidence file lists each id with its verdict and source, and
+ * the verdict of the cypress.* AC. --expect <N> (build only; with boot-and-verify: exit 2, nothing
  * written): each AC of 1..N needs a verdict line, and no other id is allowed (the check of `verdict.php --expect`).
  * .ai-dev/evidence and .ai-dev/run.log
  * must not be symlinks. An absolute --state inside the project is read as its relative path.
@@ -92,6 +95,8 @@ const WS_GATE_SCOPE = ['define-stores' => 'define-stores'];
 const WS_NEEDS_VERIFIER = ['boot-and-verify', 'build'];
 const WS_NEEDS_DESIGN = ['boot-and-verify', 'build', 'rehearsal'];
 const WS_VERIFIER_REPORT = '.ai-dev/verifier-report.md';
+/** The verdicts of boot-and-verify/scripts/verifier-run.php: the source of an AC whose owner is `script`. */
+const WS_SCRIPT_VERDICTS = '.ai-dev/verifier-script.json';
 const WS_DESIGN_ACCEPTANCE = '.ai-dev/design-acceptance.md';
 const WS_REHEARSAL = '.ai-dev/rehearsal.md';
 const WS_REHEARSAL_REPORT = '.ai-dev/rehearsal-verifier-report.md';
@@ -136,7 +141,7 @@ written.
 
 done      In this order: runs validate.php gate --scope define-stores (define-stores), gate
           (demo-run-sheet) or gate --strict (project-data, boot-and-verify, rehearsal); checks
-          the files the step needs (.ai-dev/verifier-report.md for boot-and-verify and build; a .ai-dev/design-acceptance.md
+          the files the step needs (.ai-dev/verifier-report.md and .ai-dev/verifier-script.json for boot-and-verify and build; a .ai-dev/design-acceptance.md
           newer than every changed template, style or theming file and the last rebuild log, for
           boot-and-verify, build and rehearsal; .ai-dev/rehearsal.md with no pending beat, written
           after the last rebuild; the handover report for demo-run-sheet); appends the gate command,
@@ -151,9 +156,14 @@ done      In this order: runs validate.php gate --scope define-stores (define-st
           item: the step stays in-progress.
           boot-and-verify, and build without --expect: the AC ids come from .ai-dev/verifier-acs.md
           (boot-and-verify/scripts/verifier-acs.php write). done builds the list again; a file that
-          is missing or holds other ids is a remaining item. Each id needs a verdict line or `AC <id>`
-          in --deviations; more ids in the report are added ACs and are accepted. The verdict of the
-          cypress.full or cypress.smoke AC goes into the evidence file.
+          is missing or holds other ids is a remaining item. Each id needs a verdict of its owner
+          (the owner field of the list) or `AC <id>` in --deviations. Owner script: the verdict in
+          .ai-dev/verifier-script.json (verifier-run.php), not older than the last rebuild log; a
+          verifier verdict alone is refused, except after a script BLOCKED: then the verdict line
+          of the verifier report for that id counts. Owner verifier: the verdict line of the
+          verifier report. More ids in the report are added ACs and are accepted. A FAIL or BLOCKED
+          needs `AC <id>` in --deviations. The evidence file lists each id with its verdict and
+          its source (script or verifier), and the verdict of the cypress.full or cypress.smoke AC.
           --expect <N>: build only (boot-and-verify: exit 2, nothing written); the ACs are numbered
           1..N. Each of 1..N needs a verdict line, and another id is a finding.
           --outcome: the one-line result for the note and the END line. --deviations: the
@@ -652,19 +662,20 @@ function ws_file_checks(string $root, string $key, string $deviations = '', bool
         if (is_file($path) && filesize($path) > 0) {
             ['verdicts' => $verdicts, 'problems' => $problems] = ws_verdicts((string) file_get_contents($path), WS_VERIFIER_REPORT);
             $red = array_map('strval', array_keys(array_filter($verdicts, static fn (array $v): bool => $v[0] !== 'PASS')));
-            $unlisted = array_filter($red, static fn (string $ac): bool => !($hostsDeclined && $verdicts[$ac][0] === 'BLOCKED' && str_contains($verdicts[$ac][1], WS_HOSTS_REASON)) && !preg_match('/\bAC\s*' . preg_quote($ac, '/') . '(?![\w.-])/i', $deviations));
             $lines[] = WS_VERIFIER_REPORT . ': ' . count($verdicts) . ' verdict line(s), ' . count($red) . ' FAIL or BLOCKED' . ($red !== [] ? ' (AC ' . implode(', ', $red) . ')' : '');
             if ($verdicts === []) {
                 $left[] = 'verifier report has no `VERDICT <ac>: PASS, FAIL or BLOCKED` line';
-            } elseif ($unlisted !== []) {
-                $left[] = 'verifier verdict FAIL or BLOCKED for AC ' . implode(', ', $unlisted) . ' (name each as `AC <id>` in --deviations to accept it' . ($hostsDeclined ? '; --hosts-declined accepts only a BLOCKED whose reason holds `' . WS_HOSTS_REASON . '`' : '') . ')';
             }
             if ($expect !== null && $verdicts !== []) {
+                $unlisted = array_filter($red, static fn (string $ac): bool => !ws_red_accepted($ac, $verdicts[$ac], $deviations, $hostsDeclined));
+                if ($unlisted !== []) {
+                    $left[] = ws_red_text($unlisted, $hostsDeclined);
+                }
                 foreach (vd_expect_problems(array_map('strval', array_keys($verdicts)), $expect) as $problem) {
                     $left[] = 'verifier report: ' . $problem;
                 }
             } elseif ($expect === null) {
-                $acs = ws_acs_checks($root, $verdicts, $deviations);
+                $acs = ws_acs_checks($root, $verdicts, $deviations, $hostsDeclined);
                 $lines = array_merge($lines, $acs['lines']);
                 $left = array_merge($left, $acs['left']);
             }
@@ -735,33 +746,147 @@ function ws_file_checks(string $root, string $key, string $deviations = '', bool
     return ['lines' => $lines, 'left' => $left];
 }
 
+/** `AC <id>` in --deviations names the id. */
+function ws_waived(string $id, string $deviations): bool
+{
+    return (bool) preg_match('/\bAC\s*' . preg_quote($id, '/') . '(?![\w.-])/i', $deviations);
+}
+
 /**
- * The AC ids of the verifier list (.ai-dev/verifier-acs.md, built again by verifier-acs.php): each id needs a
- * verdict line, or `AC <id>` in --deviations. An id of the report that the list does not hold is an added AC.
- * The verdict of the cypress.* AC is an evidence line.
+ * A FAIL or BLOCKED verdict that `done` accepts: `AC <id>` in --deviations, or with --hosts-declined a BLOCKED whose
+ * reason holds WS_HOSTS_REASON.
  *
- * @param array<string, array{0: string, 1: string}> $verdicts
+ * @param array{0: string, 1: string} $verdict
+ */
+function ws_red_accepted(string $id, array $verdict, string $deviations, bool $hostsDeclined): bool
+{
+    return ($hostsDeclined && $verdict[0] === 'BLOCKED' && str_contains($verdict[1], WS_HOSTS_REASON)) || ws_waived($id, $deviations);
+}
+
+/** @param array<array-key, string> $ids the FAIL or BLOCKED ids that are not accepted */
+function ws_red_text(array $ids, bool $hostsDeclined): string
+{
+    return 'verdict FAIL or BLOCKED for AC ' . implode(', ', $ids) . ' (name each as `AC <id>` in --deviations to accept it' . ($hostsDeclined ? '; --hosts-declined accepts only a BLOCKED whose reason holds `' . WS_HOSTS_REASON . '`' : '') . ')';
+}
+
+/** A list of ids for a message: up to 8, then the count of the others. @param list<string> $ids */
+function ws_id_list(array $ids): string
+{
+    return implode(', ', array_slice($ids, 0, 8)) . (count($ids) > 8 ? ' and ' . (count($ids) - 8) . ' more' : '');
+}
+
+/**
+ * The verdicts of verifier-run.php (.ai-dev/verifier-script.json): `{"verdicts": {"<id>": {"verdict": "PASS|FAIL|BLOCKED",
+ * "reason": "…", "at": "<ISO 8601>"}}}`. An entry without a PASS, FAIL or BLOCKED word or a readable `at` is a problem
+ * and no verdict.
+ *
+ * @return array{verdicts: array<string, array{0: string, 1: string, 2: int}>, problems: list<string>, present: bool}
+ */
+function ws_script_verdicts(string $root): array
+{
+    $path = $root . '/' . WS_SCRIPT_VERDICTS;
+    if (!is_file($path)) {
+        return ['verdicts' => [], 'problems' => [], 'present' => false];
+    }
+    $data = json_decode((string) file_get_contents($path), true);
+    if (!is_array($data) || !is_array($data['verdicts'] ?? null)) {
+        return ['verdicts' => [], 'problems' => [WS_SCRIPT_VERDICTS . ' has no `verdicts` object (run verifier-run.php again)'], 'present' => true];
+    }
+    $verdicts = [];
+    $bad = [];
+    foreach ($data['verdicts'] as $id => $entry) {
+        $word = is_array($entry) ? ($entry['verdict'] ?? null) : null;
+        $at = is_array($entry) && is_string($entry['at'] ?? null) ? strtotime($entry['at']) : false;
+        if (!in_array($word, ['PASS', 'FAIL', 'BLOCKED'], true) || $at === false) {
+            $bad[] = (string) $id;
+            continue;
+        }
+        $verdicts[(string) $id] = [$word, is_string($entry['reason'] ?? null) ? $entry['reason'] : '', $at];
+    }
+    $problems = $bad === [] ? [] : [WS_SCRIPT_VERDICTS . ': no PASS, FAIL or BLOCKED word or no readable `at` for ' . ws_id_list($bad) . ' (run verifier-run.php again)'];
+
+    return ['verdicts' => $verdicts, 'problems' => $problems, 'present' => true];
+}
+
+/**
+ * The AC ids of the verifier list (.ai-dev/verifier-acs.md, built again by verifier-acs.php). Each id needs a verdict
+ * from its owner (va_read_owners() of the built list; an id without an owner belongs to the verifier):
+ * - `script`: the verdict of .ai-dev/verifier-script.json, not older than the last rebuild log. When that verdict is
+ *   BLOCKED, a verdict line of the verifier report for the id counts instead. A verifier verdict alone is no verdict.
+ * - `verifier`: the verdict line of the verifier report.
+ * An id of the report that the list does not hold is an added AC (its verifier verdict counts). An id without its
+ * owner's verdict, and a FAIL or BLOCKED, needs `AC <id>` in --deviations (--hosts-declined: see ws_red_accepted()).
+ * The evidence lists each id with its verdict and source; the verdict of the cypress.* AC is a line of its own.
+ *
+ * @param array<string, array{0: string, 1: string}> $verdicts the verdict lines of the verifier report
  * @return array{lines: list<string>, left: list<string>}
  */
-function ws_acs_checks(string $root, array $verdicts, string $deviations): array
+function ws_acs_checks(string $root, array $verdicts, string $deviations, bool $hostsDeclined = false): array
 {
     require_once dirname(__DIR__, 2) . '/boot-and-verify/scripts/verifier-acs.php';
     ['ids' => $ids, 'problems' => $left] = va_expected($root);
-    $have = array_map('strval', array_keys($verdicts));
-    $missing = array_values(array_diff($ids, $have));
-    $waived = array_values(array_filter($missing, static fn (string $id): bool => (bool) preg_match('/\bAC\s*' . preg_quote($id, '/') . '(?![\w.-])/i', $deviations)));
-    $open = array_values(array_diff($missing, $waived));
-    $added = array_values(array_diff($have, $ids));
-    $lines = [VA_FILE . ': ' . count($ids) . ' AC(s); ' . (count($ids) - count($missing)) . ' with a verdict'
+    $built = va_build($root);
+    $owners = is_array($built) ? va_read_owners(va_render($built)) : [];
+    $script = ws_script_verdicts($root);
+    $rebuild = ws_last_rebuild($root);
+    $final = [];
+    $missing = ['script' => [], 'stale' => [], 'verifier' => []];
+    foreach ($ids as $id) {
+        $own = $script['verdicts'][$id] ?? null;
+        if (($owners[$id] ?? 'verifier') !== 'script') {
+            if (isset($verdicts[$id])) {
+                $final[$id] = [$verdicts[$id][0], $verdicts[$id][1], 'verifier'];
+            } else {
+                $missing['verifier'][] = $id;
+            }
+        } elseif ($own !== null && $own[0] === 'BLOCKED' && isset($verdicts[$id])) {
+            $final[$id] = [$verdicts[$id][0], $verdicts[$id][1], 'verifier, after script BLOCKED'];
+        } elseif ($own === null) {
+            $missing['script'][] = $id;
+        } elseif ($rebuild > 0 && $own[2] < $rebuild) {
+            $missing['stale'][] = $id;
+        } else {
+            $final[$id] = [$own[0], $own[1], 'script'];
+        }
+    }
+    $added = array_values(array_diff(array_map('strval', array_keys($verdicts)), $ids));
+    foreach ($added as $id) {
+        $final[$id] = [$verdicts[$id][0], $verdicts[$id][1], 'verifier, added'];
+    }
+    $waived = [];
+    foreach ($missing as $kind => $list) {
+        $waived = array_merge($waived, array_filter($list, static fn (string $id): bool => ws_waived($id, $deviations)));
+        $missing[$kind] = array_values(array_filter($list, static fn (string $id): bool => !ws_waived($id, $deviations)));
+    }
+    $scriptIds = array_keys(array_filter($owners, static fn (string $owner): bool => $owner === 'script'));
+    $lines = [VA_FILE . ': ' . count($ids) . ' AC(s), ' . count(array_intersect($ids, $scriptIds)) . ' of them script-owned; ' . count(array_intersect($ids, array_keys($final))) . ' with a verdict of their owner'
         . ($waived !== [] ? '; no verdict, named in --deviations: ' . implode(', ', $waived) : '')
         . ($added !== [] ? '; added: ' . implode(', ', $added) : '')];
-    if ($left === [] && $open !== []) {
-        $left[] = 'no verdict for AC ' . implode(', ', array_slice($open, 0, 8)) . (count($open) > 8 ? ' and ' . (count($open) - 8) . ' more' : '') . ' of ' . VA_FILE . ' (hand them to the verifier, or name each as `AC <id>` in --deviations)';
+    $lines[] = WS_SCRIPT_VERDICTS . ': ' . ($script['present'] ? count($script['verdicts']) . ' verdict(s)' : 'missing');
+    $listOk = $left === [];
+    $left = array_merge($left, $script['problems']);
+    if ($listOk) {
+        if ($missing['verifier'] !== []) {
+            $left[] = 'no verdict for AC ' . ws_id_list($missing['verifier']) . ' of ' . VA_FILE . ' (hand them to the verifier, or name each as `AC <id>` in --deviations)';
+        }
+        if ($missing['script'] !== []) {
+            $left[] = 'no script verdict for AC ' . ws_id_list($missing['script']) . ' in ' . WS_SCRIPT_VERDICTS . ' (run `php ' . dirname(__DIR__, 2) . '/boot-and-verify/scripts/verifier-run.php`; a verifier verdict counts for a script AC only after a script BLOCKED)';
+        }
+    }
+    if ($missing['stale'] !== []) {
+        $left[] = 'script verdict older than the last rebuild log for AC ' . ws_id_list($missing['stale']) . ' (run verifier-run.php again, `--only <id,…>` for these ids)';
+    }
+    $red = array_keys(array_filter($final, static fn (array $v, int|string $id): bool => $v[0] !== 'PASS' && !ws_red_accepted((string) $id, $v, $deviations, $hostsDeclined), ARRAY_FILTER_USE_BOTH));
+    if ($red !== []) {
+        $left[] = ws_red_text($red, $hostsDeclined);
     }
     foreach ($ids as $id) {
         if (str_starts_with($id, 'cypress.')) {
-            $lines[] = 'cypress: ' . $id . ' — ' . (isset($verdicts[$id]) ? trim($verdicts[$id][0] . ' ' . $verdicts[$id][1]) : 'no verdict');
+            $lines[] = 'cypress: ' . $id . ' — ' . (isset($final[$id]) ? trim($final[$id][0] . ' ' . $final[$id][1]) : 'no verdict');
         }
+    }
+    foreach ($final as $id => [$word, $reason, $source]) {
+        $lines[] = "AC {$id}: {$word} ({$source})" . ($reason !== '' ? ' ' . mb_strimwidth(str_replace(["\r", "\n"], ' ', $reason), 0, 120, '…') : '');
     }
 
     return ['lines' => $lines, 'left' => $left];
