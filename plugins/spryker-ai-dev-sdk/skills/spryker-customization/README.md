@@ -46,7 +46,7 @@ flowchart TD
     S2 -- "dirty" --> ASKB{"Ask before proceeding"} --> S3
     S2 -- "clean" --> S3["Cut ai-customize/&lt;slug&gt; from HEAD<br/>not from master"]
 
-    S3 --> S3P["Step 3 — Plan<br/>always spryker-feature-expert first,<br/>one parallel Agent call per domain.<br/>Discovery = expert's; confirming a<br/>named symbol = inline, cite file:line"]
+    S3 --> S3P["Step 3 — Plan<br/>always spryker-feature-expert first,<br/>at most 2 in parallel: one per layer group.<br/>Discovery = expert's; confirming a<br/>named symbol = inline, cite file:line"]
     S3P --> BAR{"Which bar?"}
     BAR -- "PoC" --> COLLAPSE["PoC collapse mapping (mandatory)<br/>per class: what breaks if inlined?<br/>'just organization' → inline it"]
     BAR -- "MVP" --> CANON["Preserve the canonical chain — floor and ceiling<br/>nothing missing: plugins, transfer XML,<br/>config/DI, locales, ACL ·<br/>nothing unjustified: convention resolution<br/>decides interfaces, growth formula per structure"]
@@ -74,7 +74,7 @@ flowchart TD
     SMOKE -- "pass" --> S6B{"Step 6b — QA-thorough phase on?"}
 
     S6B -- "on (MVP default)" --> QA["Skill spryker-qa-coverage →<br/>Happy/Negative/Authorization/Corner plan"]
-    QA --> ORDER["UI Chrome cases first, then API/DB/console.<br/>Cases grouped by user: the first verifier<br/>logs in, later ones reuse the session;<br/>the main loop never logs in.<br/>Functional tests last"]
+    QA --> ORDER["UI Chrome cases first, then API/DB/console.<br/>Cases grouped by user: the first verifier<br/>logs in, later ones reuse the session;<br/>the main loop never logs in.<br/>Functional tests last, in a sub-agent"]
     S6B -- "off (PoC default)" --> LIT["spryker-verifier per literal AC<br/>UI first, no expansion"]
     ORDER --> FAN["Fan out spryker-verifier<br/>one Agent call per case<br/>browser cases one at a time<br/>seed via spryker-data-seeder if data is missing"]
     LIT --> FAN
@@ -82,7 +82,7 @@ flowchart TD
     FAN --> RED{"Any red AC or red test?"}
     RED -- "no" --> S7A{"Step 7a — Cypress phase on?<br/>user-visible E2E surface?<br/>suite exists?"}
     S7A -- "off / no surface / no suite<br/>(logged skip)" --> S7B
-    S7A -- "yes" --> CY["Skill cypress-tests<br/>fix / improve / add spec<br/>targeted run + code:check"]
+    S7A -- "yes" --> CY["Sub-agent loads cypress-tests<br/>fix / improve / add spec<br/>returns verdict, files, findings"]
     CY -- "green / none needed" --> S7B
     CY -- "red — feature bug missed by Step 6" --> S7
     RED -- "yes" --> S7["Step 7 — self-correct loop<br/>spryker-issue-diagnoser + the attempt log"]
@@ -99,7 +99,7 @@ flowchart TD
     VIS -- "changes wanted" --> S4
     VIS -- "signed off" --> S7A
 
-    S7B["Step 7b — final pre-commit pass<br/>1. strip all [AI-DEBUG] instrumentation<br/>2. Skill static-validation (only here)<br/>3. spryker-code-reviewer"]
+    S7B["Step 7b — final pre-commit pass<br/>1. ai-debug-cleanup.php, strip each hit until clean<br/>2. static-validation in a sub-agent (only here)<br/>3. spryker-code-reviewer"]
     S7B -- "blocking issues, retries &lt; 2" --> S7B
     S7B -- "finding needs scope beyond the diff" --> ESC2(["Stop — offer expand / document /<br/>revert. Workarounds are forbidden"])
     S7B --> S7C{"Screenshots phase on?"}
@@ -142,12 +142,12 @@ off, the workflow **skips its subagents entirely**.
 | Phase | Default |
 |---|---|
 | Solution design (independent architect pass, Step 3a) | on for MVP (always proposed, user may turn off), off for PoC |
-| Tests alongside the edit | on for MVP, off for PoC |
+| Tests — functional tests in a sub-agent after the UI cases are green | on for MVP, off for PoC |
 | Refresh (`spryker-refresher`) | on |
 | Verification (`spryker-verifier` per AC) | on |
 | QA-thorough 5-bucket coverage (`spryker-qa-coverage`) | on for MVP, off for PoC |
 | Self-correction on red ACs | on if verification is on |
-| Cypress E2E coverage (`cypress-tests` skill, once all ACs are green) | on for MVP, off for PoC |
+| Cypress E2E coverage (`cypress-tests` in a sub-agent, once all ACs are green) | on for MVP, off for PoC |
 | Static validation | on |
 | Code review (`spryker-code-reviewer`) | off — opt-in |
 | Demo artifact capture (`spryker-screenshot-collector`) | off — opt-in |
@@ -160,13 +160,15 @@ On a plugin install the registered name carries the plugin prefix, with a separa
 harness — `spryker-ai-dev-sdk:spryker-verifier` under Claude Code,
 `spryker-ai-dev-sdk/spryker-verifier` under GitHub Copilot. Retry with that form if a bare name does
 not resolve. Skills are loaded into the main session by their slash
-command. The two are never swapped.
+command. The two are never swapped. The three late-phase skills (`codecept-functional`,
+`cypress-tests`, `static-validation`) are loaded by a fresh sub-agent with a short brief (changed
+files, ACs with decisions, run id, result format); the main session logs the returned verdict.
 
 | Step | Delegates to | Kind |
 |---|---|---|
 | 0c | `product-requirement-document` | Skill |
 | 0c | `technical-specification` — MVP only, when the user wants a reviewed tech spec before the build | Skill |
-| 3 | `spryker-feature-expert` — always, before planning; parallel per domain | Agent |
+| 3 | `spryker-feature-expert` — always, before planning; at most 2 in parallel (one per layer group), a third only for a separate area the story names | Agent |
 | 4 | `yves-atomic-frontend` / `backoffice-frontend` (hard pre-edit gate for any UI element, per surface) | Skill |
 | 4 / 7 | `ai-runtime-debugging` — when runtime values aren't in logs / DB / browser state | Skill |
 | 4 / 6 | `spryker-data-seeder` — whenever a case needs data that doesn't exist | Agent |
@@ -174,8 +176,9 @@ command. The two are never swapped.
 | 6 | `spryker-qa-coverage` — expand ACs + scale envelope into the 5-bucket plan | Skill |
 | 6a / 6b | `spryker-verifier` — smoke check, then per case; browser cases one at a time | Agent |
 | 7 | `spryker-issue-diagnoser` — on every red AC and every refresher failure | Agent |
-| 7a | `cypress-tests` — once all ACs are green: fix / improve / add an E2E spec, run targeted + quality gate | Skill |
-| 7b | `static-validation` — the only step that runs it | Skill |
+| 6 | `codecept-functional` — tests phase, after the UI cases are green | Skill, in a fresh sub-agent |
+| 7a | `cypress-tests` — once all ACs are green: fix / improve / add an E2E spec, run targeted + quality gate | Skill, in a fresh sub-agent |
+| 7b | `static-validation` — the only step that runs it | Skill, in a fresh sub-agent |
 | 7b / 8 | `spryker-code-reviewer` — after static validation, so it sees a clean diff; re-run at 8 against the final diff | Agent |
 | 7c | `spryker-screenshot-collector` — before the commit gate | Agent |
 
@@ -235,7 +238,9 @@ command. The two are never swapped.
 ## Run artifacts
 
 Every run writes its trail to one folder, created at the end of Step 0 and kept for the whole build —
-including across self-correct iterations, which is what lets iteration N read what N−1 already tried:
+including across self-correct iterations, which is what lets iteration N read what N−1 already tried.
+`scripts/run-log.php` creates the folder and writes every line of `run.log` and `decisions.md`
+(`spryker-bugfix` uses the same script for its run folder):
 
 ```
 .ai-dev/spryker-customization/<feature-slug>/
@@ -246,6 +251,9 @@ including across self-correct iterations, which is what lets iteration N read wh
 | `run.log` | The append-only **timeline** — one line per step boundary, every self-correct iteration, every gate verdict. |
 | `decisions.md` | The **rationale** — each fork resolved without asking, plus an OPEN QUESTIONS / RISKS section that feeds the report's Caveats. |
 | `<stage>-<n>.log` | **Bulk output** from a subagent or gate (verifier runs, review findings, static-validation reports). |
+
+`init` also writes `.ai-dev/.gitignore` (`*`) when absent, so git does not track the run files. The
+project's own `.gitignore` is not changed.
 
 The Step 8 report is built *from* these files rather than from recollection, and it prints the
 `run.log` path so the commit decision can be audited.

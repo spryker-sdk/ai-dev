@@ -100,6 +100,14 @@ class AiDevConfig extends AbstractBundleConfig
     ];
 
     /**
+     * Agent frontmatter keys that only Claude Code understands. Generated agents keep them for
+     * Claude Code and drop them for every other tool.
+     *
+     * @var array<string>
+     */
+    protected const array CLAUDE_CODE_ONLY_AGENT_KEYS = ['disallowedTools'];
+
+    /**
      * Detection order: indicator path (relative to project root) => tool name.
      * First match wins; .codex requires an extra confirmation step in the command.
      *
@@ -318,6 +326,20 @@ class AiDevConfig extends AbstractBundleConfig
             static::TOOL_ARTIFACT_MAP,
             static fn (array $config): bool => $config['rules_dir'] !== null,
         )));
+    }
+
+    /**
+     * Specification:
+     * - Returns the agent frontmatter keys to remove when agents are generated for the given tool.
+     * - Returns an empty array for Claude Code: it keeps every key.
+     *
+     * @api
+     *
+     * @return array<string>
+     */
+    public function getAgentFrontmatterKeysToRemove(string $tool): array
+    {
+        return $tool === static::TOOL_CLAUDE_CODE ? [] : static::CLAUDE_CODE_ONLY_AGENT_KEYS;
     }
 
     /**

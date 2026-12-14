@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<database xmlns="spryker:schema-01"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="spryker:schema-01 https://static.spryker.com/schema-01.xsd"
+          name="zed"
+          namespace="Orm\Zed\Catalog\Persistence"
+          package="src.Orm.Zed.Catalog.Persistence">
+
+    <table name="pyz_catalog" idMethod="native" allowPkInsert="true">
+        <column name="id_catalog" required="true" type="INTEGER" autoIncrement="true" primaryKey="true"/>
+        <column name="name" required="true" type="VARCHAR" size="128"/>
+
+        <id-method-parameter value="pyz_catalog_pk_seq"/>
+    </table>
+
+</database>

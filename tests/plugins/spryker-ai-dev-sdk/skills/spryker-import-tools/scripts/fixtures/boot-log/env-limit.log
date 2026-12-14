@@ -1,0 +1,8 @@
+[1A[0G[?25l[+] Building 12.3s (3/20)
+ => [cli 1/8] FROM docker.io/spryker/php:8.3 0.0s
+ => [cli 2/8] RUN composer install 3.1s
+[1A[1A[1A[0G[+] Building 14.0s (4/20)
+ => [cli 2/8] RUN composer install 4.8s
+[?25hError response from daemon: driver failed programming external connectivity on endpoint spryker_dev_frontend_1: Bind for 0.0.0.0:80 failed: port [1mis already allocated[22m
+port is already allocated
+Aborted

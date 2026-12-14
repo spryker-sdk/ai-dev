@@ -97,7 +97,7 @@ flowchart TD
   (`*/Zed/*/Presentation/Components/*`) `eslint.config.mp.mjs` / `.stylelintrc.mp.js` or the ZedUi
   packaged config. Files no config covers (e.g. Back Office `assets/Zed/**` in the builder layout)
   are flagged *NOT linted* and still get prettier. `--scope` does not apply to FE files. The surface
-  table, rebuild commands and what no tool checks are in `SKILL.md` → *Frontend surfaces*.
+  table, rebuild commands and what no tool checks are in `references/frontend.md` → *Frontend surfaces*.
 - **Covers committed, uncommitted *and* brand-new files.** Diffs `base...HEAD` (merge-base — only
   what your branch adds, not what base moved forward with), plus working-tree edits, plus untracked
   (non-ignored) files.
@@ -229,6 +229,7 @@ the remediation. Do not report those as findings or try to fix code for them.
 ```
 static-validation/
 ├── SKILL.md                        # trigger + agent workflow
+├── references/frontend.md          # frontend surfaces and caveats
 ├── README.md                       # this file
 └── scripts/
     └── static-check-diff.sh        # the engine (bash 3.2 compatible)

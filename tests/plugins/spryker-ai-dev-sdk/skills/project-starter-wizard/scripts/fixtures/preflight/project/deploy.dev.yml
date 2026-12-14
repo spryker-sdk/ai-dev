@@ -1,0 +1,31 @@
+version: '0.1'
+namespace: shop_dev
+docker:
+    ssl:
+        enabled: false
+groups:
+    EU:
+        region: EU
+        applications:
+            yves_eu:
+                application: yves
+                endpoints:
+                    yves.eu.shop.local:
+                        region: EU
+            boffice_eu:
+                application: backoffice
+                endpoints:
+                    backoffice.eu.shop.local:
+                        region: EU
+                        primal: true
+services:
+    broker:
+        engine: rabbitmq
+        endpoints:
+            queue.shop.local:
+            localhost:5672:
+                protocol: tcp
+    mail_catcher:
+        engine: mailpit
+        endpoints:
+            mail.shop.local:

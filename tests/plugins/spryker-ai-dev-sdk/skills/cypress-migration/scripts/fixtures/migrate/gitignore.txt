@@ -1,0 +1,5 @@
+# The test copies this file to .gitignore of the fixture project.
+/vendor/
+/tests/cypress-tests
+/.robot
+/tests/cypress-boilerplate/node_modules

@@ -1,0 +1,31 @@
+version: '0.1'
+namespace: shop_dev
+groups:
+    EU:
+        region: EU
+        applications:
+            yves_eu:
+                application: yves
+                endpoints:
+                    yves.eu.shop.local:
+                        store: DE
+            backoffice_eu:
+                application: backoffice
+                endpoints:
+                    backoffice.eu.shop.local:
+                        store: DE
+            glue_eu:
+                application: glue-storefront
+                endpoints:
+                    glue.eu.shop.local:
+                        store: DE
+            glue_backend_eu:
+                application: glue-backend
+                endpoints:
+                    glue-backend.eu.shop.local:
+                        store: DE
+            mp_eu:
+                application: merchant-portal
+                endpoints:
+                    mp.eu.shop.local:
+                        store: DE

@@ -7,6 +7,28 @@ counterpart when one exists), plus `config/`, `data/import/` and the deploy file
 `src/Generated/` or `src/Orm/`. The `spryker-customization` project-layer rules apply; its `rules/`
 files (plugins, dependency providers, transfers) define the conventions.
 
+## Per section — the order
+
+   - apply the section's rows by their decision; set `status: done` or `failed` on each;
+   - hand the section's data rows to `project-data` (the hand-off format in
+     [references/data-classes.md](references/data-classes.md)). Record the files it wrote in
+     `dod.json` `data_files`, then `php $FI/check-data-manifests.php <file>...`: each file must be
+     imported by a manifest that a deploy recipe runs, for every environment that needs the rows;
+   - glossary: `php $FI/glossary-key-check.php --package=<feature package> --locales=<project
+     locales>` lists the keys the feature uses or ships that have no row for a project locale;
+   - text the guide or the module does not ship (a translation for a project locale, CMS text) is
+     content you write (or hand to `translate-content`): record each file in `dod.json`
+     `authored_content` (`file`, `what`). The report lists it under "What was validated and how"
+     as "not validated — needs a review", like any code you wrote;
+   - schema rows: run `propel:diff` and show the migration before `propel:migrate`; the guide's
+     `propel:install` is for a fresh local database only;
+   - codegen and setup: `spryker-refresher` with the changed files, then the section's own setup
+     commands;
+   - re-run `check-plugin-usage.php` and `check-config-constants.php` with
+     `SPRYKER_UPGRADE_STATE_DIR=$STATE/baseline` and without `--baseline`: they list the findings
+     that Phase 0 did not have. A new finding blocks the next section;
+   - commit the section, if the developer chose commits.
+
 ## Per row kind
 
 | Kind | How |

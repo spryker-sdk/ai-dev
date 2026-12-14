@@ -54,7 +54,7 @@ class FooFacade extends AbstractFacade implements FooFacadeInterface
 
 Three rules:
 1. **Use `->info()`, not `->debug()`.** `config_default-docker.dev.php` sets `LOG_LEVEL = Logger::INFO` when `SPRYKER_DEBUG_ENABLED=1` (the default in this dev setup), which filters out `->debug()`.
-2. **Tag every line with `[AI-DEBUG]`** (or a unique short tag) so you can later `grep -rn '\[AI-DEBUG\]' src/` and remove your instrumentation cleanly.
+2. **Tag every line with `[AI-DEBUG]`** so the cleanup check (`scripts/ai-debug-cleanup.php`, see `SKILL.md`) finds every line and you can remove your instrumentation cleanly.
 3. **Pass structured context as the second arg**, not concatenated into the message string. Monolog renders it as JSON, much easier to scan.
 
 **Where you can use it:**

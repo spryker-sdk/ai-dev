@@ -1,0 +1,9 @@
+namespace: AcmeTest\Zed\Other
+
+suites:
+    Business:
+        path: Business
+        actor: OtherBusinessTester
+
+coverage:
+    enabled: true

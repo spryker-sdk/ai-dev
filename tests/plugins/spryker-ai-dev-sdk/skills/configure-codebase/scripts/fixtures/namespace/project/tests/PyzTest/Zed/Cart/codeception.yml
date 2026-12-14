@@ -1,0 +1,12 @@
+namespace: PyzTest\Zed\Cart
+
+suites:
+    Business:
+        path: Business
+        actor: CartBusinessTester
+        modules:
+            enabled:
+                - Asserts
+                - \SprykerTest\Shared\Store\Helper\StoreDependencyHelper
+                - \SprykerTest\Shared\Testify\Helper\LocatorHelper:
+                    projectNamespaces: ['Pyz']

@@ -16,13 +16,24 @@
  *   --baseline  write backoffice-smoke-baseline.json instead of backoffice-smoke-report.json
  *   --insecure  skip TLS certificate verification (self-signed local certificates)
  *
- * Exit 0 when every request succeeded, 1 on any problem, 2 on usage error, an unreachable login page,
- * a login page without a form or a failed login; exit 2 writes no report and no baseline.
+ * Local hosts only (df_is_local_host()): localhost, 127.0.0.0/8, ::1, *.local, *.localhost, *.test, or a
+ * name with loopback addresses only. Not local: a private address, host.docker.internal, a name that does
+ * not resolve. Requests go to the checked address, no proxy. Redirects: GET, on the --url origin only. The
+ * password goes only to a login form action on the --url origin.
+ *
+ * A table endpoint that is not in the baseline and answers 404 is no failure: a new table often needs a
+ * route parameter that the page script adds. It is listed apart, to check on its page in a browser.
+ *
+ * Exit 0 when every request succeeded, 1 on any problem, 2 on usage error, a host that is not local, an
+ * unreachable login page, a login page without a form, a form action on another origin or a failed login;
+ * exit 2 writes no report and no baseline.
  */
 
 declare(strict_types=1);
 
 error_reporting(E_ALL & ~E_DEPRECATED);
+
+require_once __DIR__ . '/../../spryker-runtime/scripts/deploy-file.php';
 
 const BO_DESTRUCTIVE = '/(delete|remove|cancel|logout|deactivate)/i';
 
@@ -306,7 +317,9 @@ function bo_problem(array $response, string $kind, string $loginPath): ?string
 }
 
 /**
- * One HTTP request with the shared cookie jar; follows redirects.
+ * One HTTP request with the shared cookie jar. Redirects are followed as GET requests, at most 5, on
+ * the origin of $url only; a redirect to another origin is not followed ('error' names it). Each request
+ * goes only to a local host, at the address its check saw, without a proxy (df_curl_options()).
  *
  * @param array<string, string>|null $post
  * @param list<string> $headers
@@ -315,14 +328,46 @@ function bo_problem(array $response, string $kind, string $loginPath): ?string
  */
 function bo_request(string $url, ?array $post, array $headers, array $settings): array
 {
+    $first = $url;
+    for ($hop = 0; ; $hop++) {
+        $response = bo_request_once($url, $post, $headers, $settings);
+        $location = $response['location'];
+        unset($response['location']);
+        if ($response['error'] !== null || $location === null) {
+            return $response;
+        }
+        if (!bo_same_origin($location, $first)) {
+            return ['error' => sprintf('redirect to %s, another host: not followed', bo_split_url($location)['origin'] ?? $location)] + $response;
+        }
+        if ($hop >= 5) {
+            return ['error' => 'more than 5 redirects'] + $response;
+        }
+        $url = $location;
+        $post = null;
+    }
+}
+
+/**
+ * One HTTP request without redirects: ext-curl, else the curl command.
+ *
+ * @param array<string, string>|null $post
+ * @param list<string> $headers
+ *
+ * @return array{status: int, url: string, body: string, contentType: string, error: ?string, location: ?string}
+ */
+function bo_request_once(string $url, ?array $post, array $headers, array $settings): array
+{
+    $pin = df_curl_options($url);
+    if (is_string($pin)) {
+        return ['status' => 0, 'url' => $url, 'body' => '', 'contentType' => '', 'error' => $pin, 'location' => null];
+    }
     if (function_exists('curl_init')) {
         static $handle = null;
         $handle ??= curl_init();
         curl_setopt_array($handle, [
             CURLOPT_URL => $url,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS => 5,
+            CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_TIMEOUT => $settings['timeout'],
             CURLOPT_COOKIEFILE => $settings['cookieJar'],
             CURLOPT_COOKIEJAR => $settings['cookieJar'],
@@ -330,7 +375,7 @@ function bo_request(string $url, ?array $post, array $headers, array $settings):
             CURLOPT_SSL_VERIFYPEER => !$settings['insecure'],
             CURLOPT_SSL_VERIFYHOST => $settings['insecure'] ? 0 : 2,
             CURLOPT_USERAGENT => 'spryker-upgrade-backoffice-smoke',
-        ]);
+        ] + $pin);
         if ($post !== null) {
             curl_setopt($handle, CURLOPT_POST, true);
             curl_setopt($handle, CURLOPT_POSTFIELDS, http_build_query($post));
@@ -339,23 +384,29 @@ function bo_request(string $url, ?array $post, array $headers, array $settings):
         }
         $body = curl_exec($handle);
         $error = $body === false ? curl_error($handle) : null;
+        $status = (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+        $location = (string)curl_getinfo($handle, CURLINFO_REDIRECT_URL);
 
         return [
-            'status' => (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE),
+            'status' => $status,
             'url' => (string)curl_getinfo($handle, CURLINFO_EFFECTIVE_URL),
             'body' => is_string($body) ? $body : '',
             'contentType' => (string)curl_getinfo($handle, CURLINFO_CONTENT_TYPE),
             'error' => $error,
+            'location' => $status >= 300 && $status < 400 && $location !== '' ? $location : null,
         ];
     }
 
     $bodyFile = $settings['cookieJar'] . '.body';
     $command = [
-        'curl', '-sS', '-L', '--max-redirs', '5', '--max-time', (string)$settings['timeout'],
+        'curl', '-sS', '--noproxy', '*', '--max-time', (string)$settings['timeout'],
         '-b', $settings['cookieJar'], '-c', $settings['cookieJar'], '-o', $bodyFile,
         '-A', 'spryker-upgrade-backoffice-smoke',
-        '-w', '%{http_code}\n%{url_effective}\n%{content_type}',
+        '-w', '%{http_code}\n%{url_effective}\n%{redirect_url}\n%{content_type}',
     ];
+    foreach ($pin[CURLOPT_RESOLVE] ?? [] as $entry) {
+        array_push($command, '--resolve', $entry);
+    }
     if ($settings['insecure']) {
         $command[] = '-k';
     }
@@ -368,7 +419,7 @@ function bo_request(string $url, ?array $post, array $headers, array $settings):
     $command[] = $url;
     $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($process)) {
-        return ['status' => 0, 'url' => $url, 'body' => '', 'contentType' => '', 'error' => 'could not start curl'];
+        return ['status' => 0, 'url' => $url, 'body' => '', 'contentType' => '', 'error' => 'could not start curl', 'location' => null];
     }
     fwrite($pipes[0], $post !== null ? http_build_query($post) : '');
     fclose($pipes[0]);
@@ -379,14 +430,17 @@ function bo_request(string $url, ?array $post, array $headers, array $settings):
     $code = proc_close($process);
     $body = is_file($bodyFile) ? (string)file_get_contents($bodyFile) : '';
     @unlink($bodyFile);
-    $metaParts = explode("\n", $meta, 3);
+    $metaParts = explode("\n", $meta, 4);
+    $status = (int)($metaParts[0] ?? 0);
+    $location = trim($metaParts[2] ?? '');
 
     return [
-        'status' => (int)($metaParts[0] ?? 0),
+        'status' => $status,
         'url' => ($metaParts[1] ?? '') !== '' ? $metaParts[1] : $url,
         'body' => $body,
-        'contentType' => trim($metaParts[2] ?? ''),
+        'contentType' => trim($metaParts[3] ?? ''),
         'error' => $code === 0 ? null : trim($stderr),
+        'location' => $status >= 300 && $status < 400 && $location !== '' ? $location : null,
     ];
 }
 
@@ -407,9 +461,12 @@ function bo_option(array $argv, string $name): ?string
 function bo_main(array $argv): int
 {
     require_once __DIR__ . '/bootstrap.php';
+    $output = spryker_upgrade_output_options($argv);
 
     if (in_array('--help', $argv, true)) {
-        fwrite(STDOUT, "Usage: SPRYKER_BACKOFFICE_USER=.. SPRYKER_BACKOFFICE_PASSWORD=.. php backoffice-smoke.php --url <zed url> [--max 200] [--timeout 30] [--baseline] [--insecure]\n");
+        fwrite(STDOUT, "Usage: SPRYKER_BACKOFFICE_USER=.. SPRYKER_BACKOFFICE_PASSWORD=.. php backoffice-smoke.php --url <zed url> [--max 200] [--timeout 30] [--baseline] [--insecure] [--limit N]\n"
+            . "Local hosts only: localhost, 127.0.0.0/8, ::1, *.local, *.localhost, *.test, or a name with loopback addresses only.\n"
+            . "Not local: a private address, host.docker.internal, a name that does not resolve. Redirects: on the --url origin only.\n");
 
         return 0;
     }
@@ -423,6 +480,12 @@ function bo_main(array $argv): int
     }
     if (!is_string($user) || $user === '' || !is_string($password) || $password === '') {
         fwrite(STDERR, "Set SPRYKER_BACKOFFICE_USER and SPRYKER_BACKOFFICE_PASSWORD in the environment.\n");
+
+        return 2;
+    }
+    $host = (string)parse_url($baseUrl, PHP_URL_HOST);
+    if (!df_is_local_host($host)) {
+        fwrite(STDERR, sprintf("--url names a host that is not local: %s. This script works on a local shop only (%s). Nothing was requested.\n", df_host_text($host), DF_LOCAL_RULE));
 
         return 2;
     }
@@ -459,6 +522,11 @@ function bo_main(array $argv): int
             ? (string)bo_problem($loginPage, 'page', '/security-gui/login')
             : 'no login form found' . (($marker = bo_detect_exception($loginPage['body'])) !== null ? " ({$marker})" : '');
         fwrite(STDERR, sprintf("Login page %s: %s. No report or baseline written.\n", $loginPage['url'] ?: $baseUrl, $problem));
+
+        return 2;
+    }
+    if (!bo_same_origin($form['action'], $baseUrl)) {
+        fwrite(STDERR, sprintf("The login form action %s is on another origin than --url. The password was not sent. No report or baseline written.\n", $form['action']));
 
         return 2;
     }
@@ -520,7 +588,7 @@ function bo_main(array $argv): int
         }
     }
 
-    return bo_finish($results, $reportFile, $baseUrl, $truncated, $root, $isBaseline ? null : $baselineFile);
+    return bo_finish($results, $reportFile, $baseUrl, $truncated, $root, $isBaseline ? null : $baselineFile, $output['limit']);
 }
 
 /**
@@ -528,12 +596,15 @@ function bo_main(array $argv): int
  *
  * @param list<array{url: string, status: int, kind: string, problem: ?string}> $results
  */
-function bo_finish(array $results, string $reportFile, string $baseUrl, bool $truncated, string $root, ?string $baselineFile): int
+function bo_finish(array $results, string $reportFile, string $baseUrl, bool $truncated, string $root, ?string $baselineFile, int $limit = SPRYKER_UPGRADE_DEFAULT_LIMIT): int
 {
+    $compared = $baselineFile !== null && is_file($baselineFile);
     $baselineProblems = [];
+    $baselineUrls = [];
     if ($baselineFile !== null && is_file($baselineFile)) {
         $baseline = json_decode((string)file_get_contents($baselineFile), true);
         foreach ($baseline['results'] ?? [] as $row) {
+            $baselineUrls[$row['url']] = true;
             if (($row['problem'] ?? null) !== null) {
                 $baselineProblems[$row['url']] = true;
             }
@@ -541,10 +612,12 @@ function bo_finish(array $results, string $reportFile, string $baseUrl, bool $tr
     }
     foreach ($results as &$row) {
         $row['inBaseline'] = $row['problem'] !== null && isset($baselineProblems[$row['url']]);
+        $row['newTableNotFound'] = $compared && $row['kind'] === 'table' && $row['status'] === 404 && !isset($baselineUrls[$row['url']]);
     }
     unset($row);
 
-    $problems = array_values(array_filter($results, static fn(array $r): bool => $r['problem'] !== null));
+    $problems = array_values(array_filter($results, static fn(array $r): bool => $r['problem'] !== null && !$r['newTableNotFound']));
+    $newTablesNotFound = array_values(array_column(array_filter($results, static fn(array $r): bool => $r['newTableNotFound']), 'url'));
     $pages = count(array_filter($results, static fn(array $r): bool => $r['kind'] === 'page'));
     file_put_contents($reportFile, json_encode([
         'createdAt' => date('c'),
@@ -554,29 +627,40 @@ function bo_finish(array $results, string $reportFile, string $baseUrl, bool $tr
         'tables' => count($results) - $pages,
         'truncated' => $truncated,
         'problems' => count($problems),
+        'newTableEndpointsNotFound' => $newTablesNotFound,
         'results' => $results,
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
 
-    fwrite(STDOUT, sprintf("Back Office smoke: %d page(s), %d table endpoint(s) requested on %s\n\n", $pages, count($results) - $pages, $baseUrl));
-    if ($problems === []) {
-        fwrite(STDOUT, "OK: every page and table endpoint succeeded.\n");
-    } else {
-        fwrite(STDOUT, sprintf("PROBLEMS (%d):\n", count($problems)));
-        foreach ($problems as $problem) {
-            fwrite(STDOUT, sprintf(
-                "  [%-5s %3d] %s  %s%s\n",
-                $problem['kind'],
-                $problem['status'],
-                $problem['url'],
-                $problem['problem'],
-                $problem['inBaseline'] ? '  (also in baseline)' : ''
-            ));
-        }
+    $counts = ['page' => 0, 'table' => 0];
+    foreach ($problems as $problem) {
+        $counts[$problem['kind']] = ($counts[$problem['kind']] ?? 0) + 1;
     }
-    if ($truncated) {
-        fwrite(STDOUT, "\nNOTE: stopped at --max; raise it to cover the remaining pages.\n");
-    }
-    fwrite(STDOUT, "\nFull report: " . spryker_upgrade_rel($reportFile, $root) . "\n");
+    spryker_upgrade_print_summary(
+        sprintf('backoffice-smoke (%d page(s), %d table endpoint(s) requested on %s)', $pages, count($results) - $pages, $baseUrl),
+        $problems !== [],
+        array_merge(
+            ['failing pages' => $counts['page'], 'failing table endpoints' => $counts['table']],
+            $newTablesNotFound === [] ? [] : ['new table endpoints with HTTP 404 (not counted)' => count($newTablesNotFound)]
+        ),
+        array_map(
+            static fn (array $problem): array => spryker_upgrade_finding(
+                sprintf('[%s %d]', $problem['kind'], $problem['status']),
+                $problem['url'] . '  ' . $problem['problem'],
+                $compared ? $problem : []
+            ),
+            $problems
+        ),
+        $reportFile,
+        $root,
+        $limit,
+        array_merge(
+            $truncated ? ['NOTE: stopped at --max; raise it to cover the remaining pages.'] : [],
+            $newTablesNotFound === [] ? [] : array_merge(
+                ['NOTE: table endpoints not in the baseline answered HTTP 404; a new table often needs a route parameter that the page script adds. Open each page in a browser and check that its table loads:'],
+                array_map(static fn (string $url): string => '  ' . $url, array_slice($newTablesNotFound, 0, max($limit, 1)))
+            )
+        )
+    );
 
     return $problems === [] ? 0 : 1;
 }

@@ -1,0 +1,31 @@
+[1A[0G[?25l[+] Building 12.3s (3/20)
+ => [cli 1/8] FROM docker.io/spryker/php:8.3 0.0s
+ => [cli 2/8] RUN composer install 3.1s
+[1A[1A[1A[0G[+] Building 14.0s (4/20)
+ => [cli 2/8] RUN composer install 4.8s
+[?25hWaiting for spryker_dev_search_1 [1/180]...Waiting for spryker_dev_search_1 [2/180]...Waiting for spryker_dev_search_1 [3/180]...
+Checking is demo data loaded for EU... 
+ 1s
+Loading demo data for EU region. 
+[33m                                                                                
+ Section demodata                                                               
+[39m
+Command import-demodata [vendor/bin/console data:import --config=data/import/local/full_${SPRYKER_REGION}.yml] [32m(In progress...)[39m
+Starting import with data/import/local/full_EU.yml configuration file.
+
+[32mImporter type: [39mstore
+Import source: data/import/common/common/store.csv
+Import status: [39;22m[32mSuccessful[39m
+
+[32mImporter type: [39mcurrency-store
+Import source: data/import/common/common/currency-store.csv
+Import status: [39;22m[31mFailed[39m
+
+ Currency not found: SEK                                                        
+Product with SKU [1m"M21190"[22m not found
+---------------------------------
+Overall Import status: [39;22m[31mFailed[39m
+
+In CommandLineExecutable.php line 118:
+[37;41m                      [39;49m
+[37;41m  Aborted install...  [39;49m

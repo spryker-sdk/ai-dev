@@ -1,0 +1,15 @@
+namespace: {{TEST_ROOT_NS}}
+
+paths:
+    tests: .
+    data: _data
+    support: _support
+    output: _output
+
+coverage:
+    enabled: true
+    remote: false
+    whitelist: { include: ['../../../../src/*'] }
+
+suites:
+{{SUITE}}

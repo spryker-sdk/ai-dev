@@ -1,14 +1,6 @@
 ---
 name: demo-run-sheet
-description: >
-  Use to produce the demo handover report for a deployed demo environment — the document the
-  presenter works from and the team takes over: environment and links, demo accounts, products,
-  categories, one demo point per requirement of the brief with its status, what to watch out for, and
-  how each part is built. Triggers: "handover report", "demo cheat sheet", "run sheet", "what do I
-  show", "give me the links and logins for the demo", "prepare for the customer call". Every host,
-  URL, login, price and stock figure is read from the running system and tested before it ships. The
-  format is asked once: Markdown or HTML for a paste into a Google Doc or Confluence. The last phase
-  of `demo-prep-wizard`.
+description: "Writes the demo handover report from the running system: links, accounts, products, one demo point per requirement, risks. Use for a run sheet, cheat sheet, or to prepare the customer call."
 ---
 
 # demo-run-sheet
@@ -69,6 +61,13 @@ your doc"). Never print the report into chat as the deliverable.
 | Status of a demo point | the rehearsal (`.ai-dev/rehearsal.md`) and the tests in § 3 | a status from memory, or "built" taken as "tested" |
 | How each part is built | the project's changes against the demoshop it started from (`git diff`), the decision log in `.ai-dev/demo-prep.md`, and the records of the build steps | a guess from the feature name |
 
+**Run `demo-facts.php` for these four facts** (`<skill-dir>/scripts/demo-facts.php`; `--help` lists the flags):
+
+- `hosts [--deploy-file <f>] [--region <r>]` — the absolute URLs of the storefront per store, Back Office, Merchant Portal and Glue.
+- `products --sku <a,b> --store <S> --currency <C>`, `categories --key <k> --locale <l>` and `accounts --email <e,e>` read the database, so copy the script to `.ai-dev/` and run it as `docker/sdk cli php .ai-dev/demo-facts.php <mode> …`. They print the URL from `spy_url`, the gross price of the default price row (not a merchant-relationship or offer price; two default rows that differ give exit 1), the stock per warehouse per concrete, and the roles with their permission keys; `place-order MISSING` marks an account that cannot check out. No password is printed.
+- Exit 0: every fact found. Exit 1: a fact is missing (named in the last line, full list in `.ai-dev/demo-facts/<mode>.json`). Exit 2: usage or no database.
+- Write the printed values into the report; do not retype or correct them. A cloud URL the person named overrides `hosts`.
+
 **The host is required and is not asked for.** A demo environment host lives in the deploy file for
 that environment; read it. If the demo runs on a cloud/staging env the person named, that URL wins
 over anything local — but it is still read from what they gave, not guessed.
@@ -117,7 +116,8 @@ wording. **Every requirement of the brief appears exactly once.**
   | `Not built` | not part of this demo build; the row says why |
 
 - The last group is **Environment**: how to reset the demo data before the rehearsal and before the
-  meeting, and what the reset restores.
+  meeting, and what the reset restores. Its rows are not requirements of the brief and need no beat
+  in the rehearsal.
 
 **2.6 Watch out during the demo.** A list: everything found while testing that would derail a live
 run — the account that cannot check out, the filter that empties the page, the slow cart, the
@@ -150,7 +150,13 @@ The presenter does not re-check anything in the report, so:
 - **Every login is exercised.** **Delegate the login runs to the `spryker-verifier` agent** rather
   than typing credentials in the main session — hand it the ACs ("persona P can log in, reach
   `<url>`, add `<sku>` to cart, and place the order"), let it return PASS / FAIL / BLOCKED with
-  evidence, and use its verdicts for the status. Treat a verifier FAIL as a hypothesis: cross-check
+  evidence, and use its verdicts for the status. Hand it the list of accounts with their
+  application. It logs each in with `php <skill-dir>/../spryker-runtime/scripts/runtime.php login <app> <user>`
+  first (accounts: `php <skill-dir>/../spryker-runtime/scripts/runtime.php accounts --role <role>`), and its
+  report names each command and exit code. Exit 0 proves the account; the browser cannot load that session
+  (`spryker-runtime/references/browser.md` § A script session and the browser). When the browser refuses
+  the password, ask the person once, before the verifier call, to log in as every account of the list.
+  A status "Not yet tested" for a login names the `login` command and its exit code. Treat a verifier FAIL as a hypothesis: cross-check
   it against the persisted state (`spy_sales_order`, `spy_quote`) before writing it down.
 - **Every facet is clicked** and confirmed to **change the result count**. A facet that leaves the
   count unchanged, or drops it to zero, is not listed as a working filter.
@@ -183,105 +189,20 @@ few sizes", "most filters".
 
 ## 6. Template
 
-The Markdown form. The HTML form has the same content: [references/output-format.md](references/output-format.md).
-All values below are invented; substitute the real ones and keep the structure.
+Before you write the report file, in either format, read `references/template.md`: the Markdown form with invented values. The HTML form has the same content: [references/output-format.md](references/output-format.md).
 
-```markdown
-# ACME × Spryker demo
+**Start the file with the skeleton.** After the rehearsal, run from the project root:
 
-## 1. Environment
-
-| What | Link | Note |
-|---|---|---|
-| Shop Germany | https://www.demo.acme.example/DE/de | Always keep /DE/de or /DE/en at the start of a link |
-| Back Office | https://backoffice.demo.acme.example | Mail redirect setting |
-
-The environment asks for a site password first (browser pop-up). Have it ready.
-
-Mails: before the meeting, open Back Office → Configuration → E-Mail → Delivery and enter your
-address. Every shop mail then reaches that inbox. Empty the field after the demo.
-
-## 2. Demo accounts
-
-All demo accounts share one password, handed over separately.
-
-| Person | Login | Company / role | Use for | Do not |
-|---|---|---|---|---|
-| Anna Buyer | anna.buyer@acme-retail.example | ACME Retail · buyer, €500 limit | Use case 1 buyer: direct order up to €500, approval above | — |
-| Paul Approver | paul.approver@acme-retail.example | ACME Retail · approver | Use case 1 approver | Do not place orders: the role cannot |
-
-## 3. Products
-
-| Product | Link | Why | Stock Berlin / Munich | Price |
-|---|---|---|---|---|
-| Drill X200 (ACME-DR-200) | [open](https://www.demo.acme.example/DE/de/drill-x200-acme-dr-200) | List price and customer price on one product | 24 / 6 | List €249.00; Anna sees €199.20 after login |
-| Battery pack B5 (ACME-BP-005) | [open](https://www.demo.acme.example/DE/de/battery-pack-b5-acme-bp-005) | Red stock example — do not add to a cart | 0 / 0 | €59.00 |
-
-## 4. Categories
-
-| Category | Link | Note |
-|---|---|---|
-| Power tools | [open](https://www.demo.acme.example/DE/de/power-tools) | 24 products. Brand narrows (ACME, Volt); Color does not (one value) |
-
-## 5. Demo points
-
-Ready = tested in the shop · Ready, with a note = tested; one point is named in the row · Not yet
-tested · Not built yet = planned · Not built = not part of this demo build; the row says why
-
-| Point | How to show | Status |
-|---|---|---|
-| **Use case 1 — ACME Retail** | | |
-| Anna orders up to €500: placed directly | Log in as Anna Buyer (anna.buyer@acme-retail.example) → [Drill X200](https://www.demo.acme.example/DE/de/drill-x200-acme-dr-200), add 2 → checkout → *Buy now*. The order is placed without approval. | Ready |
-| Anna orders above €500: approval by Paul | Anna: 3 × Drill X200 → last checkout page: *Buy now* is disabled → select Paul Approver → *Send request*. Paul: cart list → the cart → checkout → *Approve*. | Ready, with a note: Paul gets no mail; he sees the request in his cart list |
-| **Delivery** | | |
-| Delivery cost per item | The brief asks for it "where possible". Spryker calculates delivery cost per delivery, not per item; per item needs surcharge amounts per product that the brief does not give. | Not built |
-| **Environment** | | |
-| Reset before the rehearsal and before the meeting | Run the full install of the demo environment: the accounts, prices and prepared carts come back, and everything created while testing is gone. | Ready |
-
-## 6. Watch out during the demo
-
-- Paul cannot place orders. Switch back to Anna before the checkout point.
-- Do not add Battery pack B5 to a cart: it is the out-of-stock example.
-
-## 7. How each part is built
-
-| Feature | How it is done |
-|---|---|
-| **Companies and users** | |
-| Buyers and approvers with a €500 limit | Configured: standard roles and approval permissions |
-| **Stock and delivery** | |
-| Stock per warehouse on the product page | Custom: extension of the standard availability widget |
-| Estimated delivery date per item | Custom (mocked): a date rule by product type and stock, in place of the ERP |
+```bash
+php <skill-dir>/scripts/handover-check.php skeleton
 ```
+
+- It writes `.ai-dev/demo-handover-report.html` (`.md` when `handover_format: markdown`; `--out <file>` names another file). An existing file stays unless `--force`.
+- It writes the seven sections, the status legend and one demo point per beat of `.ai-dev/rehearsal.md`.
+- The status comes from the beat result and its verdict. The verdicts are in `.ai-dev/rehearsal-verifier-report.md` (the first walk) and `.ai-dev/rehearsal-rewalk-report.md` (the re-walk, when it exists). A re-walk verdict wins.
+- A need of `## Needs` in `.ai-dev/demo-prep.md` with no beat gets a marker row, and the output names it.
+- Everything else is a `<write: …>` marker. Replace each marker with a value read by § 1 and keep the point text as written. `handover-check.php` refuses a report with a marker.
 
 ## Verify & close
 
-Before handing it over, confirm each of these and say so in one line:
-
-- [ ] The format question was asked at most once (never when `up_front.handover_format` is set) and
-      `.ai-dev/demo-handover-report.html` or `.md` exists; it was opened, or its path was given.
-- [ ] Every requirement of the brief has exactly one row in § 2.5, in the brief's order and wording,
-      with a status; every status other than `Ready` carries its reason.
-- [ ] Every URL in the report was fetched; every product/category URL rendered ≥ 1 product tile.
-- [ ] Every login was exercised (verifier report referenced), including the order-placing path for
-      every account a demo point asks to transact.
-- [ ] Every facet listed was clicked and changed the count; dead facets are named as dead.
-- [ ] Every count in the report enumerates its members.
-- [ ] Stock is per concrete, and out-of-stock variants of every demoed product are named.
-- [ ] Every feature in § 2.7 carries one of the labels, and no design opinion is in the report.
-
-## Pitfalls
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| `## Products` / `\| sku \| price \|` appears literally in the customer's document | A Markdown file was pasted into a rich-text document | Ask the format once, first (§ 0). For a paste into a document, write HTML by `references/output-format.md` |
-| A format complaint is answered with the same file in new wording | The content was treated as the problem and the format as packaging | The next file changes **format**, not wording |
-| A requirement of the brief is missing from the demo points | Only what the demo does well was written down | One row per requirement, in the brief's order; what does not work gets `Not built` and the reason |
-| A demo point is `Ready` and fails on stage | "Built" was taken as "tested" | `Ready` only after the test in § 3; otherwise `Not yet tested` with the reason |
-| Several product/category links in the report 404 or land on the wrong page | URLs were composed from category/product names; Spryker slugs are generated from the *localized* name and are not derivable from keys or titles | Read every URL from the url table (`spy_url`) or copy it from the rendered storefront, then fetch each one and require ≥ 1 product tile |
-| A count appears in prose without naming its members | The reader cannot act on a number alone | Count gate (§ 4): never a count in prose without the members enumerated in the same sentence |
-| On stage the hero product's size is unavailable and the report never flagged the stock state | Stock was assumed rather than read; a sizeable share of concretes can carry zero stock | Read the stock rows per concrete and name the in-stock variants **and** the out-of-stock ones for every demoed product; confirm on the rendered variant selector |
-| The demo account cannot place an order — found in rehearsal, not in the report | The account's role was read as evidence of capability; no role carried the place-order permission | Exercise the whole path per account (delegate to `spryker-verifier`), read `company_role_permission` for the role, and record a "do not" for every account that cannot transact |
-| § 2.7 says "Custom" for a feature Spryker ships | The feature name was read, not the project's changes | Read the diff against the demoshop it started from; `Configured` when only data or configuration changed |
-| The report has no environment host, or a remembered one | The deploy file was never read | Resolve hosts from the deploy file of the environment being demoed (`groups.<region>.applications.<app>.endpoints`); a cloud URL the person named wins over the local default |
-| A price in the report is not the price on screen | Price read for the wrong store/currency, or the guest price recorded for a persona who sees a contract price | Read price rows for the store **and** currency being demoed, and assert the persona's price while logged in as that persona |
+Before you hand the report over, read `references/verify-and-close.md` and confirm each line of it, in one line each.

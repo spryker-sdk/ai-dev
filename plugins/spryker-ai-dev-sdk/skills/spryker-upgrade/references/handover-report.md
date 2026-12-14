@@ -78,6 +78,22 @@ For the handover report, also:
 - **Leave out a section that has nothing to say.** Number the parts and subsections as rendered, and
   point each cross-reference ("Part 4") at the rendered number.
 
+`php $UP/check-upgrade-report.php handover <file>` checks that every security issue, every finding
+(its `<where>`) and every deferred performance fix is in the report, as whole ids, and that each
+finding has a status of the list below. It also checks the release notes of Part 6: every release
+in the range has an entry ([§ 6](#6-new-spryker-features)). Each release step in the log has one of
+these states; a note may follow the state word:
+
+- `verified` — needs the state comparison result ([release-steps.md](release-steps.md) § 3).
+- `not needed`.
+- `to verify: <reason>` or `not proven: <reason>` — the run could not prove the step, for example
+  it needs production data, a manual content check or one more reset. The reason is required, and
+  the report names the action (§ 3.4).
+
+Exit 0: no problem and no open item. Exit 1: a problem; detail in `report-check.txt`. Exit 2: no
+report file. Exit 3: no problem, and the script lists the open items (the steps to verify and not
+proven): tell the developer each one.
+
 ## The findings log
 
 `.spryker-upgrade/state/findings.md` collects every issue that **already exists on the starting
@@ -147,13 +163,17 @@ with no visible effect.
 data-loss risk (from the Phase 5 migration record). Then say that a schema change blocks writes to
 its table while it runs, and whether the production table sizes were measured.
 
-**2.6 Security fixes** — from `.spryker-upgrade/state/security-fixes.md`. First the security release
-notes that were read. Then a table: issue, affected modules, extra steps, status. The status is
+**2.6 Security fixes** — from `.spryker-upgrade/state/security-fixes.md`. First the `Security
+releases` line of security-fixes.md: the range and the releases that were read. Then a table: issue,
+affected modules, extra steps, status. A row with a status per part (`composer: …; npm: …`) is
+reported per part. The status is
 `Fixed in the upgrade pull request`, `Fixed in the upgrade pull request; release step in §3.4`, `Not
 fixed` with the reason, or `Not affected` with the reason. A module update alone does not always fix
 an issue, so name each extra step and where it was done. When the project overrides a file that the
 fix changed, the status is `Not fixed: the project overrides <file>`, followed by the recommended fix
-for that file; §3.5 lists it again. When the notes could not be read, say that the security fixes
+for that file; §3.5 lists it again. Then list the reviewed overrides of
+`.spryker-upgrade/state/security-overrides.md` (rows `| <issue> | <file> | reviewed: <why> |`): the
+file and why it does not hide the fix. When the notes could not be read, say that the security fixes
 are not checked.
 
 **2.7 Known existing issues** — only with findings: the count, that they exist on the starting
@@ -175,8 +195,10 @@ release, which ones were fixed and in which pull request, and a pointer to Part 
 - **3.4 Release steps** — from the release-steps log, `verified` entries only, written as
   [release-steps.md](release-steps.md) § 3 says: staging first, then production; per
   step what to run, why and where; the environment variables; the tests and the regression check of
-  the critical workflows after the deploy. When Phase 6.8 did not run, say that the release steps
-  are not verified, and list the candidates.
+  the critical workflows after the deploy. Then, under "Not verified", each step `to verify` or
+  `not proven`: the action, the reason, and what the development team must check before the
+  release. When Phase 6.8 did not run, say that the release steps are not verified, and list the
+  candidates.
 - **3.5 Not done in this upgrade** — each item with the reason it was not done: deprecations deferred
   or kept, features left for later, security fixes that a project override blocks (with the
   recommended fix), storefront placements from Phase 6.1 the developer deferred or declined (widget,
@@ -205,9 +227,36 @@ nothing. Then:
 ### 6. New Spryker features
 
 The features that Spryker released after the starting release, up to the target, that the project
-can adopt. From the Phase 6 list. Start with the releases they come from, and explain Spryker's
-"early access" label. Three groups, each a table: feature, what it does, requires, third-party
-costs.
+can adopt. From the Phase 6 list. Start with the release notes that were read, then explain
+Spryker's "early access" label. Three groups follow, each a table: feature, what it does, requires,
+third-party costs.
+
+**The release notes.** Read the notes of every release in the range, not only of the target:
+
+1. Save the list of releases:
+   `composer show --all spryker-feature/<package> > .spryker-upgrade/state/feature-releases.txt`.
+   Use the `spryker-feature/*` package that has the target release in `composer.lock`. Text and
+   `--format=json` output are both read.
+2. Read the release notes of each release in that list after `<installed>`, up to and including
+   `<target>`. `<installed>` is the highest `spryker-feature/*` release in
+   `.spryker-upgrade/state/composer.lock.before`; `<target>` is the one in `composer.lock`.
+3. Write this line and table at the start of Part 6. Write each URL as visible text; in HTML, the
+   link text is the URL.
+
+```
+Release notes <installed> -> <target>:
+
+| Release | Release notes |
+|---|---|
+| <release> | <URL that was read> |
+| <release> | not found: <what was tried> |
+```
+
+`not found:` needs what was tried, for example the URLs and the docs search terms. The check fails
+(exit 1) when the line is missing, when the range starts after `<installed>` or ends before
+`<target>`, when a release of the range has no entry after the line, or when
+`feature-releases.txt` is missing or has no `<target>`. Part 6 stays in the report when the target
+is later than the installed release, also with no feature to adopt.
 
 - **Install and integrate** — needs little or no change to project code. Say when the upgrade
   installed its modules already.

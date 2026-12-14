@@ -27,11 +27,10 @@ memory the main loop needs; if something isn't in it, it lives in a file you can
 
 Every file this skill produces — logs, decision log, repro notes, per-gate output, the watch handoff —
 lives together in **one per-bugfix folder** so a run is self-contained and easy to find or clean up.
-Resolve it once from the project root (run the setup from the project root, so `$(pwd)` is that root)
-and reuse the resolved absolute path, so it is stable regardless of the current working directory:
+`run-log.php init` creates it under the project root at Step 0 ([stages.md](stages.md) § Step 0):
 
 ```
-$(pwd)/.ai-dev/spryker-bugfix/<bugfix-id>/
+.ai-dev/spryker-bugfix/<bugfix-id>/
 ```
 
 `<bugfix-id>` is the ticket key (e.g. a JIRA key `CC-39232` or a GitHub issue number) when there is
@@ -135,7 +134,8 @@ mark a stage completed whose gate wasn't actually green (the same honesty rule a
 ## The decision & question log (maintained across every step)
 
 From Step 0 onward, keep a running, append-only log in `$BUGFIX_DIR/decisions.md` (see the run
-directory below) with two sections you update as you go:
+directory above) with two sections you update as you go. `run-log.php init` creates both; add each
+entry with `run-log.php decision` (`--open` for the second section):
 
 - **CRITICAL DECISIONS** — every fork you resolved on your own: the choice, the alternatives you
   rejected, and the one-line reason. (e.g. "Picked path A in `<ModuleA>` over path B in

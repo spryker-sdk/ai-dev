@@ -32,17 +32,43 @@ It bumps root constraints to what the tree demands, round by round, logs every c
 `.spryker-upgrade/state/constraint-resolution-log.json`, and flags each bump that crosses a major
 boundary — that flagged list is the Lane 0 migration-guide worklist. Review `git diff composer.json`.
 
-The resolver runs `composer update … --ignore-platform-reqs --no-scripts` on the host. That run only
-discovers the constraints the tree needs; it is not a resolution to keep. When the resolver is done,
-keep its `composer.json` edits and discard the rest: restore `composer.lock` with `git checkout -- composer.lock`, then
-`vendor/` with `script -q /dev/null docker/sdk cli composer install`. Phase 2's full update in the
-container is the authoritative resolution, without `--ignore-platform-reqs`.
+The resolver parses these composer problems:
+
+| Problem | What the resolver does |
+|---|---|
+| `… requires <dep> <c> -> found … but it conflicts with your root composer.json require (…)` | raises the root constraint of `<dep>` to `<c>` |
+| `<feature> <v> conflicts with <dep> <v>` | raises the root constraint of `<dep>` past the range in the `conflict` section of `<feature>` (`composer show`) |
+| `You can only install one version of a package` with two majors demanded (a cohort) | raises each root-pinned holder of the lower major to its first release that accepts the higher major (`composer show`) |
+
+A third-party root constraint moves only inside its major. An exact third-party pin and a third-party
+major stay UNRESOLVED. The log keeps every problem line of each round. The full composer output of
+the last round is in `.spryker-upgrade/state/resolve-constraints-composer.txt`.
+
+The resolver runs `composer update --dry-run … --ignore-platform-reqs --no-scripts` on the host. It
+changes only `composer.json`; `composer.lock` and `vendor/` stay as they are. A composer error after
+the lock operations (a download, a git source) does not stop the resolution: the resolver reports
+the tree as resolved and names the error. Phase 2's full update in the container is the
+authoritative resolution, without `--ignore-platform-reqs`.
+
+## Restore composer.lock and vendor/ after a composer run in Phase 1.5
+
+Any other composer run in Phase 1.5 (a manual `composer update`, a `composer require`) can change
+`composer.lock` and `vendor/`. `composer install` refuses a lock that does not match `composer.json`,
+so install with the original `composer.json` and put the edited one back after:
+
+```bash
+cp composer.json .spryker-upgrade/state/composer.json.phase15
+git checkout -- composer.json composer.lock
+script -q /dev/null docker/sdk cli composer install
+cp .spryker-upgrade/state/composer.json.phase15 composer.json
+```
 
 ## Cohorts: OSCILLATION / "would LOWER"
 
 A cohort must move together — two halves of a plugin family demanding different majors of a shared
-module. Per-package bumping cannot break that tie; hand it to the un-pinner so the feature
-meta-packages decide, then resolve again:
+module. The resolver raises the root-pinned holders of the old major itself. When it reports
+OSCILLATION or "would LOWER", let the feature meta-packages decide the pins they govern, then resolve
+again:
 
 ```bash
 php $UP/unpin-feature-driven-modules.php --match=<substr,substr> --dry-run
@@ -50,11 +76,17 @@ php $UP/unpin-feature-driven-modules.php --match=<substr,substr>
 php $UP/resolve-constraints.php --max-rounds=8
 ```
 
-Modules not governed by any feature package are never unpinned, so bump those explicitly to a version
-whose own requirements match the cohort (find it from packagist metadata).
+The un-pinner never removes a module that no feature package governs. It lists those matching pins
+apart (`notGoverned`). Bump each to a release whose own requirements match the cohort
+(`composer show <module> <version> --all`).
 
 ## UNRESOLVED — a human decision, never a workaround
 
+Each UNRESOLVED line names the package and the reason. When no problem could be parsed, the PROBLEM
+lines show composer's problem lines in full.
+
+- **An exact third-party pin, or a third-party major.** Third-party majors carry their own breaking
+  changes. Read the package's changelog for the crossed versions, then ask the developer.
 - **A third-party/eco package pinning an old core major.** Before offering options, check what it
   actually uses from the blocking module: if it references a class the new major removed, no
   constraint change can help and it needs upstream code work (Lane 5).

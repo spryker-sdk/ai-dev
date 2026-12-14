@@ -1,0 +1,7 @@
+namespace: PyzTest
+include:
+    - PyzTest/*/*
+coverage:
+    whitelist:
+        include:
+            - 'src/Pyz/*.php'

@@ -1,0 +1,4 @@
+{
+    "name": "fixture-frontend",
+    "scripts": {"yves": "node ./frontend/yves"}
+}

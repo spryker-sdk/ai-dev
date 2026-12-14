@@ -1,16 +1,6 @@
 ---
 name: ai-runtime-debugging
-description: >
-  Use when an AI agent needs to inspect Spryker runtime state — adding
-  temporary debug logs the agent can read back, or stepping through code
-  with XDebug like a human developer. Covers LoggerTrait, file_put_contents
-  fallback, log file locations for cli vs FPM containers, and driving an
-  XDebug-capable MCP bridge (PHPStorm or standalone). Also covers narrowing
-  test runs with codecept positional filters and @group AITestCase.
-  Triggers - "I can't tell why this code is doing X", "add some debug
-  output", "step through this", "set a breakpoint", "what does this
-  variable contain at runtime", error_log not working, can't see var_dump
-  output.
+description: "Inspects Spryker runtime state with temporary debug logs the agent reads back, or with XDebug breakpoints. Use when code does something unexplained or debug output is not visible."
 ---
 
 # AI Runtime Debugging in Spryker
@@ -44,52 +34,12 @@ When in doubt, start with logging — it works without setup and answers most qu
 
 ## Universal cleanup checklist (run before declaring work done)
 
-Whatever technique you used, sweep before the next stage of your workflow:
+Whatever technique you used, sweep before the next stage of your workflow.
 
-```bash
-# 1. Tagged log lines you added (logging.md)
-grep -rn '\[AI-DEBUG\]' src/ tests/
+**Locations.** `<DEBUG-CLEANUP>` is `<skill-dir>/scripts/ai-debug-cleanup.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. `php <DEBUG-CLEANUP> --help` gives the flags, output and exit codes.
 
-# 2. file_put_contents fallback writes (logging.md)
-git diff -- src/ | grep -E '^\+.*file_put_contents.*ai-debug'
+1. Run `php <DEBUG-CLEANUP>` from the project root (add `--base <the branch point>` when the branch already has commits). It lists, with `file:line`, in `src/` and `tests/`: the `[AI-DEBUG]` lines and the `ai-debug.log` fallback writes (logging.md), the `LoggerTrait` lines added in a file whose logger calls all carry the tag, the added `.log` writes (`file_put_contents` with `FILE_APPEND`, `error_log` type 3; not in `vendor/`), and the `@group AITestCase` tags (test-narrowing.md); under TO CHECK, each file with an added `LoggerTrait` that also logs without the tag; or it prints `clean`. When the checks of the added lines cannot run (no git, or a bad `--base`), it prints `incomplete` with the reason. Exit 0 clean, 1 hits, a file to check or incomplete; every line is in `.ai-dev/ai-debug-cleanup.md`. It deletes nothing.
+2. Breakpoints set via MCP bridge (step-debug.md) — call `<list_breakpoints>` + `<remove_breakpoint>`.
+3. Stop Spryker with `-x` and restart without it (step-debug.md) — Xdebug is slow/breaks workers.
 
-# 3. `use LoggerTrait;` lines you added (only ones YOU added — others were there already)
-git diff --name-only | xargs grep -l 'use Spryker\\Shared\\Log\\LoggerTrait' 2>/dev/null
-
-# 4. @group AITestCase tags (test-narrowing.md)
-grep -rn '@group AITestCase' src/ tests/
-
-# 5. Breakpoints set via MCP bridge (step-debug.md) — call <list_breakpoints> + <remove_breakpoint>
-# 6. Stop Spryker with -x and restart without it (step-debug.md) — Xdebug is slow/breaks workers
-```
-
-Any match → remove that change (or `git checkout --` the file if every change in it was instrumentation). Treat leftover instrumentation as a blocker: it must not reach a commit, a code review, or production.
-
-## How to verify this skill in a fresh session
-
-Sanity-check before trusting the detail files:
-
-```bash
-# 1. LoggerTrait still exists in the documented location?
-test -f vendor/spryker/log/src/Spryker/Shared/Log/LoggerTrait.php && echo OK
-
-# 2. File-path constants still wired the same way?
-grep -n 'LOG_FILE_PATH' config/Shared/common/config_logs-files.php
-
-# 3. FPM container still routes to stderr? (substitute a real container name from `docker ps`)
-docker exec <yves-container-name> sh -c 'env | grep SPRYKER_LOG'
-# Expect: SPRYKER_LOG_STDERR=php://stderr
-
-# 4. docker/sdk -x flag still documented?
-docker/sdk --help 2>&1 | grep -i xdebug
-```
-
-If any of these fails, the skill is stale — update the relevant detail file before continuing.
-
-## Sources (verified against this codebase at 2026-05-11)
-
-- Trait: `vendor/spryker/log/src/Spryker/Shared/Log/LoggerTrait.php`
-- Factory + channel loaders: `vendor/spryker/log/src/Spryker/Shared/Log/LoggerFactory.php`, `LoggerConfig/LoggerConfigLoader{Default,Glue,Yves,Zed,ZedCli}.php`
-- Constants: `vendor/spryker/log/src/Spryker/Shared/Log/LogConstants.php`
-- File paths: `config/Shared/common/config_logs-files.php`
-- Log level & channel plugins: `config/Shared/config_default.php` (search `LOGGER_CONFIG_`), `config/Shared/config_default-docker.dev.php` (line ~113)
+Any hit → remove that change (or `git checkout --` the file if every change in it was instrumentation), then run the check again until it prints `clean`. For each file under TO CHECK, check whether the trait and its log lines are part of the feature: if they were added for debugging, remove them and run the check again; if they are part of the feature, run it again with `--keep <file>`. On `incomplete`, pass a `--base` that is a commit and run it again; without git, remove each `LoggerTrait` line you added by hand. Treat leftover instrumentation as a blocker: it must not reach a commit, a code review, or production.

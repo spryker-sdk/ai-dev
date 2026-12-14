@@ -1,19 +1,15 @@
 ---
 name: cypress-migration
-description: >
-  Use when onboarding a Spryker project onto its own Cypress E2E baseline in place of
-  Spryker's demo-shop suites — "migrate off spryker/cypress-tests", "remove the demo-shop
-  cypress/robot suites", "set up project-owned cypress testing", "integrate
-  cypress-boilerplate". One-time migration: removes spryker/cypress-tests and
-  spryker/robotframework-suite-tests, vendors tests/cypress-boilerplate/ from
-  spryker-shop/b2b-demo-marketplace, wires CI and generates the project's day-to-day
-  cypress-tests skill. Each step first discovers the target project's hostnames, fixtures and
-  CI patterns. For writing or running tests after the migration use cypress-tests.
+description: "Replaces Spryker's demo-shop Cypress and Robot suites with a project-owned Cypress baseline, CI wiring and a cypress-tests skill. Use once, to migrate off spryker/cypress-tests."
 ---
 
 # Cypress Migration: Demo-Shop Suites → Project-Owned Baseline
 
-Failure-signature triage for the E2E steps lives in the Known-traps catalog: `../project-starter-wizard/references/pitfalls.md`.
+Boundary: this is a one-time migration. For writing or running tests after the migration use `cypress-tests`.
+
+Failure-signature triage for the E2E steps: `../project-starter-wizard/scripts/pitfalls.php` (from this skill's base directory), run with the error text from the project root, prints the matching Known-traps entries; `--section "E2E / Cypress"` prints the area.
+
+**Locations.** `<MIGRATE>` is `<skill-dir>/scripts/migrate.php`, where `<skill-dir>` is the path reported as `Base directory for this skill:` when this skill loaded. Substitute it inline as a literal path; never set a shell variable and never `cd`. Run it from the project root. Its modes do the fixed discovery, edits and checks of Steps 1–3, 5–7 and 10 (`scope`, `composer`, `remove-dir`, `vendor`, `check`, `render-skill`); `php <MIGRATE> --help` gives the flags, output and exit codes (0 good, 1 findings or work left, 2 could not run). It writes only inside the project, each mode's detail to `.ai-dev/cypress-migration/<mode>.md`, and never runs Composer or npm: it prints those commands.
 
 Every step below discovers facts about the **target project** before acting. Do not assume
 file names, job names, hostnames, or conventions from any other project — grep and verify in
@@ -23,29 +19,15 @@ the verification sub-steps even though they look like extra work.
 
 ### What is proven vs. what is not
 
-Be honest with yourself about this while working, because the two halves of this migration have
-very different track records in the reference repo (`spryker-shop/b2b-demo-marketplace`):
-
-- **Proven (Steps 6–11):** the vendored `tests/cypress-boilerplate/` suite, its CI jobs, and the
-  companion skill were built and debugged against a live Spryker B2B Marketplace instance.
-- **NOT yet executed anywhere (the removal half — Step 2 here, plus the CI/config removal now owned
-  by `project-ci-generator`):** the reference repo is Spryker's own *product* repo — it still needs
-  its demo-shop suites, so it never deleted them. Its cypress-boilerplate work was purely
-  **additive**: `spryker/cypress-tests` and `spryker/robotframework-suite-tests` are still in its
-  `composer.json`/`composer.lock`, and the old Robot/Cypress CI jobs are still live there. So the
-  removal instructions have never been run end-to-end — treat them as a careful plan, not a proven
-  script; verify each deletion with the greps given rather than trusting the step.
-
-Instead of deleting its own suites, the reference repo **labels everything an adopting project
-should delete** — that inventory is the authoritative removal list. Under the wizard,
-`project-ci-generator` consumes it (it owns the CI + deploy/install-pipeline/fixture removal, per
-its `keep_suites` decision); this skill's own removal is limited to the Composer packages (Step 2).
+Before Step 2 or Step 3, read [references/proven.md](references/proven.md): which half of this migration was run against a live shop, and which removal list is authoritative.
 
 ## Step 1 — Confirm scope
 
 ```bash
-grep -n "spryker/cypress-tests\|spryker/robotframework-suite-tests" composer.json
+php <MIGRATE> scope
 ```
+
+It reads the facts of Steps 1, 2, 3, 5 and 6 in one call: the two packages in `composer.json`, the install state (`vendor/`, `composer.lock`), each installer path and its git state, the old-suite residue, the `.gitignore` candidates and the locator attributes in use.
 
 If neither package is present, this project doesn't need the Composer removal (Step 2) — skip
 ahead to Step 6 (detect the locator convention) and Step 7 (vendoring) if the goal is just
@@ -57,43 +39,24 @@ are always present together.
 
 ## Step 2 — Remove Composer entries
 
-> **Under the project-starter wizard this is pre-boot, where there is no `vendor/` yet.** So Step 2 there **edits `composer.json` only** (remove the `require-dev`/repository/installer entries); the lock-file + `vendor/` sync happens at the first boot's in-container `composer install`. The `composer update --lock` / `composer install` / `composer remove` commands below are for a **standalone, already-installed** project — don't run them pre-boot when `composer`/`vendor/` isn't there.
-
-In `composer.json`, remove:
-- The `require-dev` entries for the packages found in Step 1.
-- Any `repositories` entries whose `url` points at these packages' git repos — but only if
-  no other required package uses the same repository entry.
-- `extra.installer-types` / `extra.installer-paths` entries **only if** they exist solely to
-  support these packages. Verify first:
-  ```bash
-  grep -n "installer-types\|installer-paths\|spryker-test" composer.json
-  ```
-  Read the surrounding block — if `installer-paths` maps other packages too, only remove the
-  entries specific to the removed packages, not the whole block.
-
-Then sync the lock file and the installed tree. Note that `composer update --lock` only
-rewrites `composer.lock` — it does **not** remove anything already installed under `vendor/`,
-so it alone won't purge the old packages:
 ```bash
-composer update --lock   # sync composer.lock with the edited composer.json
-composer install         # actually remove the packages from vendor/
+php <MIGRATE> composer            # the plan
+php <MIGRATE> composer --write    # apply it
 ```
-Alternatively, skip the manual `require-dev` edit above and let Composer do all three (edit
-`composer.json`, update the lock, prune `vendor/`) in one step:
-```bash
-composer remove --dev spryker/cypress-tests spryker/robotframework-suite-tests
-```
-If `composer`/PHP isn't available in your environment, tell the user this step still needs to
-be run and why (the lock file must reflect the require-dev removal).
 
-Check for a leftover **untracked** install directory from a custom installer path (e.g. a
-`tests/cypress-tests/`-style directory that was checked out by Composer via
-`installer-paths`, not committed to git):
-```bash
-git status --porcelain <path-from-installer-paths>
-```
-If it shows `??` (untracked), it's a stale local build artifact — safe to delete. If it's
-tracked, investigate before touching it; it may be legitimate project content.
+It removes from `composer.json` the `require`/`require-dev` entries of the packages found in Step 1,
+the `repositories` entries whose `url` names them, their `extra.installer-paths` entries (a path that
+maps other packages too keeps those), and an `extra.installer-types` value that no other package in
+`composer.lock` uses. It refuses to rewrite a `composer.json` that is not in Composer's own format and
+lists the changes to make by hand.
+
+> **Under the project-starter wizard this is pre-boot, where there is no `vendor/` yet.** So Step 2 there **edits `composer.json` only**; the lock-file + `vendor/` sync happens at the first boot's in-container `composer install`. On a **standalone, already-installed** project the script prints the sync and exits 1 until it is done: `composer update --lock` rewrites only `composer.lock`, and `composer install` removes the packages from `vendor/`. (`composer remove --dev spryker/cypress-tests spryker/robotframework-suite-tests` does the edit, the lock and `vendor/` in one step instead.) Don't run them pre-boot when `composer`/`vendor/` isn't there. If `composer`/PHP isn't available in your environment, tell the user this step still needs to be run and why (the lock file must reflect the require-dev removal).
+
+A leftover install directory from a custom installer path (e.g. `tests/cypress-tests/`, checked out
+by Composer via `installer-paths`) is on the `installer dir:` line of `scope`. **Tracked** — investigate
+before touching it; it may be legitimate project content. **Untracked** (also when ignored) is a stale
+local build artifact. Do not `rm` it. `php <MIGRATE> remove-dir --path <dir>` lists its files and
+deletes nothing. Show the list to the developer and ask. Only after a yes, add `--confirmed`.
 
 ## Step 3 — CI + deploy/install-pipeline removal is owned by `project-ci-generator`
 
@@ -103,17 +66,12 @@ robot/acceptance-fixture lane from the interview `keep_suites`, and it already r
 pipeline — so keeping this removal here too would re-edit the same files (`.github/workflows`,
 `config/install/*.yml`, `.github/deploy/*.yml`) at a second point in the run.
 
-- **Under the wizard:** ci-generator (step 1) has already done it. Verify rather than redo —
-  `grep -rln "cypress\|robot" .github/workflows/ config/install/ .github/deploy/ 2>/dev/null`
-  should surface only the KEPT new stack (`…cypress-boilerplate.yml`); an old-suite job or config
-  that survives is a ci-generator gap to report, not something to fix here.
-- **Standalone (no ci-generator run):** do the removal per ci-generator's "a dropped suite's job
-  pulls support files out with it" guidance — remove the old suites' CI jobs and the
-  `.github/deploy/*.yml` / `config/install/*.yml` configs (and fixture dirs) they alone reference,
-  honouring its two traps: near-identical kept-vs-dropped filenames (`…cypress-boilerplate.yml` kept
-  vs `…cypress.yml` dropped — delete by which surviving job references it), and a `*_ROBOT.yml`
-  fixture config that may be shared with the regular demodata import (grep the literal filename
-  repo-wide and read the actual `source:`/`command:` lines before deleting).
+- **Under the wizard:** ci-generator (step 1) has already done it. Verify rather than redo — the
+  `old-suite residue:` line of `scope` must say `none` (it lists `robot`/`cypress` config files other
+  than `…cypress-boilerplate…` under `config/install/` and `.github/deploy/`, and workflow lines that
+  name `cypress-tests`, `robotframework`, `robot` or the `REMOVE FOR PROJECT` banner); an old-suite job
+  or config that survives is a ci-generator gap to report, not something to fix here.
+- **Standalone (no ci-generator run):** read [references/standalone-ci-removal.md](references/standalone-ci-removal.md) and do the removal it describes.
 
 ## Step 4 — (folded into Step 3)
 
@@ -123,18 +81,14 @@ above — nothing separate here. (Step number kept so later step references don'
 ## Step 5 — Clean up `.gitignore`
 
 Remove now-dead ignore entries tied to the removed suites (old install path, old result-output
-directories). Don't remove ignore entries you're not sure are dead — grep first.
+directories). The `.gitignore:` line of `scope` lists the candidate lines (the installer paths,
+`cypress-tests`, `robot`). Don't remove ignore entries you're not sure are dead.
 
 ## Step 6 — Detect the project's existing locator convention
 
-**Do not assume any locator attribute convention.** Check what the project's own templates
-already use:
-```bash
-grep -rl "data-qa=" src/ --include="*.twig" 2>/dev/null | wc -l
-grep -rl "data-testid=" src/ --include="*.twig" 2>/dev/null | wc -l
-grep -rl "data-cy=" src/ --include="*.twig" 2>/dev/null | wc -l
-```
-(Adjust the template glob for the project's actual templating — Twig, JSX, Blade, etc.)
+**Do not assume any locator attribute convention.** The `locators:` line of `scope` counts the
+`src/**/*.twig` files that use `data-qa`, `data-testid` and `data-cy`. (For templating other than Twig —
+JSX, Blade, etc. — count that template type the same way.)
 
 - If one convention already has real usage in the project's templates, use that one — adding
   a second, competing convention creates long-term maintenance drift.
@@ -153,34 +107,22 @@ Vendoring from it means the target project starts from a working baseline instea
 rediscovering the same bugs from scratch.
 
 ```bash
-git clone --depth 1 https://github.com/spryker-shop/b2b-demo-marketplace.git <scratch-dir>
-
-# ALWAYS verify the source directory is actually present before copying. If this fails, the
-# clone landed on a branch that predates the boilerplate — see the fallback below.
-ls <scratch-dir>/tests/cypress-boilerplate/package.json
-
-rsync -a --exclude='.git' --exclude='node_modules' \
-  <scratch-dir>/tests/cypress-boilerplate/ <project>/tests/cypress-boilerplate/
+php <MIGRATE> vendor --clone                  # git clone --depth 1 into .ai-dev/cypress-migration/ (network)
+php <MIGRATE> vendor --from <clone-dir>       # or copy from a clone you already have
 ```
 
-**If that `ls` fails**, `tests/cypress-boilerplate/` has not been merged into the default branch
-yet and you must clone the branch that carries it (it was developed on
-`add-cypress-boilerplate`). Don't skip the check and let `rsync` fail with a bare "No such file
-or directory":
-```bash
-git ls-remote --heads https://github.com/spryker-shop/b2b-demo-marketplace.git   # find the branch
-git clone --depth 1 --branch <branch-with-the-boilerplate> \
-  https://github.com/spryker-shop/b2b-demo-marketplace.git <scratch-dir>
-```
+It copies `<clone>/tests/cypress-boilerplate/` without `.git` and `node_modules`, and keeps the file modes. When the clone has no
+`tests/cypress-boilerplate/package.json`, the folder is not on that branch yet (it was developed on
+`add-cypress-boilerplate`): the script prints the `git ls-remote` command to find the branch and the
+`--clone --branch <branch>` call. Delete the clone folder after the copy.
 
-Pick a destination path that is **not** the old (now-removed) installer-path directory and is
-**not** covered by a stale `.gitignore` rule from Step 5 — `tests/cypress-boilerplate/` is the
-established convention; only deviate from it with an explicit reason. Verify:
-```bash
-git check-ignore -v <project>/tests/cypress-boilerplate   # must produce no output
-```
+The destination (`--dest`, default `tests/cypress-boilerplate/`, the established convention; only
+deviate from it with an explicit reason) must be **absent or empty**, **not** the old installer-path
+directory, and **not** covered by a stale `.gitignore` rule from Step 5 — the script refuses each case.
 
-Then adapt, discovering each value rather than assuming a default is correct:
+Then adapt, discovering each value rather than assuming a default is correct. `php <MIGRATE> check`
+verifies the adapted copy (the package name, the `.envs` keys and hosts, no store facts in `.envs`,
+`cy.formatDisplayPrice`, the `CurrencyDataHelper` pair, not git-ignored) and never prints a value:
 - `package.json`: set `name`/`description` to the project's own.
 - **Store facts are resolved from the running shop, not configured — this is what makes the suite
   portable with no per-helper edits.** `cypress.config.ts`'s `resolveStoreContext()` POSTs
@@ -190,9 +132,8 @@ Then adapt, discovering each value rather than assuming a default is correct:
   store/locale/currency/country in `.envs` — a hand-set value reintroduces a second source of truth.
 - `.envs/.env.local` / `.envs/.env.ci` / etc.: set the endpoint URLs — `BACK_OFFICE_URL`/
   `STOREFRONT_URL`/`GLUE_URL`/`MP_URL` and **`GLUE_BACKEND_URL`** (mandatory — the store-context
-  resolution above dies without it) — to the project's actual local/CI hostnames; grep existing CI
-  workflows or install configs for `*.spryker.local` (or the project's domain convention) rather
-  than trusting the reference project's hostnames. Plus the values that are genuinely not store
+  resolution above dies without it) — to the project's actual local/CI hostnames (`check` flags a host
+  that is in no `deploy*.yml` of the project) rather than trusting the reference project's hostnames. Plus the values that are genuinely not store
   properties, each with a one-line reason it can't be resolved:
   - `PROJECT_LOCATION` — relative path from the vendored Cypress dir back to the repo root (e.g.
     `../..` when Cypress runs with `tests/cypress-boilerplate` as its cwd, two dirs deep). Set it in
@@ -204,10 +145,10 @@ Then adapt, discovering each value rather than assuming a default is correct:
 - **Verify `cy.formatDisplayPrice` exists and is store-derived** — post-vendor, before any spec
   asserts a price. A naive implementation gets this wrong in ways that only surface on non-EUR
   stores: hardcoding `€` with `toLocaleString('en-US')` breaks on any non-EUR store, and calling
-  `Intl.NumberFormat` with no `currencyDisplay` misses the narrow-symbol requirement below. Grep
-  `cypress/support/cy-commands/` for it and require all three: it exists;
-  it takes currency and locale from the resolved `CURRENCY_CODE`/`LOCALE_NAME` rather than
-  literals; it passes `currencyDisplay: 'narrowSymbol'`. Without that last option ICU's default
+  `Intl.NumberFormat` with no `currencyDisplay` misses the narrow-symbol requirement below. `check`
+  requires all three: it exists; it takes currency and locale from the resolved
+  `CURRENCY_CODE`/`LOCALE_NAME` rather than literals; it passes `currencyDisplay: 'narrowSymbol'`.
+  Without that last option ICU's default
   differs per runtime — UAH renders `грн` under Electron's bundled ICU and `₴` under
   Chrome (what CI uses) and the app's own PHP formatter. Signature of skipping this: a price
   assertion failing on a string that differs only in symbol form, read as an app bug; it cost a
@@ -220,24 +161,10 @@ Then adapt, discovering each value rather than assuming a default is correct:
   for keep-Pyz), and enable it in `tests/PyzTest/Zed/TestifyBackendApi/codeception.dynamic.fixtures.yml`.
   The helper file and that enable line are a pair — one without the other is a dangling reference. (No
   `codecept build` needed — the fixtures endpoint runs helpers directly, not via the generated actor.)
-- **BO/MP specs depend on the `getBackofficeUILocales()` override** on any project whose store locales
-  exclude `en_US`/`de_DE` — without it a BO admin on the project locale sees empty product lists. It's a
-  general Back Office requirement owned by `define-stores` (see its Back Office interface-language rule),
-  not a cypress one; if BO/MP specs are kept it's a prerequisite for them to pass.
+- **BO/MP specs kept, on a project whose store locales exclude `en_US`/`de_DE`:** read [references/step-7-conditional.md](references/step-7-conditional.md) § Back Office locales.
 - If Step 6 determined the project's convention differs from `data-qa` (what this reference
   copy already uses throughout), update the vendored page-object selectors accordingly.
-- **Fixture data:** the converted specs provision their own data per run via `POST /dynamic-fixtures`
-  (merchant/warehouse/product/price/customer created with the resolved store facts), so they do **not**
-  assert on the project's demodata — nothing to match against `data/import`. The demodata check below
-  applies **only** to any spec still on the legacy static path (reading `cypress/fixtures/*-data.json`):
-  ```bash
-  grep -rl "<fixture-customer-email>" data/import/common/ 2>/dev/null
-  grep -rl "<fixture-product-sku>" data/import/common/ 2>/dev/null
-  ```
-  If a static spec's values aren't in the project's demodata, replace them with values that are — or
-  convert the spec to a dynamic fixture. (B2B Purchasing Control has no Glue REST support — a customer
-  whose business unit requires cost-center/budget selection makes Glue-API setup 422 regardless of the
-  code under test; avoid such customers in fixtures.)
+- **Fixture data:** when a spec still reads `cypress/fixtures/*-data.json`, read [references/step-7-conditional.md](references/step-7-conditional.md) § Fixture data.
 
 ## Step 8 — Add representative smoke tests
 
@@ -251,10 +178,7 @@ ships (it already includes working examples for common Spryker flows — check
 reset any state it mutates in a `before`/`beforeEach` hook (deterministic setup/cleanup) and
 assert on specific, meaningful content rather than mere presence/visibility.
 
-**When authoring or porting a dynamic fixture, three non-obvious constraints of the `/dynamic-fixtures` DSL** (`testify-backend-api`) — invisible until a `#key` reference explodes at runtime:
-- **A `#key` reference can only point at a helper that returns an `AbstractTransfer`/`ArrayObject`.** A scalar-returning helper is silently discarded and a later `#key` dies with `Undefined array key`. This rules out chaining on `haveCurrency`/`haveLocaleStore`/… (they return `int`) — resolve the store via `getAllowedStore` (returns a `StoreTransfer`) instead.
-- **References are one level deep and can't index arrays** — `#store.countries.0` yields the whole array, not element 0.
-- **Resolve shop facts through glue-backend `/dynamic-fixtures`, never storefront Glue `/stores`** — `glue` is an optional app (`configure-services` can disable it), so a suite that reads storefront Glue becomes unrunnable on a headless project; glue-backend is the one backend the suite can't run without. (Required header `Content-Type: application/vnd.api+json`; `application/json` returns a bare 404 that looks like a missing route.)
+When you author or port a dynamic fixture, read [references/dynamic-fixtures.md](references/dynamic-fixtures.md) first: three constraints of the `/dynamic-fixtures` DSL.
 
 **Storefront checkout specs must use a NON-marketplace payment method** (e.g. `dummyPaymentInvoice`) as long as their fixtures put a plain product in the cart — marketplace payment (`dummyMarketplacePaymentInvoice`) is filtered out of the form until a merchant **offer** is in the cart, so a spec selecting it hangs waiting for a radio that never renders. State this next to the `paymentMethodKey` fixture, or the next person "corrects" it back to the marketplace method. A spec that wants to exercise marketplace payment must add an offer to the cart first.
 
@@ -327,19 +251,20 @@ python3 -c "import yaml; yaml.safe_load(open('<workflow-file>')); print('OK')"
 
 ## Step 10 — Generate the companion day-to-day skill
 
-Write `cypress-tests/SKILL.md` into the target project's skills folder for the harness in use:
-`.claude/skills/` under Claude Code, `.github/skills/` under GitHub Copilot. If the project already
-has one of those folders, use it; otherwise create the one matching the harness. Check the folder
-for any existing skills first and match their frontmatter/structure convention. It should document, using the values actually
-discovered/decided in this migration (not generic placeholders):
-- The vendored directory path and its naming conventions (spec/fixture/page-object naming).
-- The **actual** locator convention decided in Step 6.
-- The actual npm scripts available (`cy:open`, `cy:run`, etc. — confirm against the vendored
-  `package.json`, don't assume names).
-- The actual CI job names added in Step 9, so the assistant can point developers at them.
-- A quality-gate checklist matching what CI enforces: tests pass, lint/format clean, no
-  brittle selectors (no raw `cy.get()` outside page objects; no positional/XPath selectors),
-  deterministic setup/cleanup, and clear/specific assertions.
+```bash
+php <MIGRATE> render-skill --harness <claude|copilot|vscode> --locator <the attribute of Step 6> [--ci-jobs <the job ids of Step 9>]
+```
+
+It writes `cypress-tests/SKILL.md` into the target project's skills folder for the harness in use
+(`.claude/skills/` under Claude Code, `.github/skills/` under Copilot or VS Code; an existing one of those
+folders wins) from the skill's `templates/cypress-tests-skill.md.tpl`, with the values actually
+discovered/decided in this migration: the vendored folder, its e2e areas and spec suffix, the
+**actual** locator convention, the npm scripts of the vendored `package.json`, the `.envs` files and
+key names, the CI jobs, and the quality gate CI enforces. `--ci-jobs` is required when `.github/workflows`
+has a workflow file, and each job must exist there; without one it is optional. An existing
+file with other content is kept and the rendered one goes to `.ai-dev/cypress-migration/` for a
+comparison. If the other skills of the folder use another frontmatter or structure convention, align
+the file to them.
 
 ## Step 11 — Update project documentation
 
@@ -349,49 +274,4 @@ describe the new project-owned setup, its location, and a pointer to the new
 
 ## Final checklist (acceptance criteria)
 
-- [ ] 1. `composer.json` and `composer.lock` no longer contain `spryker/cypress-tests` or
-      `spryker/robotframework-suite-tests`.
-      ```bash
-      grep -n "spryker/cypress-tests\|spryker/robotframework-suite-tests" composer.json composer.lock
-      ```
-      must return nothing.
-- [ ] 2. No active project command, configuration, or CI job depends on the removed demo-shop
-      Cypress or Robot Framework suites. Repo-wide grep for the removed packages' names and
-      deleted file names (deploy configs, docker-compose files, install pipelines) returns
-      nothing outside historical git log; no remaining CI job's `needs:` references a job you
-      deleted; data-import fixture configs still used by *other* pipelines were verified as
-      still referenced (by `project-ci-generator`'s removal, which owns deploy/install-config
-      pruning), not deleted by mistake. Every test-suite block the reference workflow marked for
-      removal is gone, and the installer path is gone:
-      ```bash
-      grep -rn "REMOVE FOR PROJECT" .github/workflows/*.yml   # banner + its jobs should be gone
-      ls -d tests/cypress-tests 2>/dev/null                   # must not exist
-      ls .github/deploy/ config/install/ | grep -i "robot\|cypress"   # only cypress-boilerplate may remain
-      ```
-- [ ] 3. The target project's repository contains its own Cypress boilerplate — vendored
-      under `tests/cypress-boilerplate/` (per Step 7), committed to the repo, not a Composer
-      dependency and not re-fetched at CI/runtime.
-- [ ] 4. Cypress can be installed and executed using documented project commands (`npm ci`,
-      `npm run cy:run`, `npx cypress open`, etc.) without any Composer-based Cypress
-      dependency. `npm run lint:check` **and** `npm run prettier:check` each pass in the
-      vendored Cypress directory (run separately — `code:check` masks ESLint failures, Step 8).
-- [ ] 5. At least one project-specific Cypress smoke test runs successfully against a
-      configured target environment (or the limitation is stated explicitly if no environment
-      was available to test against).
-- [ ] 6. Test selectors, fixtures, test users, and assertions used by the initial tests are
-      project-owned — verified against the target project's own demodata/templates (Step 6/7),
-      not copied from the reference project's fixtures unexamined; no demo-shop-specific
-      dependencies or locators remain.
-- [ ] 7. An agent skill for Cypress (`cypress-tests`, generated in Step 10) is available in
-      the project repository and contains clear, actionable instructions for the assistant to create,
-      run, review, and validate Cypress tests.
-- [ ] 8. That agent skill defines the project's actual conventions for test structure,
-      naming, locators, fixtures/test data, environment variables, and supported test
-      commands — the real, discovered values, not generic placeholders.
-- [ ] 9. That agent skill applies an executable quality gate that, at minimum, verifies tests
-      pass, lint/format is clean, no brittle selectors are used (no raw `cy.get()` outside
-      page objects, no positional/XPath selectors), setup/cleanup is deterministic, and
-      assertions are clear and specific.
-- [ ] 10. Cypress setup, initial tests, the agent skill, and quality-gate automation are all
-      committed to the main repository — including the new/edited CI workflow YAML, verified
-      to parse and to follow the existing file's formatting.
+Before you report the migration as done, read [references/final-checklist.md](references/final-checklist.md) and check each of its ten items.

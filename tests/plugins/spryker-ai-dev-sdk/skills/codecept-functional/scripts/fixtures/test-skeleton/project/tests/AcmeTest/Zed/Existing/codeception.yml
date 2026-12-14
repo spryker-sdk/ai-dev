@@ -1,0 +1,17 @@
+namespace: AcmeTest\Zed\Existing
+
+paths:
+    tests: .
+    data: _data
+    support: _support
+    output: _output
+
+suites:
+    Business:
+        path: Business
+        actor: ExistingBusinessTester
+        modules:
+            enabled:
+                - Asserts
+                - \SprykerTest\Shared\Testify\Helper\LocatorHelper:
+                    projectNamespaces: ['Pyz']

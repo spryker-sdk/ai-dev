@@ -14,6 +14,21 @@
 
 declare(strict_types=1);
 
+// The script runs in the project container, which can have PHP 7.4: the PHP 8 functions it uses.
+// They are defined before the first call, which comes before the project autoloader.
+if (!function_exists('str_starts_with')) {
+    function str_starts_with(string $haystack, string $needle): bool
+    {
+        return strncmp($haystack, $needle, strlen($needle)) === 0;
+    }
+}
+if (!function_exists('str_contains')) {
+    function str_contains(string $haystack, string $needle): bool
+    {
+        return $needle === '' || strpos($haystack, $needle) !== false;
+    }
+}
+
 $projectRoot = locateProjectRoot(readProjectRootOption($argv));
 
 require_once $projectRoot . '/vendor/autoload.php';
@@ -132,12 +147,15 @@ if ($index === []) {
     fail(sprintf('No profiles found in %s. Reproduce the request first.', $directory));
 }
 
-$result = match (true) {
-    isset($options['list']) => listProfiles($directory, $index, (int)($options['limit'] ?? 20)),
-    isset($options['worst']) => rankProfiles($directory, $index, $options),
-    isset($options['trace']) => traceRequest($directory, $index, $options, $defaultProfilerDirs),
-    default => describeProfiles($directory, selectProfiles($index, $options), $options),
-};
+if (isset($options['list'])) {
+    $result = listProfiles($directory, $index, (int)($options['limit'] ?? 20));
+} elseif (isset($options['worst'])) {
+    $result = rankProfiles($directory, $index, $options);
+} elseif (isset($options['trace'])) {
+    $result = traceRequest($directory, $index, $options, $defaultProfilerDirs);
+} else {
+    $result = describeProfiles($directory, selectProfiles($index, $options), $options);
+}
 
 // array_merge, not `+`: a mode that resolved a DIFFERENT directory than the auto-picked one
 // (--trace follows an entry profile across directories) must be able to override 'source'.
@@ -528,8 +546,9 @@ function readIndex(string $directory): array
     $rows = [];
 
     // Explicit escape matches Symfony's fputcsv default and keeps PHP 8.4+
-    // from emitting a deprecation notice into the JSON stream.
-    while (($row = fgetcsv($handle, null, ',', '"', '\\')) !== false) {
+    // from emitting a deprecation notice into the JSON stream. Length 0 is
+    // "no limit" on every PHP version; PHP 7.4 refuses null here.
+    while (($row = fgetcsv($handle, 0, ',', '"', '\\')) !== false) {
         if (count($row) < 7) {
             continue;
         }
@@ -657,7 +676,7 @@ function rankProfiles(string $directory, array $index, array $options): array
         ];
     }
 
-    usort($rows, static fn (array $a, array $b): int => ($b[$metric] ?? 0) <=> ($a[$metric] ?? 0));
+    stableUsort($rows, static fn (array $a, array $b): int => ($b[$metric] ?? 0) <=> ($a[$metric] ?? 0));
 
     // Symfony prunes stored profiles after 2 days but leaves index.csv intact,
     // so most index rows can point at files that no longer exist. Surfacing the
@@ -855,7 +874,7 @@ function readDatabase(object $profile, bool $verbose): array
 
     if ($verbose) {
         $queries = $collector->getQueries();
-        usort($queries, static fn (array $a, array $b): int => ($b['count'] ?? 1) <=> ($a['count'] ?? 1));
+        stableUsort($queries, static fn (array $a, array $b): int => ($b['count'] ?? 1) <=> ($a['count'] ?? 1));
 
         $database['top_repeated'] = array_map(
             static fn (array $query): array => [
@@ -959,7 +978,7 @@ function collectorWithApi(object $profile, string $name, array $methods): array
 
     foreach ($methods as $method) {
         if (!method_exists($collector, $method)) {
-            return [null, ['collector' => 'incompatible', 'class' => $collector::class]];
+            return [null, ['collector' => 'incompatible', 'class' => get_class($collector)]];
         }
     }
 
@@ -1027,7 +1046,7 @@ function summariseLogMessages(iterable $entries, int $limit = 5): array
             continue;
         }
 
-        $message = substr(trim((string)($entry['message'] ?? '')), 0, 200);
+        $message = (string)substr(trim((string)($entry['message'] ?? '')), 0, 200);
 
         if ($message === '') {
             continue;
@@ -1037,7 +1056,10 @@ function summariseLogMessages(iterable $entries, int $limit = 5): array
         $levels[$message] = (string)($entry['priorityName'] ?? $entry['level_name'] ?? '');
     }
 
-    arsort($counts);
+    // arsort(), stable on every PHP version: messages with the same count keep their first-seen order.
+    $values = $counts;
+    $position = array_flip(array_keys($counts));
+    uksort($counts, static fn ($a, $b): int => ($values[$b] <=> $values[$a]) ?: ($position[$a] <=> $position[$b]));
 
     $messages = [];
 
@@ -1046,7 +1068,7 @@ function summariseLogMessages(iterable $entries, int $limit = 5): array
             'count' => $count,
             'level' => $levels[$message],
             'message' => $message,
-        ], static fn (mixed $value): bool => $value !== '');
+        ], static fn ($value): bool => $value !== '');
     }
 
     return $messages;
@@ -1122,7 +1144,7 @@ function readException(object $profile, bool $verbose): array
         $exception['trace_frames'] = is_countable($trace) ? count($trace) : 0;
     }
 
-    return array_filter($exception, static fn (mixed $value): bool => $value !== null);
+    return array_filter($exception, static fn ($value): bool => $value !== null);
 }
 
 /**
@@ -1215,7 +1237,7 @@ function readHttp(object $profile): array
         $http['redirect_to'] = method_exists($router, 'getTargetUrl') ? (string)$router->getTargetUrl() : true;
     }
 
-    $http = array_filter($http, static fn (mixed $value): bool => $value !== null && $value !== '');
+    $http = array_filter($http, static fn ($value): bool => $value !== null && $value !== '');
 
     return $http === [] && $request === null ? $unavailable : $http;
 }
@@ -1279,7 +1301,7 @@ function readSession(object $profile): array
     }
 
     if (!is_array($attributes)) {
-        return ['collector' => 'incompatible', 'class' => $collector::class];
+        return ['collector' => 'incompatible', 'class' => get_class($collector)];
     }
 
     // An empty session costs nothing and needs no lines to say so.
@@ -1344,12 +1366,17 @@ function humanAge(int $timestamp): string
 {
     $seconds = time() - $timestamp;
 
-    return match (true) {
-        $seconds < 60 => $seconds . 's ago',
-        $seconds < 3600 => intdiv($seconds, 60) . 'm ago',
-        $seconds < 86400 => intdiv($seconds, 3600) . 'h ago',
-        default => intdiv($seconds, 86400) . 'd ago',
-    };
+    if ($seconds < 60) {
+        return $seconds . 's ago';
+    }
+    if ($seconds < 3600) {
+        return intdiv($seconds, 60) . 'm ago';
+    }
+    if ($seconds < 86400) {
+        return intdiv($seconds, 3600) . 'h ago';
+    }
+
+    return intdiv($seconds, 86400) . 'd ago';
 }
 
 /**
@@ -1366,10 +1393,29 @@ function requireOptionValue(array $options, string $key, string $example): void
 /**
  * Errors go to stdout as JSON so they survive the `sed -n '/^{/,$p'` filter
  * that strips the docker/sdk banner — a stderr message would vanish there.
+ * It never returns: it ends the script with exit 1.
  */
-function fail(string $message): never
+function fail(string $message): void
 {
     echo json_encode(['error' => $message], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
 
     exit(1);
+}
+
+/**
+ * usort(), stable on every PHP version: items that compare equal keep their order. PHP 8 sorts
+ * stable; PHP 7.4 does not.
+ */
+function stableUsort(array &$items, callable $compare): void
+{
+    $index = 0;
+    foreach ($items as &$item) {
+        $item = [$index++, $item];
+    }
+    unset($item);
+    usort($items, static fn (array $a, array $b): int => $compare($a[1], $b[1]) ?: $a[0] <=> $b[0]);
+    foreach ($items as &$item) {
+        $item = $item[1];
+    }
+    unset($item);
 }

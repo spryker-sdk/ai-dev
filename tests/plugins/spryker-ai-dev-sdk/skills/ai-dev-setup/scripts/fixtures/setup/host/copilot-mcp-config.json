@@ -1,0 +1,6 @@
+{
+  "mcpServers": {
+    "playwright": {"type": "local", "command": "npx", "args": ["@playwright/mcp@latest"], "tools": ["*"]},
+    "project": {"type": "local", "command": "__ROOT__/docker/sdk", "args": ["console", "ai-dev:mcp-server"], "env": {"GITHUB_TOKEN": "ghp_FIXTURE_SECRET"}}
+  }
+}

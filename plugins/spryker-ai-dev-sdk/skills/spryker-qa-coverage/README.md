@@ -19,7 +19,7 @@ in the back office", or handing over a PRD and asking whether it is correctly im
 Explicitly **not** for:
 
 - **static analysis / CI** — never runs phpstan, phpcs, `spryker-ci`, or `validation.sh`;
-- **writing automated test code** — that's `codecept-functional` / `cypress-e2e-test`;
+- **writing automated test code** — that's `codecept-functional` / `cypress-tests`;
 - **fixing anything** — QA observes and reports, then offers a handoff.
 
 ## Flow schema
@@ -73,7 +73,9 @@ flowchart TD
 
 | File | Role |
 |------|------|
-| [`SKILL.md`](SKILL.md) | The workflow — the two modes, the four test-case buckets, the mode/layer table, Steps 1–4, the report format, and the red flags. |
+| [`SKILL.md`](SKILL.md) | The workflow — the two modes, the four test-case buckets, the mode/layer table, Steps 1–4, and the red flags. |
+| [`references/smoke-test.md`](references/smoke-test.md) | The smoke test mode. |
+| [`references/report-format.md`](references/report-format.md) | The structure of the final QA report. |
 | [`test-case-template.md`](test-case-template.md) | The per-case structure (checklist line + full case), a worked example, the field guide, and a corner-case idea bank to brainstorm against. |
 
 ## Modes
@@ -93,7 +95,7 @@ Everything runs through `spryker-runtime`; the case picks the lightest mode that
 | A request confirmed to originate from a real UI action | Chrome + network capture | **endpoint(button-driven)** |
 | Endpoint contract: status, shape, fields | HTTP/API (Mode 2) | **endpoint(synthetic)** |
 | Multi-step / CSRF flow, repeated runs | Browser-seeded curl (Mode 4) | **endpoint(synthetic)** |
-| CSRF endpoint where the token can't be read, or a broken control | Page-context fetch (Mode 5) | **endpoint(synthetic)** |
+| A broken control (never a blocked or denied step) | Page-context fetch (Mode 5) | **endpoint(synthetic)** |
 | Data created/changed, command behavior | Console/CLI (Mode 1) | **console** |
 | Data actually persisted / published | DB, Redis, Elasticsearch, queues | **storage** |
 

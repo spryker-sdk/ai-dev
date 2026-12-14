@@ -1,0 +1,15 @@
+[2026-08-24 16:21:53] STEP 0 — setup decisions | END quality bar = PoC
+[2026-08-24 16:21:53] STEP 0 — phases | ON: intake+plan, branch+edit, refresh, verification, self-correct, commit gate
+[2026-08-24 16:21:53] STEP 0c — PRD source | END no PRD; proceeding from pasted requirements + ACs
+[2026-08-24 16:21:53] NOTE working tree is dirty on the source branch — resolve before the Step 2 branch cut
+[2026-08-24 16:24:02] STEP 2 — branch | END cut ai-customize/price-badge from HEAD
+[2026-08-24 16:24:02] STEP 3 — research | START 2x spryker-feature-expert in parallel: pricing, cart
+[2026-08-24 16:31:00] STEP 3 — research | END agent=pricing
+[2026-08-24 16:31:00]   - seam confirmed: a calculator plugin between the price and the subtotal plugins
+[2026-08-24 16:31:00]   - OPEN: a live-behaviour change -> plan-gate question
+[2026-08-24 16:40:00] STEP 4 — edit | START
+[2026-08-24 17:02:11] STEP 4 — edit | END 6 files touched (3 new, 3 modified)
+[2026-08-24 17:10:03] STEP 6 — verification | END AC 1,2,4 green · AC 3 red → see verify-1.log
+[2026-08-24 17:20:20] STEP 7 — self-correct iter=1 AC=3 | END still red → iter=2
+[2026-08-24 17:31:40] STEP 7 — self-correct iter=2 AC=3 | END still red → iter=3
+[2026-08-24 17:35:00] STEP 7b — static validation | START

@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<database xmlns="spryker:schema-01" name="zed" namespace="Orm\Zed\Company\Persistence" package="src.Orm.Zed.Company.Persistence">
+    <table name="spy_company" idMethod="native">
+        <column name="id_company" required="true" type="INTEGER" autoIncrement="true" primaryKey="true"/>
+        <column name="key" required="false" type="VARCHAR" size="255"/>
+    </table>
+</database>

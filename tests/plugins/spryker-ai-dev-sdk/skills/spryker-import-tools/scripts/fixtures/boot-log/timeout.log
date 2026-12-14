@@ -1,0 +1,10 @@
+[1A[0G[?25l[+] Building 12.3s (3/20)
+ => [cli 1/8] FROM docker.io/spryker/php:8.3 0.0s
+ => [cli 2/8] RUN composer install 3.1s
+[1A[1A[1A[0G[+] Building 14.0s (4/20)
+ => [cli 2/8] RUN composer install 4.8s
+[?25h Section build-development
+Command zed-build-frontend [vendor/bin/console frontend:zed:build] (In progress...)
+
+In Process.php line 1204:
+  The process "vendor/bin/console frontend:zed:build" exceeded the timeout of 600 seconds.

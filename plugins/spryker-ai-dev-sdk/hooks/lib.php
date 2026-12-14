@@ -87,7 +87,7 @@ function hook_last_assistant_message(array $payload): string
         return $direct;
     }
     $message = '';
-    foreach (preg_split('/\R/', hook_transcript_tail(hook_transcript_path($payload))) ?: [] as $line) {
+    foreach (preg_split('/\r\n|\r|\n/', hook_transcript_tail(hook_transcript_path($payload))) ?: [] as $line) {
         if (!str_contains($line, '"assistant.message"')) {
             continue;
         }

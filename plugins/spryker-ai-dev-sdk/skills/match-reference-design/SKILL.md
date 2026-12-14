@@ -1,15 +1,6 @@
 ---
 name: match-reference-design
-description: >
-  Use when a Spryker storefront has to look like a reference site — the customer's own site or one the
-  person names. Triggers: "make it look like <url>", "match the reference", "fix the navigation to
-  be like theirs", and look-and-feel feedback on a page being matched to a reference or a demo look
-  ("this block looks ugly", "swap this block with the second one").
-  Owns the design loop for homepage composition, navigation and CMS blocks: reference capture, a
-  numbered page map, a printed cost ladder, one change per cycle, and a screenshotted before/after.
-  Not component mechanics (Twig/SCSS/TS, overrides, build, Twig cache) — that is `yves-atomic-
-  frontend`; not catalogue, CMS or navigation rows — `project-data`; not behaviour changes — `spryker-
-  customization`.
+description: "Makes a Spryker storefront look like a reference site: page map, homepage, navigation and CMS blocks, one change per cycle. Use for 'make it look like <url>' or look-and-feel feedback."
 ---
 
 # match-reference-design
@@ -40,7 +31,7 @@ run, where you take it from the needs list and the beat, log it, and go on. Then
 yourself: **is the stated fix the goal, or a symptom of one?** "Make the top image bigger" is a
 measurement change; "the landing page should look like theirs" is a composition change. Ask only when
 it is truly ambiguous, and in plain words — "just bigger, or should the whole top area look like their
-site?" Reading the first as the second turns a stylesheet edit into a rebuild (see Pitfalls).
+site?" Reading the first as the second turns a stylesheet edit into a rebuild.
 
 Plus the reference itself: read `up_front.reference_sites` in `.ai-dev/demo-prep.md` first, then
 `project.reference_sites` in `.ai-dev/project-setup.md`. Only outside a demo run, with neither set, ask
@@ -169,6 +160,8 @@ new section, about half an hour including a data reload") and go on; in an auton
 | **3** | a **template change on an existing `block_key`**, or **moving a block across slots** | the importers are not upserts — `cms-block` is insert-only and throws `Unable to execute INSERT … spy_cms_block_glossary_key_mapping`; `cms-slot-block` is add-only and does **not** error, it adds a second `(slot, block)` relation so the block renders twice | rung 2 **if rewritten as an insert**, rung 4 otherwise | **avoidable** |
 | **4** | anything genuinely needing `docker/sdk reset` (value changes on imported rows, deletions) | `script -q .ai-dev/reset.log docker/sdk reset` in background, per `boot-and-verify` §3b | **ten-plus minutes**, plus the rebuild counter | **yes** |
 
+Before a rung-2 import, run `php "$VALIDATE" importer-hazard <manifest>`: it compares `cms_block` and `cms_slot_block` with `git HEAD` and lists each changed template on an existing `block_key`, each block moved across slots and each deleted row. Exit 0 clean (rung 2 is safe); exit 1 means rung 3 or 4; exit 2 means git could not compare (no repository or no such ref): not safe. It sees only the difference to the ref, so with `HEAD` it covers uncommitted changes; after a commit, pass `--ref <commit of the last import>`.
+
 **Rung 3 has a cheap route.** Prefer a **new block key** over a reset: add the new `cms_block.csv`
 row with the new template, its `cms_block_store` rows per store and its `cms_slot_block` wiring at the
 wanted slot/position, and set the old row's `active` to `0`. That is an insert and a value change on a
@@ -215,7 +208,8 @@ looks good?" — they are checking the result themselves.
 
 A navigation or layout task edits **templates, styles**, and at most **navigation node order, labels
 and visibility** (`position`, `title.<locale>`, whether a node is present in the menu). That is the
-whole permitted surface.
+whole permitted surface. A too-long menu is fixed with depth, visibility or a template, never by
+removing what the shop sells.
 
 **Categories, products and category keys are the catalog.** Removing them to make a menu fit is a
 data change, not a design fix: it changes what the shop sells in order to change how a bar looks, and
@@ -298,20 +292,7 @@ and write the source under `frontend/static/**` instead.
 
 ## 9. Vocabulary — the one question to ask
 
-Ambiguous feedback gets **one** question that names the two candidate dimensions, then an edit. Two
-guesses cost more than one question, and the second guess also moves what the first guess
-moved, so the person's original reference point is lost.
-
-| what they said | the two candidates | ask exactly this |
-|---|---|---|
-| "make it bigger" | the block's box vs the type inside it | "Bigger block (height/width), or bigger text inside it?" |
-| "looks ugly" | composition (spacing, alignment, proportion) vs content (image, copy, colour) | "Is it the spacing/alignment, or what's in it? Which band of <reference> should it read like?" |
-| "not good" / "doesn't look right" | deviation from the reference vs something they are picturing that is not in the spec | "Which part is off against <reference> — or is there something you're picturing that isn't in the spec?" |
-| "make it tighter" / "too much space" | the gap between blocks vs the padding inside one | "The gap between the blocks, or the padding inside this one?" |
-| "change the place with the second one" | which map entry | echo against the printed map (§2) — never act on an unechoed position |
-| "it's broken on mobile" | layout at the breakpoint vs an element that never had a mobile rule | "Which width, and is it the whole band or one element?" — then reproduce at that width first |
-
-Never ask two of these at once, and never ask one you can answer by measuring.
+When feedback is ambiguous ("make it bigger", "looks ugly", "not good", "make it tighter", a position, "broken on mobile"), read `references/vocabulary.md` and ask the one question it gives before the edit.
 
 ---
 
@@ -391,99 +372,11 @@ molecule), or the headline lands flush at x=0. Checks: `references/visual-defect
 
 ## 12. Consumer and `both` demos — hiding the business-only screens
 
-When `audience` in `.ai-dev/demo-prep.md` is `consumer` or `both`, put each business surface behind **a logged-in company user**: nobody walked on a consumer demo is one, and on `both` only the business persona is.
-`is_granted('ROLE_USER')` alone is not that test — a logged-in shopper passes it too:
-
-```twig
-{% set isCompanyUser = is_granted('ROLE_USER') and (app.user.customerTransfer.companyUserTransfer | default(null)) is not null %}
-```
-
-It relies on `CustomerTransferCompanyUserExpanderPlugin` in the project's `Zed/Customer/CustomerDependencyProvider.php`,
-which fills `companyUserTransfer` at login — confirm it is registered. The demoshop's templates, under `src/<Ns>/Yves/`:
-
-| surface | where it renders |
-|---|---|
-| company name, business-unit switch | `MenuItemCompanyWidget` in `ShopUi` `organisms/header`, `organisms/side-drawer`; `BusinessOnBehalfStatusWidget` in `CustomerPage` `molecules/navigation-sidebar` |
-| quick order | `url('quick-order')` in `ShopUi` `organisms/header`, `organisms/side-drawer` |
-| quotes (RFQ) | `url('quote-request')` in `ShopUi` `molecules/header-dropdown`, `organisms/account-navigation`; `QuoteRequestCreateWidget`, `QuoteRequestCartWidget` in `CartPage` `molecules/cart-summary` |
-| approvals | `QuoteApprovalWidget` in `CartPage` `molecules/cart-summary`, `CheckoutPage` `views/summary` |
-| shopping lists | `ShoppingListNavigationMenuWidget` in `ShopUi` `organisms/header`, `organisms/side-drawer`, `molecules/header-shopping-list-pill`; `AddToShoppingListWidget` in `ProductDetailPage` `molecules/product-configurator`; `ShoppingListMenuItemWidget` in `CustomerPage` `molecules/navigation-sidebar` |
-| company-account menu | already behind `can('SeeCompanyMenuPermissionPlugin')` in `ShopUi` `molecules/header-dropdown`, `organisms/header`, `organisms/account-navigation` — keep that gate, verify it |
-
-Grep the clone for each name first (`grep -rn "<name>" src/<Ns>/Yves --include='*.twig'`) — a project may have moved one — and wrap the include in the project override, or create one (`yves-atomic-frontend`).
-**Never delete companies, lists or quotes**: the business persona and the imports still need them.
-`boot-and-verify` asserts it per persona: nothing for a guest or shopper; on `both`, all of it for the company user.
+When `audience` in `.ai-dev/demo-prep.md` is `consumer` or `both`, read `references/business-screens.md` before the first template edit. After the edit, `php "$VALIDATE" business-screens` lists every business widget or route in `src/*/Yves` twig that is not inside an `isCompanyUser` or `can('SeeCompanyMenuPermissionPlugin')` guard (a negated guard is no guard; its `else` branch is), and checks that `CustomerTransferCompanyUserExpanderPlugin` is registered in code, not in a comment. Exit 0 clean, 1 a finding, 2 not a project (no `src/`).
 
 ## Pitfalls
 
 Format: **symptom → cause → what to do.**
-
-- **"Make the top image bigger" becomes a new component, project overrides, an importer change and
-  rebuilds, then a rollback.** → A measurement change was read as a request to rebuild the
-  landing page, and with no cost ladder logged the most expensive rung was taken. Such a fix is
-  usually a few lines in one stylesheet. → Size and
-  spacing complaints are rung 1 until proven otherwise: locate the element in the browser, read its
-  box, change the rule that sets it, build, look. Log the ladder (§3), take the cheapest rung that
-  achieves the look, and take the next rung yourself when it cannot.
-
-- **A swap is applied to the wrong pair: the person meant the block's original position, not where
-  an earlier move put it.** → a positional swap request was acted on
-  against a private numbering of a subset (only the image blocks) while the page rendered a much
-  larger set — so the two parties meant different blocks — and the wrong move then re-indexed
-  everything behind it. → Print the numbered map from the rendered page (§2), echo every positional
-  request against it and wait for the confirmation, and snapshot the map per change so "originally"
-  still resolves after a revert.
-
-- **A request to fix the navigation is answered by deleting categories from the import data.** → A
-  layout problem was compensated in data; the layout itself was never changed.
-  → §5: nav and layout work edits templates, styles and at most node order/labels/visibility. A
-  too-long menu is fixed with depth, visibility or a template, never by removing what the shop sells.
-  Catalog changes are a separate, explicitly requested step through `project-data`.
-
-- **A restyle intended for one homepage strip repaints the product detail page as well; the markup of
-  the two is compared, found identical, and the change is reported as scoped.** → The shared product tile was styled for one page, and the
-  identical markup was read as proof of no impact, when it means the change reaches both — the
-  difference between the two contexts was the wrapper, not the component. → §6: enumerate the consumers
-  (including templates, content-widget view names, the slots they land in) before the edit, and
-  register a new view/variant for a page-scoped intent.
-
-- **Styling cycles verified with `curl | grep` while the browser is used only to read the
-  reference.** → Markup presence was accepted as visual evidence, and the browser was treated as a
-  reading tool rather than a verification tool. → §4: the browser that looked at the reference looks
-  at the result. A cycle ends with a
-  screenshot pair at every sweep width, never a grep.
-
-- **Two utility classes swapped back and forth, neither producing the wanted result.** → The class was
-  chosen by its name; the two candidates were a few px apart, which no name reveals. → §7: read the
-  compiled value of the class before using it, read the current gap from the rendered page, and set
-  the number you measured.
-
-- **A panel that misaligns with everything around it on the first screenshot.** → Its width was
-  invented (1440px) while the site container is 1200px. → §7: read the container's computed max-width
-  from the page and inherit it; never restate a width from memory of some other site.
-
-- **Font and asset edits reported done, page unchanged.** → The edits landed in
-  gitignored build output, and in `app.css` — a stylesheet this page does not serve; it serves
-  `critical.css` + `util.css`. → §8: `git check-ignore -v` the path before writing, read the page's
-  own `<link>` tags to learn which stylesheet is served, edit the source component or theme file, and
-  rebuild.
-
-- **A change lands on the wrong dimension: "bigger" meant the block, not the text; "looks ugly" got
-  another guess instead of a question.** → An ambiguous word was resolved by guessing, and the second
-  guess also displaced what the first one moved. → §9: one question naming the two candidates, then
-  one edit.
-
-- **Reference sites were supplied — the customer's own and a second one — and never opened for
-  structure.** → The references were mined for content (copy, imagery, category names) or not opened
-  at all, so the composition was re-derived by trial and error, with the person checking each attempt. → §1:
-  capture comes first, always, and produces a written spec the person approves (autonomous: logged,
-  shown at the final review); that spec is the acceptance criterion for every cycle afterwards.
-
-- **A block whose full-bleed and spacing live in inline CSS inside a CMS placeholder cell, and a
-  second content area faked with a separator inside one cell.** → Layout was put into content because
-  content looked like the cheaper rung, and the block template's shipped placeholders were treated as
-  optional. → §10: layout in the template or a section modifier, content in the placeholder; more
-  content areas means a second block with its own key, slot wiring and per-store rows.
 
 - **A reset taken to undo a visual experiment, after which the person's positional references no
   longer resolve.** → A reset restores the stack but not the map the person was looking at. → §2: map snapshots are per change and survive the reset; quote the snapshot

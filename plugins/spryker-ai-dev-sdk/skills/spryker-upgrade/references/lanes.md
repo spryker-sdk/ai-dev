@@ -3,14 +3,47 @@
 Read the section for a lane when you enter it. SKILL.md holds the lane order, the gate and the rules
 that close a lane; this file holds how to do the work inside it.
 
+Match the PHP syntax of the code you write to the PHP version of the project after the upgrade:
+`composer.json` `config.platform.php`, else `require.php`, else the PHP image in the deploy file.
+
+- [Lane 0 — Migration guides (mandatory for every major bump)](#lane-0--migration-guides-mandatory-for-every-major-bump)
 - [Lane 1 — Dead overrides and broken classes](#lane-1--dead-overrides-and-broken-classes)
 - [Lane 2 — Shadowed frontend/presentation files](#lane-2--shadowed-frontendpresentation-files)
 - [Lane 3 — Plugin stacks and deprecations](#lane-3--plugin-stacks-and-deprecations)
 - [Lane 4 — Config constants and transfer definitions](#lane-4--config-constants-and-transfer-definitions)
 - [Constant overrides (all lanes)](#constant-overrides-all-lanes)
+- [Application containers and the install recipe (before Phase 4.9)](#application-containers-and-the-install-recipe-before-phase-49)
 - [Lane 5 — A dependency with no compatible release](#lane-5--a-dependency-with-no-compatible-release)
 
+## Lane 0 — Migration guides (mandatory for every major bump)
+
+For each package in the MAJOR list of `.spryker-upgrade/state/lock-diff-report.json`:
+1. Locate the guide — the `spryker-docs-research` skill, or a web search for
+   `site:docs.spryker.com upgrade the <Module> module` ("Upgrade the <Module> module" pages under
+   `docs.spryker.com/docs/pbc/all/<pbc>/<version>/…/upgrade-modules/`).
+2. Fetch it with your harness's web fetch tool and extract the sections for the crossed major boundary only (e.g. 10.x → 11.0).
+3. **Sort the steps into two piles before executing any of them** — guides freely mix them, and the
+   distinction is the Scope rule applied:
+   - **Required to keep working** — interface swaps, constant→config-method moves, plugin rewiring,
+     schema/transfer adjustments, console commands. Execute these; they restore existing behaviour.
+   - **New capability the guide offers** — "to use the new X, register Y". Do not execute these; they
+     are Phase 6 material, even when the guide numbers them alongside the mandatory ones.
+
+   Ambiguous? Ask what breaks if it is skipped — "nothing the project currently does" means new.
+   Cross-check the "required" pile against the Phase 3 detectors' findings: a guide step no detector
+   corroborates and no existing behaviour needs is a strong candidate for the "new capability" pile.
+4. No guide → the module's CHANGELOG.md and the GitHub compare URL from the report; extract the
+   `[BC]`/breaking notes for the crossed majors. A guide contradicting the tag diff loses (matrix #37).
+5. If neither yields clarity, stop for that module and ask the developer — never invent steps.
+6. Record per module: guide URL (or "none published"), steps applied, steps deliberately not applied
+   as new capabilities (with what they would have added), steps skipped for other reasons + why. The
+   table goes into the final report verbatim.
+
 ## Lane 1 — Dead overrides and broken classes
+
+- **Lane 1 — Dead overrides and broken classes** (`dead-overrides-report.json`, `typed-members-report.json`,
+  PHPStan). Order: typed members (the console will not start until they are gone), constructor arity,
+  signature changes, dead overrides. Every touched behaviour gets a test through the Facade/Client.
 
 Inputs: `dead-overrides-report.json`, `typed-members-report.json`, PHPStan. Fix in this order, because
 each unblocks the next.
@@ -60,6 +93,22 @@ Factory or any class that is neither DependencyProvider nor Config). Resolve the
 
 ## Lane 2 — Shadowed frontend/presentation files
 
+- **Lane 2 — Shadowed frontend/presentation files** (`twig-conflicts-report.json`, `PRODUCT_GROUP_WIDGET_REMOVED`).
+  `merge-shadowed-files.php --dry-run`, then `--apply`; resolve the CONFLICTED rest semantically
+  (vendor structure wins, project business content wins); never commit `*.merge-conflict` files;
+  drop comments copied verbatim from the vendor counterpart (an `upgrade-debt:` marker stays);
+  finish with a clean `npm run yves` (only when the project runs Yves; `npm run zed` / `npm run mp:build`
+  for Zed/MP entries) in the container, then render the merged pages — the Yves build does no
+  type-checking.
+
+**A project that does not run Yves.** The deploy files have no `yves` application
+([environment.md](environment.md), "Which applications exist"). Ask the developer to confirm that the
+Yves files are out of scope. After the confirmation, record it:
+`php $UP/twig-shadow-map.php skip-app Yves --reason <the developer's answer>`. Then leave the Yves
+files untouched, skip `npm run yves`, the `PRODUCT_GROUP_WIDGET_REMOVED` restore and the Yves page
+renders, and name the skipped files in the report. The Zed Presentation entries still go through
+this lane.
+
 Inputs: `twig-conflicts-report.json`, and the `PRODUCT_GROUP_WIDGET_REMOVED` finding of
 `performance-report.json` — `spryker-shop/shop-ui` 1.103.0 removes `ProductGroupWidget` from the
 `groups` block of the `product-card`, `product-item` and `product-list-item` molecules, so product
@@ -89,6 +138,10 @@ decision; record them in a worklist instead of forcing a textual merge.
 1. VENDOR_FILE_CHANGED: run the report's three-way merge command
    (`git merge-file -p <project> <baseline> <vendor-new>`). Clean merge → review and apply; conflict
    markers → resolve semantically (vendor structural changes win, project business content wins).
+   `twig-shadow-map.php diff` counts a file as PORTED when the merge of the vendor change into it
+   changes nothing. A file ported by hand (a semantic merge, or the explicit-extends case below)
+   stays a conflict until you record it: `php $UP/twig-shadow-map.php resolve <project file> --reason
+   <what was ported>`. The record holds while the vendor file stays as it was when recorded.
    **Exception — a Twig override that extends the core file explicitly**
    (`{% extends molecule('<name>', '@SprykerShop:<Module>') %}`, `'@Spryker:<Module>/…'`) is not a full
    shadow: vendor changes outside its blocks already reach the page. Do not text-merge it; check that
@@ -107,13 +160,32 @@ decision; record them in a worklist instead of forcing a textual merge.
    counterpart into the override counts as an added comment for `check-added-comments.php`. Drop it
    from the override; the vendor file keeps it. An `upgrade-debt:` marker on a temporary shim stays
    allowed.
-9. Rebuild: `script -q /dev/null docker/sdk cli npm run yves` (and `npm run zed` / `npm run mp:build` for
-   Zed/MP entries) — zero webpack errors, then render the merged pages: the Yves build does no type-checking.
+9. Rebuild: `script -q /dev/null docker/sdk cli npm run yves` when the project runs Yves (and
+   `npm run zed` / `npm run mp:build` for Zed/MP entries) — zero webpack errors, then render the merged
+   pages: the Yves build does no type-checking.
 
 ## Lane 3 — Plugin stacks and deprecations
 
 Inputs: `plugin-usage-report.json`, and the `constant-overrides-report.json` entries with
 `lane: Lane 3` (DependencyProvider constants; see [Constant overrides](#constant-overrides-all-lanes)).
+
+**MISSING is the only category that is upgrade damage**, and it is fixed without asking: rewire to the
+replacement the Lane 0 guide or the old class's `@deprecated` note names, in the guide's order, and
+carry over the extension points a removed module wired. Project plugins on a removed interface are
+ported, behaviour-tested first.
+
+**Deprecated items are neither left alone nor swapped blindly.** Collect every deprecated plugin
+(`check-plugin-usage.php` DEPRECATED, and PORTING on a deprecated interface) and every other deprecated
+vendor API the project uses where detectable (PHPStan deprecation rules, `@deprecated` on vendor
+parents and instantiated classes). Per item, analyse the old item and its replacement; the difference
+(inputs, outputs, when it runs); the possible consequences (logic change, other extension point, new
+config or data needed, position in the stack); and a recommendation (swap, swap plus config, port, or
+keep for now).
+
+Present the table ([references/lanes.md](references/lanes.md) has the format) with a structured question
+(multiSelect: apply now / defer / keep) and apply only what the developer chose, one item at a time,
+linting every touched file and running the covering test — a chosen replacement is not a Scope
+violation. Deferred and kept items go into the report with their analysis.
 
 ### MISSING vendor plugins (damage)
 
@@ -167,11 +239,44 @@ How to fill the consequences column:
   the stack.
 - **No replacement named** → whether the behaviour is still wanted is the developer's question.
 
+`php $UP/deprecations.php table` pre-fills the first columns (replacement, flags registered, shared,
+interface) from `plugin-usage-report.json` into `deprecation-table.md`; fill the other columns by hand.
+Running `table` again keeps the decisions, the hand-filled columns, and the decided items that left
+the report. Record each answer: `deprecations.php decide <item> apply|defer|keep --reason <text>`.
+After the changes, `deprecations.php verify` exits 0 when every item has a decision and the code
+agrees: an applied item is gone from its files (by full class name) and has a passed or accepted
+check of its page or flow (below), a deferred or kept item is still there. A project plugin to port has no file to check; verify lists it as not checked, so check
+its class by hand. Each item of `plugin-usage-report.json` needs a decision in the table, with the
+same usedIn files as the report; a new run of `check-plugin-usage.php` with the same result passes.
+A usedIn file that is gone needs `decide <item> apply --reason <text> --removed <file>`. Exit 2: no
+`deprecations.json` or report, or a file that cannot be read (run `table` again).
+
 Present the table at gate #3. Apply what the developer chose, one item at a time, lint every touched
 file, and run the test that covers the behaviour. Items the developer deferred go into the report as
 the open deprecation list, with the table row.
 
+**An applied swap needs the check of its page or flow.** A replaced or added plugin stack runs only
+on the page or flow that has its data; order-detail expanders, for example, run only on an order
+detail page with an order. After each applied item, check that page or flow and record the result:
+
+```bash
+php $UP/deprecations.php check <item> passed --flow "<page or flow>" --evidence "<verifier or command output>"
+php $UP/deprecations.php check <item> blocked --flow "<page or flow>" --reason "<no data, no user, page not reachable>" --evidence "<output>"
+```
+
+`verify` exits 1 for an applied item without a check. A blocked check makes the item
+applied-unverified: `verify` lists its `- not-proven:` line and exits 1 until the developer decides.
+Ask: accept it unverified, revert the swap, or give the data and check again. Record accept with
+`deprecations.php accept <item> --reason "<the developer's reason>"`. A new decision for the item
+drops its check and accept. Section 12 of the report lists each applied-unverified item as
+`- not-proven: <short class name> — <reason>`; `check-upgrade-report.php developer` requires the line
+and refuses a report that calls the item verified.
+
 ## Lane 4 — Config constants and transfer definitions
+
+- **Lane 4 — Config constants and transfer definitions** (`config-constants-report.json`,
+  `transfer:generate`). Constants move to config methods per the guide; transfer `strict` attributes
+  match core at both transfer and property level.
 
 **Config classes and `*Constants` interfaces** (`constant-overrides-report.json`, `lane: Lane 4`):
 see [Constant overrides](#constant-overrides-all-lanes).
@@ -212,12 +317,40 @@ override (`coreChanges`, the findings).
   Find the replacement (a config method, a renamed constant) and move the value there, or
   delete the constant.
 - `newOverlaps` — core added a constant the project already declared, so the project value replaces
-  core's. Review each like a `CORE_VALUE_CHANGED`.
+  core's. Review each `NEW_OVERLAP` like a `CORE_VALUE_CHANGED`. `NEW_OVERLAP_SAME_VALUE` means that
+  core declares the project value: the behaviour is the same, and no change is necessary.
 - `differing` entries without a core change are the project's existing configuration: list them in
   the report, change nothing. `comparison: expression` means the values reference other classes or
   call functions and were compared as text.
 
 The report names each decision; every changed behaviour gets a test through the Facade or Client.
+
+## Application containers and the install recipe (before Phase 4.9)
+
+The detectors do not boot the applications. A dependency injection container or a router that no
+longer compiles (a service definition, a compiler pass, a bundle that a new package requires) shows
+only at runtime: a 500 on each page of one application, or an aborted `api:generate`.
+
+1. After the lanes, run each application console in the container. Each command must exit 0:
+
+   ```bash
+   script -q /dev/null docker/sdk cli vendor/bin/console list >/dev/null
+   script -q /dev/null docker/sdk cli vendor/bin/glue list >/dev/null
+   ```
+
+   Run `vendor/bin/glue list` once for each `GLUE_APPLICATION` value of the install recipe
+   (`GLUE_APPLICATION=GLUE_BACKEND vendor/bin/glue list`, …).
+2. Run the router and cache warm-up commands of the install recipe (`config/install/docker.yml`: the
+   `router:cache:warm-up*`, `cache:warmup` and `api:generate` steps) for each application that the
+   deploy files define. Skip the Yves commands when the project does not run Yves.
+3. A failing command is Lane 1 work. Read the first exception line, fix the project wiring or
+   configuration, and run the command again. Record the cause and the fix for the report.
+4. Compare the install recipe with the reference demo shop of the target release:
+   `diff config/install/docker.yml .spryker-upgrade/state/reference/config/install/docker.yml`, and
+   the same for each other recipe that both have. A reference command next to a step the project
+   also runs (a cache clear or warm-up after `api:generate`, a new router warm-up) belongs in the
+   project recipe at the same position. Leave out commands for applications or features the project
+   does not run. List each added command as a release step.
 
 ## Lane 5 — A dependency with no compatible release
 

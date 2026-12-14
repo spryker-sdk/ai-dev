@@ -1,5 +1,5 @@
 {
-    "description": "SessionStart installs the Spryker coding rules into the project as path-scoped rule files. Stop guards project-starter and demo-prep wizard runs: while a state file has run_mode: autonomous and steps are still open, the turn does not end — except on a question only the person can answer, a NEEDS YOU: line, or a structured question to the user.",
+    "description": "SessionStart installs the Spryker coding rules into the project as path-scoped rule files. PreToolUse blocks a rebuild or data import while the import gate has a gating finding. Stop guards project-starter and demo-prep wizard runs: while a state file has run_mode: autonomous and steps are still open, the turn does not end — except on a question only the person can answer, a NEEDS YOU: line, or a structured question to the user.",
     "hooks": {
         "SessionStart": [
             {
@@ -9,6 +9,18 @@
                         "type": "command",
                         "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/sync-rules.sh\"",
                         "timeout": 15
+                    }
+                ]
+            }
+        ],
+        "PreToolUse": [
+            {
+                "matcher": "Bash",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "command -v php >/dev/null 2>&1 && exec php \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-rebuild.php\" || exit 0",
+                        "timeout": 60
                     }
                 ]
             }

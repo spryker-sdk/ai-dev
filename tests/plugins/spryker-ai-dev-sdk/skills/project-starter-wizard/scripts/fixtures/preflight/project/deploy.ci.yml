@@ -1,0 +1,17 @@
+version: '0.1'
+namespace: shop_ci
+groups:
+    EU:
+        region: EU
+        applications:
+            yves_eu:
+                application: yves
+                endpoints:
+                    yves.eu.shop.local:
+    US:
+        region: US
+        applications:
+            yves_us:
+                application: yves
+                endpoints:
+                    yves.us.shop.local:

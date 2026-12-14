@@ -64,7 +64,7 @@ flowchart TD
     ENV --> RUN
     R -- "no · product not found" --> S1
     R -- "no · other failure" --> SPEC
-    R -- "yes" --> GATE["Quality gate<br/>npm run code:check"]
+    R -- "yes" --> GATE["Quality gate<br/>npm run lint:check<br/>npm run prettier:check"]
 
     GATE --> G{All checks clean?}
     G -- "no · lint / prettier" --> FIXC["npm run code:fix<br/>then re-check"]
@@ -112,8 +112,10 @@ npx cypress run --spec "cypress/e2e/storefront/cart/storefront-cart-smoke.cy.ts"
 npx cypress run --env environment=ci --headless --browser chrome
 
 # Quality gate
-npm run code:check         # eslint + prettier
-npm run code:fix           # autofix both, then re-check
+npm run lint:check         # eslint
+npm run prettier:check     # formatting
+npm run code:fix           # autofix both, then run both checks again
+# Do not gate on code:check (eslint . ; prettier . --check): it hides an ESLint failure.
 ```
 
 Environment comes from `--env environment=<local|ci>` (default `local`), mapping to
@@ -132,8 +134,8 @@ environment.
 | `cypress-e2e` | `npx cypress run --env environment=ci --headless --browser chrome` against a `docker/sdk`-booted acceptance stack |
 
 `cypress-e2e` needs `js-validation`, `validation`, and `cypress-quality-gate` first — a
-formatting slip blocks the E2E run entirely, which is why `npm run code:check` is the cheapest
-pre-push step. On failure the job uploads `cypress-e2e-failed-artifacts` with screenshots and
+formatting slip blocks the E2E run entirely, which is why `npm run lint:check && npm run prettier:check`
+is the cheapest pre-push step. On failure the job uploads `cypress-e2e-failed-artifacts` with screenshots and
 reports from `cypress/data/`.
 
 ## Layout

@@ -41,7 +41,6 @@ The persistence layer is the only place that touches the database. Everything ou
 - Define indexes for performance-critical columns
 - All foreign keys must be NOT NULL unless explicitly optional
 - Boolean columns must use is_ or has_ prefix
-- Foreign‑key columns must end with _id
 - Columns used for filtering or sorting must be indexed
 - Index names must follow idx_[table]_[column]
 - Unique constraints must follow uq_[table]_[column]

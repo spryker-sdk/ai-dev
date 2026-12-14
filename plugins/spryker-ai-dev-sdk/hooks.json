@@ -8,6 +8,13 @@
                 "timeoutSec": 15
             }
         ],
+        "preToolUse": [
+            {
+                "type": "command",
+                "bash": "command -v php >/dev/null 2>&1 && exec php \"${PLUGIN_ROOT}/hooks/guard-rebuild.php\" || exit 0",
+                "timeoutSec": 60
+            }
+        ],
         "agentStop": [
             {
                 "type": "command",

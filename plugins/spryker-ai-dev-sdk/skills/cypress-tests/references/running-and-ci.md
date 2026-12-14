@@ -27,9 +27,11 @@ npm run cy:run:docker       # headless, from inside the Docker network
 
 npm run lint:check          # eslint
 npm run prettier:check      # formatting
-npm run code:check          # both checks
-npm run code:fix            # autofix both, then re-run code:check
+npm run code:fix            # autofix both, then run lint:check and prettier:check again
 ```
+
+Gate on `lint:check` and `prettier:check` as two commands. Do not gate on `code:check`: it is
+`eslint . ; prettier . --check`, so it returns the prettier exit code and hides an ESLint failure.
 
 Target a single spec or directory while iterating — a full run is slow enough that it
 discourages the tight loop you want while authoring:
@@ -102,7 +104,7 @@ actually runs, read it from there:
 
 `cypress-e2e` needs `js-validation`, `validation`, and `cypress-quality-gate` to pass first —
 so a lint or formatting slip blocks the E2E run entirely and costs you a full cycle. Running
-`npm run code:check` locally is the cheapest way to avoid that.
+`npm run lint:check && npm run prettier:check` locally is the cheapest way to avoid that.
 
 On failure the job uploads a `cypress-e2e-failed-artifacts` bundle containing
 `cypress/data/screenshots/**` and `cypress/data/reports/**`. The screenshot of the failing step

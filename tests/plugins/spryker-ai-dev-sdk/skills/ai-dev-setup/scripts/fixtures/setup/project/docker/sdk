@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fixture stand-in for docker/sdk: setup.test.php replaces every call with a probe result.
+exit 0

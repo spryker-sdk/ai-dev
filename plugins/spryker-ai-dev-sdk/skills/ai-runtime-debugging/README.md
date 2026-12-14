@@ -57,7 +57,7 @@ flowchart TD
     OPT --> TN
     DEP -- "no" --> CLEAN
 
-    CLEAN["UNIVERSAL CLEANUP — before declaring done<br/>grep [AI-DEBUG] · file_put_contents ai-debug ·<br/>LoggerTrait uses you added · @group AITestCase ·<br/>remove_breakpoint · restart without -x"]
+    CLEAN["UNIVERSAL CLEANUP — before declaring done<br/>scripts/ai-debug-cleanup.php: [AI-DEBUG] · ai-debug.log ·<br/>LoggerTrait you added · @group AITestCase<br/>then remove_breakpoint · restart without -x"]
     CLEAN --> Z([Answer reported,<br/>zero instrumentation left behind])
 
     classDef step fill:#1f6feb,stroke:#0b3d91,color:#fff;
@@ -76,6 +76,7 @@ flowchart TD
 | [`logging.md`](logging.md) | The default technique. The two log destinations (cli → file on disk vs. FPM → `php://stderr`), `LoggerTrait` usage and where it does/doesn't work, the `file_put_contents` fallback, copy-paste read-back commands, and a logging pitfalls table. |
 | [`step-debug.md`](step-debug.md) | XDebug via a DBGp-MCP bridge — how to detect whether one is loaded, the four known bridge options, the human-side setup only the user can do, a worked breakpoint→inspect→cleanup example, how to trigger Xdebug from each entry point, and step-debug pitfalls. |
 | [`test-narrowing.md`](test-narrowing.md) | Running one class or one method with `docker/sdk testing`, the exact positional syntax and why `--filter`/`--grep` don't work, the `@depends` skip gotcha, and the `@group AITestCase` workaround. |
+| [`scripts/ai-debug-cleanup.php`](scripts/ai-debug-cleanup.php) | The cleanup check: lists the `[AI-DEBUG]` lines, `ai-debug.log` fallback writes, added `.log` writes, debug-only `LoggerTrait` lines and `@group AITestCase` tags with `file:line`, or prints `clean`. Read-only. `spryker-customization` Step 7b runs it too. Test: `tests/plugins/spryker-ai-dev-sdk/skills/ai-runtime-debugging/scripts/ai-debug-cleanup.test.php` (repository, not shipped). |
 
 ## Techniques at a glance
 
@@ -94,7 +95,7 @@ is independent — useful whenever you run tests, debugging or not.
   it back.
 - **`->info()`, not `->debug()`.** `LOG_LEVEL` is `Logger::INFO` in this dev setup, so `->debug()`
   lines are filtered out and look like the code never ran.
-- **Tag everything `[AI-DEBUG]`.** The tag is what makes the cleanup grep exhaustive.
+- **Tag everything `[AI-DEBUG]`.** The tag is what makes the cleanup check exhaustive.
 - **Structured context as the second argument**, not concatenated into the message — Monolog renders
   it as scannable JSON.
 - **Never instrument generated code.** Transfers and `src/Generated/` are rebuilt by
@@ -109,3 +110,32 @@ is independent — useful whenever you run tests, debugging or not.
 This skill ships in the `spryker-ai-dev-sdk` plugin under `vendor/spryker-sdk/ai-dev/…`, which is
 Composer-managed — `composer update spryker-sdk/ai-dev` may overwrite it. The durable home for edits
 is the plugin's own repository (`github.com/spryker-sdk/ai-dev`).
+
+## How to verify this skill in a fresh session
+
+Sanity-check before trusting the detail files:
+
+```bash
+# 1. LoggerTrait still exists in the documented location?
+test -f vendor/spryker/log/src/Spryker/Shared/Log/LoggerTrait.php && echo OK
+
+# 2. File-path constants still wired the same way?
+grep -n 'LOG_FILE_PATH' config/Shared/common/config_logs-files.php
+
+# 3. FPM container still routes to stderr? (substitute a real container name from `docker ps`)
+docker exec <yves-container-name> sh -c 'env | grep SPRYKER_LOG'
+# Expect: SPRYKER_LOG_STDERR=php://stderr
+
+# 4. docker/sdk -x flag still documented?
+docker/sdk --help 2>&1 | grep -i xdebug
+```
+
+If any of these fails, the skill is stale — update the relevant detail file before continuing.
+
+## Sources (verified against this codebase at 2026-05-11)
+
+- Trait: `vendor/spryker/log/src/Spryker/Shared/Log/LoggerTrait.php`
+- Factory + channel loaders: `vendor/spryker/log/src/Spryker/Shared/Log/LoggerFactory.php`, `LoggerConfig/LoggerConfigLoader{Default,Glue,Yves,Zed,ZedCli}.php`
+- Constants: `vendor/spryker/log/src/Spryker/Shared/Log/LogConstants.php`
+- File paths: `config/Shared/common/config_logs-files.php`
+- Log level & channel plugins: `config/Shared/config_default.php` (search `LOGGER_CONFIG_`), `config/Shared/config_default-docker.dev.php` (line ~113)
