@@ -28,6 +28,7 @@ class ConsoleDependencyProvider extends SprykerConsoleDependencyProvider
         }
 
         $commands[] = new GeneratePromptsConsole();
+        $commands[] = new \SprykerSdk\Zed\AiDev\Communication\Console\GenerateSkillsConsole();
 
         return $commands;
     }

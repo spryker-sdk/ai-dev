@@ -194,22 +194,6 @@ class AiDevConfig extends AbstractBundleConfig
     }
 
     /**
-     * @api
-     */
-    public function getPromptClassTargetDirectory(): string
-    {
-        return rtrim(APPLICATION_SOURCE_DIR, DIRECTORY_SEPARATOR) . '/Generated/Shared/Prompts/';
-    }
-
-    /**
-     * @api
-     */
-    public function getPromptsDirectory(): string
-    {
-        return APPLICATION_ROOT_DIR . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'prompts';
-    }
-
-    /**
      * Specification:
      * - Returns absolute path to the bundled AGENTS example markdown file.
      *
@@ -218,17 +202,6 @@ class AiDevConfig extends AbstractBundleConfig
     public function getAgentsExampleFilePath(): string
     {
         return APPLICATION_VENDOR_DIR . '/spryker-sdk/ai-dev/data/agents/AGENTS.example.md';
-    }
-
-    /**
-     * Specification:
-     * - Returns the project root directory where the generated file will be written.
-     *
-     * @api
-     */
-    public function getAgentsFileOutputDirectory(): string
-    {
-        return APPLICATION_ROOT_DIR;
     }
 
     /**
