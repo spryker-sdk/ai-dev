@@ -235,8 +235,8 @@ file_put_contents($p . '/' . PROVIDER, $partial);
 $after = (string) file_get_contents($p . '/' . PROVIDER);
 check('partial wiring: only the missing pieces are added (3 lines)', str_contains($out, '3 line(s) added') && substr_count($after, 'Console\\McpServerConsole;') === 1);
 
-$p = project('install-generate-prompts');
-copy(FIXTURES . '/variants/WiredWithGeneratePrompts.php', $p . '/' . PROVIDER);
+$p = project('install-removed-consoles');
+copy(FIXTURES . '/variants/WiredWithRemovedConsoles.php', $p . '/' . PROVIDER);
 $before = (string) file_get_contents($p . '/' . PROVIDER);
 [$exit, $out] = run($p, ['install', '--wire']);
 check('removed consoles are reported, never removed', $exit === 1 && str_contains($out, 'GeneratePromptsConsole is wired') && str_contains($out, 'GenerateSkillsConsole is wired') && !str_contains($out, 'GenerateAgentsFileConsole is wired') && file_get_contents($p . '/' . PROVIDER) === $before);
