@@ -11,8 +11,6 @@ namespace SprykerSdk\Zed\AiDev;
 
 use Spryker\Zed\Kernel\AbstractBundleDependencyProvider;
 use Spryker\Zed\Kernel\Container;
-use SprykerSdk\Zed\AiDev\Communication\Plugins\AiDevMcpTools\AnalyzeCsvFileAiDevMcpToolPlugin;
-use SprykerSdk\Zed\AiDev\Communication\Plugins\AiDevMcpTools\DeleteCsvRowsAiDevMcpToolPlugin;
 use SprykerSdk\Zed\AiDev\Communication\Plugins\AiDevMcpTools\ExecuteDatabaseQueryAiDevMcpToolPlugin;
 use SprykerSdk\Zed\AiDev\Communication\Plugins\AiDevMcpTools\GetInterfaceMethodsAiDevMcpToolPlugin;
 use SprykerSdk\Zed\AiDev\Communication\Plugins\AiDevMcpTools\GetOmsTransitionsByOrderAiDevMcpToolPlugin;
@@ -24,7 +22,6 @@ use SprykerSdk\Zed\AiDev\Communication\Plugins\AiDevMcpTools\GetTransferStructur
 use SprykerSdk\Zed\AiDev\Communication\Plugins\AiDevMcpTools\SearchAlgoliaDocumentationAiDevMcpToolPlugin;
 use SprykerSdk\Zed\AiDev\Communication\Plugins\AiDevMcpTools\SearchSprykerCapabilitiesAiDevMcpToolPlugin;
 use SprykerSdk\Zed\AiDev\Communication\Plugins\AiDevMcpTools\SplitOdsToCsvAiDevMcpToolPlugin;
-use SprykerSdk\Zed\AiDev\Communication\Plugins\AiDevMcpTools\TransformCsvAiDevMcpToolPlugin;
 
 /**
  * @method \SprykerSdk\Zed\AiDev\AiDevConfig getConfig()
@@ -121,9 +118,6 @@ class AiDevDependencyProvider extends AbstractBundleDependencyProvider
             new GetSprykerModuleMapAiDevMcpToolPlugin(),
             new SearchSprykerCapabilitiesAiDevMcpToolPlugin(),
             new GetSprykerCapabilityAiDevMcpToolPlugin(),
-            new AnalyzeCsvFileAiDevMcpToolPlugin(),
-            new DeleteCsvRowsAiDevMcpToolPlugin(),
-            new TransformCsvAiDevMcpToolPlugin(),
             new SplitOdsToCsvAiDevMcpToolPlugin(),
         ];
     }
