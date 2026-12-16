@@ -556,12 +556,6 @@ function rebuild_program_dir(array $words, string $dir): ?string
     return rebuild_cd($dir, $root);
 }
 
-/** Back-compatible: which of the four rebuild commands this line runs, or null. */
-function rebuild_verb(string $command): ?string
-{
-    return rebuild_find($command, '.')['verb'] ?? null;
-}
-
 /** The folder after `cd <target>`; an unknown target (a variable, a missing folder) keeps the folder. */
 function rebuild_cd(string $dir, string $target): string
 {

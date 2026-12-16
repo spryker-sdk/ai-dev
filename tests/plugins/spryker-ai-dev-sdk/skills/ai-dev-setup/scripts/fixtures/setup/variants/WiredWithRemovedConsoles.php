@@ -8,6 +8,7 @@ use Spryker\Zed\Console\ConsoleDependencyProvider as SprykerConsoleDependencyPro
 use Spryker\Zed\Kernel\Container;
 use SprykerSdk\Zed\AiDev\Communication\Console\AiToolSetupConsole;
 use SprykerSdk\Zed\AiDev\Communication\Console\GeneratePromptsConsole;
+use SprykerSdk\Zed\AiDev\Communication\Console\GenerateSkillsConsole;
 use SprykerSdk\Zed\AiDev\Communication\Console\McpServerConsole;
 
 class ConsoleDependencyProvider extends SprykerConsoleDependencyProvider
@@ -28,6 +29,7 @@ class ConsoleDependencyProvider extends SprykerConsoleDependencyProvider
         }
 
         $commands[] = new GeneratePromptsConsole();
+        $commands[] = new GenerateSkillsConsole();
 
         return $commands;
     }

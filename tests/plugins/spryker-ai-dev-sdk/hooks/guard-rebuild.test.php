@@ -159,7 +159,7 @@ $blocked = [
     'echo docker/sdk up | bash x.sh' => null,
 ];
 foreach ($blocked as $cmd => $verb) {
-    check('verb: `' . addcslashes($cmd, "\n\t") . '` is ' . ($verb ?? 'none'), rebuild_verb($cmd) === $verb);
+    check('verb: `' . addcslashes($cmd, "\n\t") . '` is ' . ($verb ?? 'none'), (rebuild_find($cmd, '.')['verb'] ?? null) === $verb);
 }
 // Normal commands: never blocked.
 $normal = [
@@ -233,7 +233,7 @@ $normal = [
     "echo \$'docker/sdk up'",
 ];
 foreach ($normal as $cmd) {
-    check('verb: `' . addcslashes($cmd, "\n\t") . '` is none', rebuild_verb($cmd) === null);
+    check('verb: `' . addcslashes($cmd, "\n\t") . '` is none', (rebuild_find($cmd, '.')['verb'] ?? null) === null);
 }
 
 // Claude Code

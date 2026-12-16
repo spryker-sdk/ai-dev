@@ -18,15 +18,4 @@ use Spryker\Zed\Kernel\Business\AbstractFacade;
  */
 class AiDevFacade extends AbstractFacade implements AiDevFacadeInterface
 {
-    /**
-     * {@inheritDoc}
-     *
-     * @api
-     */
-    public function generatePrompts(): void
-    {
-        $this->getFactory()
-            ->createPromptsGenerator()
-            ->generate();
-    }
 }

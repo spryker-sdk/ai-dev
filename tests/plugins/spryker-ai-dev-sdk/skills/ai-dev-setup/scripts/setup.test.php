@@ -235,11 +235,11 @@ file_put_contents($p . '/' . PROVIDER, $partial);
 $after = (string) file_get_contents($p . '/' . PROVIDER);
 check('partial wiring: only the missing pieces are added (3 lines)', str_contains($out, '3 line(s) added') && substr_count($after, 'Console\\McpServerConsole;') === 1);
 
-$p = project('install-generate-prompts');
-copy(FIXTURES . '/variants/WiredWithGeneratePrompts.php', $p . '/' . PROVIDER);
+$p = project('install-removed-consoles');
+copy(FIXTURES . '/variants/WiredWithRemovedConsoles.php', $p . '/' . PROVIDER);
 $before = (string) file_get_contents($p . '/' . PROVIDER);
 [$exit, $out] = run($p, ['install', '--wire']);
-check('GeneratePromptsConsole is reported, never removed', $exit === 1 && str_contains($out, 'GeneratePromptsConsole is wired') && file_get_contents($p . '/' . PROVIDER) === $before);
+check('removed consoles are reported, never removed', $exit === 1 && str_contains($out, 'GeneratePromptsConsole is wired') && str_contains($out, 'GenerateSkillsConsole is wired') && !str_contains($out, 'GenerateAgentsFileConsole is wired') && file_get_contents($p . '/' . PROVIDER) === $before);
 
 $p = project('install-override-parent');
 mkdir($p . '/src/Acme/Zed/Console', 0777, true);
@@ -432,7 +432,7 @@ $p = project('verify-good');
 check('both consoles and a connected entry: exit 0', $exit === 0 && str_contains($out, 'ai-dev:mcp-server, ai-dev:setup — ok'));
 $p = project('verify-bad');
 [$exit, $out] = run($p, ['verify', '--harness', 'claude', '--name', 'spryker-project'], probes($p, ['commands' => ['sdk-console' => ['out' => "  ai-dev:mcp-server\n  ai-dev:generate-prompts\n"]]]));
-check('missing setup, outdated generate-prompts, failing entry: exit 1', $exit === 1 && str_contains($out, 'missing ai-dev:setup') && str_contains($out, 'generate-prompts is wired') && str_contains($out, 'spryker-project failing'));
+check('missing setup, removed generate-prompts, failing entry: exit 1', $exit === 1 && str_contains($out, 'missing ai-dev:setup') && str_contains($out, 'ai-dev:generate-prompts is wired (removed in 1.0.0)') && str_contains($out, 'spryker-project failing'));
 check('a failing entry: the status text of claude mcp list is in the detail file', str_contains((string) file_get_contents($p . '/.ai-dev/ai-dev-setup/verify.md'), '✘ Failed to connect'));
 $p = project('verify-copilot');
 [$exit, $out] = run($p, ['verify', '--harness', 'copilot'], probes($p, ['paths' => ['copilot-mcp-config' => str_replace('__ROOT__', $p, (string) file_get_contents(FIXTURES . '/host/copilot-mcp-config.json'))]]));

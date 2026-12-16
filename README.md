@@ -3,8 +3,6 @@
 [![Latest Stable Version](https://poser.pugx.org/spryker-sdk/ai-dev/v/stable.svg)](https://packagist.org/packages/spryker-sdk/ai-dev)
 [![Minimum PHP Version](https://img.shields.io/badge/php-%3E%3D%208.3-8892BF.svg)](https://php.net/)
 
-> **Experimental Module**: This module is experimental and not stable. There is no backward compatibility promise.
-
 Connect your Spryker application to AI assistants through the Model Context Protocol (MCP).
 
 ## Documentation

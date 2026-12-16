@@ -120,7 +120,7 @@ flowchart TD
     S2L -- "one file" --> S2W
     S2L -- "every override calls parent::getConsoleCommands" --> S2W
     S2L -- "an override skips parent::" --> S2Q{"Ask: wire the leaf directly (--file),<br/>or add the parent:: call?"} --> S2W
-    S2W["setup.php install --wire adds only<br/>the missing import / class_exists-guarded<br/>registration for McpServerConsole +<br/>AiToolSetupConsole. NOT GeneratePromptsConsole"]
+    S2W["setup.php install --wire adds only<br/>the missing import / class_exists-guarded<br/>registration for McpServerConsole +<br/>AiToolSetupConsole. Reports consoles removed in 1.0.0"]
 
     S2W --> S3{"Step 3 — setup.php mcp:<br/>entry named after the project basename?"}
     S3 -- "connected" --> S4
@@ -172,8 +172,8 @@ flowchart TD
    settings file. A plugin install gets both guards from the plugin's own hooks files; the skill
    still offers to merge the `permissions` block.
 
-`ai-dev:generate-prompts` exists in the package but is **outdated** — the skill never wires it, and
-flags an existing wiring for removal rather than deleting it silently.
+Version 1.0.0 removed `GeneratePromptsConsole`, `GenerateSkillsConsole` and `GenerateAgentsFileConsole`.
+The skill flags an existing registration of these consoles for removal and does not delete it silently.
 
 ## Design decisions baked in
 

@@ -33,7 +33,12 @@ const AS_DETAIL_DIR = '.ai-dev/ai-dev-setup';
 const AS_PACKAGE = 'spryker-sdk/ai-dev';
 const AS_CONSOLE_NS = 'SprykerSdk\\Zed\\AiDev\\Communication\\Console\\';
 const AS_CONSOLES = ['McpServerConsole', 'AiToolSetupConsole'];
-const AS_OUTDATED_CONSOLE = 'GeneratePromptsConsole';
+/** Consoles that spryker-sdk/ai-dev 1.0.0 removed: a registration without a class_exists() guard stops the boot. */
+const AS_REMOVED_CONSOLES = [
+    'GeneratePromptsConsole' => 'ai-dev:generate-prompts',
+    'GenerateSkillsConsole' => 'ai-dev:generate-skills',
+    'GenerateAgentsFileConsole' => 'ai-dev:generate-agents-file',
+];
 const AS_MCP_COMMAND = 'ai-dev:mcp-server';
 const AS_EXPECTED_COMMANDS = ['ai-dev:mcp-server', 'ai-dev:setup'];
 const AS_TEMPLATE = 'spryker-sdk/ai-dev/data/agents/AGENTS.example.md';
@@ -79,8 +84,9 @@ install       Steps 1-2. The package version from composer.lock, and the compose
                        import; with the full class name, and no import, when another import
                        holds the short name), before the `return $<list>;` that is
                        the last statement of getConsoleCommands(). Another method end is refused:
-                       the line names the file for a hand edit. Never adds or removes
-                       GeneratePromptsConsole (it is reported).
+                       the line names the file for a hand edit. Never adds or removes the
+                       consoles that 1.0.0 removed (GeneratePromptsConsole, GenerateSkillsConsole,
+                       GenerateAgentsFileConsole): each one found is reported.
               --outdated  run `composer outdated spryker-sdk/ai-dev` (network) and print the latest.
 mcp           Step 3. The MCP server name (default: the project folder name) and its state: the
               user-level entry of the harness (claude: `claude mcp list`; copilot: the user
@@ -1026,9 +1032,11 @@ function as_mode_install(string $root, array $options): int
             $imported = $s['imported'] ? 'imported' : ($s['taken'] !== null ? "not imported (the short name is {$s['taken']}: the registration uses the full name)" : 'not imported');
             $detail[] = "- {$console}: {$imported}, " . ($s['registered'] ? 'registered' : 'not registered');
         }
-        if (preg_match('/GeneratePromptsConsole/', $source) === 1) {
-            $todo++;
-            $lines[] = 'outdated: ' . AS_OUTDATED_CONSOLE . ' is wired in ' . $target['target'] . ' — ask the person whether to remove it';
+        foreach (array_keys(AS_REMOVED_CONSOLES) as $removed) {
+            if (preg_match('/\b' . $removed . '\b/', $source) === 1) {
+                $todo++;
+                $lines[] = "removed: {$removed} is wired in {$target['target']} — the class is gone since 1.0.0; ask the person to remove the line";
+            }
         }
         if ($missing === []) {
             $lines[] = "consoles: {$target['target']} wires McpServerConsole and AiToolSetupConsole — nothing to add ({$target['reason']})";
@@ -1254,8 +1262,8 @@ function as_mode_verify(string $root, string $harness, array $options): int
             if ($missing !== []) {
                 $lines[] = 'consoles: missing ' . implode(', ', $missing) . ' — check the wiring (install) and that the package is installed';
             }
-            if (in_array('ai-dev:generate-prompts', $extra, true)) {
-                $lines[] = 'consoles: ai-dev:generate-prompts is wired (outdated) — ask whether to remove it';
+            foreach (array_intersect(AS_REMOVED_CONSOLES, $extra) as $command) {
+                $lines[] = "consoles: {$command} is wired (removed in 1.0.0) — ask whether to remove it";
             }
         }
     }
