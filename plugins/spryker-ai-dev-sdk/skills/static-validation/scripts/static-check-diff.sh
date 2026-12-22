@@ -17,6 +17,9 @@
 #                              the matching npm script uses (Yves storefront / Merchant Portal,
 #                              legacy root configs or the ShopUi/ZedUi packaged builder configs).
 #                              *.twig has no linter: changed templates are listed, not analysed.
+#   * XML definitions        — a changed *.schema.xml runs propel:schema:validate, a changed
+#                              *.transfer.xml runs transfer:validate. Both console commands
+#                              validate the whole project, not only the changed files.
 #
 # Usage:
 #   static-check-diff.sh [options]
@@ -36,8 +39,10 @@
 #   -s, --scope <mode>     files | module   (default: files) — PHP module grouping only.
 #                            files  — validate only the changed PHP files.
 #                            module — validate every module that has a changed file.
-#       --include-tests    Include /tests/ files in phpcs/phpcbf (default: excluded from phpmd/phpstan only).
-#       --tools <list>     Comma subset of: phpcbf,phpcs,phpmd,phpstan,eslint,stylelint,prettier
+#       --include-tests    Include /tests/ files in phpcs/phpcbf (default: skipped, with a notice).
+#                            phpmd/phpstan always skip tests.
+#       --tools <list>     Comma subset of: phpcbf,phpcs,phpmd,phpstan,schema-validate,
+#                            transfer-validate,eslint,stylelint,prettier
 #                            (default: all except phpcbf, which mutates source — opt in via --fix or by naming it).
 #       --fix              Autofix where supported (phpcbf always; eslint/stylelint/prettier --fix/--write).
 #       --dry-run          Print what would be validated, run nothing.
@@ -60,13 +65,14 @@ INCLUDE_TESTS=0
 DRY_RUN=0
 FIX="${STATIC_CHECK_FIX:-0}"
 REPO_OVERRIDE="${STATIC_CHECK_REPO:-}"
-# PHP: phpcbf,phpcs,phpmd,phpstan   Frontend: eslint,stylelint,prettier
+# PHP: phpcbf,phpcs,phpmd,phpstan   XML: schema-validate,transfer-validate
+# Frontend: eslint,stylelint,prettier
 # phpcbf REWRITES source files, so it is deliberately NOT in the default set — a tool whose
 # job is "validate my changes" must not mutate the working tree on a bare invocation. It is
 # pulled in by --fix, or selected explicitly via --tools phpcbf. Still in KNOWN_TOOLS so both
 # of those keep working.
-TOOLS="phpcs,phpmd,phpstan,eslint,stylelint,prettier"
-KNOWN_TOOLS="phpcbf phpcs phpmd phpstan eslint stylelint prettier"
+TOOLS="phpcs,phpmd,phpstan,schema-validate,transfer-validate,eslint,stylelint,prettier"
+KNOWN_TOOLS="phpcbf phpcs phpmd phpstan schema-validate transfer-validate eslint stylelint prettier"
 
 # Tool config — overridable via environment, with project defaults below.
 #   STATIC_CHECK_PHPCS_STANDARD   phpcs/phpcbf ruleset       (default: phpcs.xml)
@@ -359,15 +365,19 @@ _raw_changes="$(
 #   changed_style — *.scss *.css *.less       (stylelint + prettier)
 #   changed_fmt   — *.json *.html + js/ts/style (prettier)
 #   changed_twig  — *.twig                    (no linter exists — reported, not analysed)
+#   changed_schema / changed_transfer — *.schema.xml / *.transfer.xml (console validators)
 changed_php=()
 changed_jsts=()
 changed_style=()
 changed_fmt=()
 changed_twig=()
+changed_schema=()
+changed_transfer=()
 _seen_files=""
 while IFS= read -r f; do
     [ -z "$f" ] && continue
     [ -f "$f" ] || continue
+    case "$f" in src/Generated/*|src/Orm/*) [ "${f##*.}" = "xml" ] && continue ;; esac
     case "$_seen_files" in *"|$f|"*) continue ;; esac
     _seen_files="${_seen_files}|$f|"
     case "$f" in
@@ -378,21 +388,24 @@ while IFS= read -r f; do
         */Zed/*/Presentation/Components/*.html) changed_jsts+=("$f"); changed_fmt+=("$f") ;;
         *.json|*.html)              changed_fmt+=("$f") ;;
         *.twig)                     changed_twig+=("$f") ;;
+        *.schema.xml)               changed_schema+=("$f") ;;
+        *.transfer.xml)             changed_transfer+=("$f") ;;
     esac
 done <<EOF
 $_raw_changes
 EOF
 
 if [ "${#changed_php[@]}" -eq 0 ] && [ "${#changed_jsts[@]}" -eq 0 ] \
-   && [ "${#changed_style[@]}" -eq 0 ] && [ "${#changed_fmt[@]}" -eq 0 ]; then
+   && [ "${#changed_style[@]}" -eq 0 ] && [ "${#changed_fmt[@]}" -eq 0 ] \
+   && [ "${#changed_schema[@]}" -eq 0 ] && [ "${#changed_transfer[@]}" -eq 0 ]; then
     if [ "${#changed_twig[@]}" -gt 0 ]; then
         warn "Only Twig changed (${#changed_twig[@]} file(s)) — no linter or formatter covers *.twig,"
         warn "  so NOTHING was analysed. Review the templates against the frontend rules instead."
     fi
     if [ "$WORKING_TREE" -eq 1 ]; then
-        warn "No changed PHP/JS/TS/CSS/SCSS files found in the working tree (vs HEAD)."
+        warn "No changed PHP/JS/TS/CSS/SCSS/schema/transfer files found in the working tree (vs HEAD)."
     else
-        warn "No changed PHP/JS/TS/CSS/SCSS files found between '$BASE_REF' and HEAD (incl. working tree)."
+        warn "No changed PHP/JS/TS/CSS/SCSS/schema/transfer files found between '$BASE_REF' and HEAD (incl. working tree)."
     fi
     exit 0
 fi
@@ -467,6 +480,8 @@ _report_fe() {
 [ "${#changed_jsts[@]}"  -gt 0 ] && _report_fe "JS/TS (eslint)"       "${changed_jsts[@]}"
 [ "${#changed_style[@]}" -gt 0 ] && _report_fe "CSS/SCSS (stylelint)" "${changed_style[@]}"
 [ "${#changed_fmt[@]}"   -gt 0 ] && _report_fe "Formatting (prettier)" "${changed_fmt[@]}"
+[ "${#changed_schema[@]}"   -gt 0 ] && _report_fe "Propel schema (propel:schema:validate, whole project)" "${changed_schema[@]}"
+[ "${#changed_transfer[@]}" -gt 0 ] && _report_fe "Transfer definitions (transfer:validate, whole project)" "${changed_transfer[@]}"
 if [ "${#changed_twig[@]}" -gt 0 ]; then
     _report_fe "Twig (NOT analysed — no linter exists; review by hand)" "${changed_twig[@]}"
 fi
@@ -485,11 +500,12 @@ is_test_path() {
 }
 
 cs_paths=()
+_cs_skipped=0
 strict_paths=()   # for phpmd + phpstan
 if [ "${#scope_paths[@]}" -gt 0 ]; then
     for p in "${scope_paths[@]}"; do
         if [ "$INCLUDE_TESTS" -eq 0 ] && is_test_path "$p"; then
-            :  # excluded from cs when tests excluded
+            _cs_skipped=$((_cs_skipped + 1))  # excluded from cs when tests excluded
         else
             cs_paths+=("$p")
         fi
@@ -502,8 +518,8 @@ if [ "${#scope_paths[@]}" -gt 0 ]; then
     # NOTE: deliberately no "fall back to scope_paths" here. If excluding tests
     # empties cs_paths, the correct behaviour is to run no phpcs/phpcbf and say so —
     # silently re-including the excluded files would let phpcbf REWRITE them.
-    if [ "${#cs_paths[@]}" -eq 0 ]; then
-        warn "phpcs/phpcbf: all changed PHP paths are test files — skipped (use --include-tests to analyse them)."
+    if [ "$_cs_skipped" -gt 0 ]; then
+        warn "phpcs/phpcbf: $_cs_skipped changed test file(s) skipped (use --include-tests to analyse them)."
     fi
 fi
 
@@ -643,6 +659,8 @@ if [ "$DRY_RUN" -eq 1 ]; then
     info "[dry-run] Tools: $TOOLS"
     info "[dry-run] phpcs/phpcbf paths:  ${cs_paths[*]:-<none>}"
     info "[dry-run] phpmd/phpstan paths: ${strict_paths[*]:-<none>}"
+    [ "${#changed_schema[@]}" -gt 0 ]   && has_tool schema-validate   && info "[dry-run] propel:schema:validate (whole project)"
+    [ "${#changed_transfer[@]}" -gt 0 ] && has_tool transfer-validate && info "[dry-run] transfer:validate (whole project)"
     if [ "${#eslint_lookup[@]}" -gt 0 ]; then
         info "[dry-run] eslint ($eslint_root_cfg): ${eslint_lookup[*]}"
     fi
@@ -790,6 +808,35 @@ if has_tool phpstan; then
     elif [ "${#changed_php[@]}" -gt 0 ]; then
         warn "phpstan: no non-test/non-config paths to analyse — skipped."
     fi
+fi
+
+# --- XML definitions --------------------------------------------------------
+# The console validators read every schema/transfer file of the project, so a finding can
+# sit in a file this change did not touch. They get their own classification: a finding may
+# contain words such as "does not exist" that mean a crash for the PHP tools.
+run_xml_validator() {   # $1 = tool name, $2 = console command, rest = changed files
+    local tool="$1" cmd="$2" out rc f; shift 2
+    out="$(run console "$cmd" 2>&1)"; rc=$?
+    printf '%s\n' "$out"
+    ran_any=1
+    [ "$rc" -eq 0 ] && return 0
+    case "$out" in
+        *"Command \"$cmd\" is not defined"*|*"no commands defined in the"*)
+            # An optional command the project has not registered: no coverage, not a finding.
+            warn "$tool: the project does not register '$cmd' in its ConsoleDependencyProvider."
+            for f in "$@"; do not_analysed="${not_analysed}  - $f ($tool: command not registered)
+"; done ;;
+        *"Docker is not running"*|*"PHP Fatal error"*|*"Failed opening required"*|*"Could not open input file"*)
+            env_failures="${env_failures}${tool} "; env_rc=1 ;;
+        *)  overall_rc=1 ;;
+    esac
+}
+
+if has_tool schema-validate && [ "${#changed_schema[@]}" -gt 0 ]; then
+    run_xml_validator schema-validate propel:schema:validate "${changed_schema[@]}"
+fi
+if has_tool transfer-validate && [ "${#changed_transfer[@]}" -gt 0 ]; then
+    run_xml_validator transfer-validate transfer:validate "${changed_transfer[@]}"
 fi
 
 # --- Frontend (JS/TS/CSS/SCSS/LESS) ----------------------------------------

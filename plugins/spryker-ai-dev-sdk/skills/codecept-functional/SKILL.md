@@ -25,6 +25,7 @@ Codeception tests MUST follow Spryker conventions: expressive naming, AAA struct
 **Focus:** Test **entry points** (Controllers, Facades, Console Commands).
 **Coverage Goal:** Add as **less tests as possible** to cover core functionality.
 **Test Depth:** **Do not test method flows.** Focus on outcomes.
+**Static analysis:** **Do not assert what static analysis enforces** (types, layer access, naming, factory and facade shape). Test values, `null` branches, wiring, configuration and queries. Before you write an assertion on the shape of the code, or when you review or reduce existing tests, read [references/static-analysis-ownership.md](references/static-analysis-ownership.md).
 **Body Structure:** Use the following four-part structure:
   ```php
   // Arrange

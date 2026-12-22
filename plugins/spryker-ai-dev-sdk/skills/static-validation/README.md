@@ -9,6 +9,8 @@ host fallback — many Spryker projects install it on the host only):
 
 - **PHP** — `phpcbf`, `phpcs`, `phpmd` (project architecture ruleset `phpmd.xml`, priority 4),
   `phpstan` (level 6).
+- **XML definitions** — `propel:schema:validate` when a `*.schema.xml` changed, `transfer:validate` when a
+  `*.transfer.xml` changed. Both validate the whole project.
 - **Frontend** — `eslint` (js/ts, Merchant Portal html), `stylelint` (scss/css/less), `prettier`
   (all of the above + json/html) — the same linters and configs as the `yves:*` / `mp:*` /
   `formatter` npm scripts, but on **changed files only** instead of their all-files globs. Twig has
@@ -39,7 +41,7 @@ flowchart TD
 
     COLLECT --> ANY{"anything changed?"}
     ANY -- "no" --> OK0([exit 0 — nothing to validate])
-    ANY -- "yes" --> PART["Partition by extension<br/>.php &rarr; PHP<br/>.js/.ts, MP .html &rarr; eslint + prettier<br/>.scss/.css/.less &rarr; stylelint + prettier<br/>.json/.html &rarr; prettier<br/>.twig &rarr; listed, not analysed<br/>eslint/stylelint config per surface:<br/>Yves · Merchant Portal · other"]
+    ANY -- "yes" --> PART["Partition by extension<br/>.php &rarr; PHP<br/>.js/.ts, MP .html &rarr; eslint + prettier<br/>.scss/.css/.less &rarr; stylelint + prettier<br/>.json/.html &rarr; prettier<br/>.schema.xml/.transfer.xml &rarr; console validators<br/>.twig &rarr; listed, not analysed<br/>eslint/stylelint config per surface:<br/>Yves · Merchant Portal · other"]
 
     PART --> SKIP["PHP: skip generated code<br/>src/Generated, src/Orm"]
     SKIP --> SCOPE{"--scope"}
@@ -52,7 +54,7 @@ flowchart TD
     DRY -- "yes" --> PLAN([Print base, scope<br/>and per-tool paths<br/>exit 0 — run nothing])
     DRY -- "no" --> RUN["Run each selected tool via<br/>docker/sdk cli, from MAIN_ROOT<br/>--tools filters the set"]
 
-    RUN --> PHP["PHP<br/>phpcbf (always fixes)<br/>phpcs<br/>phpmd ruleset+priority<br/>phpstan -l level -c config"]
+    RUN --> PHP["PHP<br/>phpcbf (always fixes)<br/>phpcs<br/>phpmd ruleset+priority<br/>phpstan -l level -c config<br/>propel:schema:validate, transfer:validate"]
     RUN --> FE{"--fix / STATIC_CHECK_FIX=1?"}
     FE -- "no" --> FEC["eslint · stylelint --allow-empty-input<br/>prettier --check"]
     FE -- "yes" --> FEF["eslint --fix · stylelint --fix<br/>prettier --write"]
@@ -133,7 +135,7 @@ bash "$SCD" --base master --scope module
 bash "$SCD" --tools eslint,stylelint,prettier --fix
 
 # Fully read-only check (no fixers), against main:
-bash "$SCD" --base main --tools phpcs,phpmd,phpstan,eslint,stylelint,prettier
+bash "$SCD" --base main --tools phpcs,phpmd,phpstan,schema-validate,transfer-validate,eslint,stylelint,prettier
 ```
 
 ### Options
@@ -144,9 +146,9 @@ bash "$SCD" --base main --tools phpcs,phpmd,phpstan,eslint,stylelint,prettier
 | `-b, --base <ref>` | auto-detect | Base branch/ref to diff against. |
 | `-w, --working-tree` | off | Validate only uncommitted + untracked changes against `HEAD` (no base ref). |
 | `-s, --scope <mode>` | `files` | `files` or `module` — PHP grouping only (FE always individual). |
-| `--tools <list>` | all except `phpcbf` | Subset of `phpcbf,phpcs,phpmd,phpstan,eslint,stylelint,prettier`. |
+| `--tools <list>` | all except `phpcbf` | Subset of `phpcbf,phpcs,phpmd,phpstan,schema-validate,transfer-validate,eslint,stylelint,prettier`. |
 | `--fix` | off | Autofix: phpcbf (always), eslint/stylelint `--fix`, prettier `--write`. |
-| `--include-tests` | off | Include test files in phpcs/phpcbf and the frontend linters. |
+| `--include-tests` | off | Include test files in phpcs/phpcbf and the frontend linters. When off, the run prints how many changed test files phpcs skipped. |
 | `--dry-run` | off | Print plan + per-tool paths only, run nothing. |
 | `-h, --help` | — | Show usage. |
 
@@ -220,9 +222,12 @@ the remediation. Do not report those as findings or try to fix code for them.
   "Run Architecture rules" step is red. Setting `STATIC_CHECK_PHPMD_RULESET` (+ `_PRIORITY`) pins a
   single pair and disables the second run.
 - **Test files are excluded from phpmd/phpstan**, including repo-root trees like `tests/PyzTest/…`
-  (phpcs/phpcbf too, unless `--include-tests`). If excluding tests leaves no phpcs target, phpcs/phpcbf
-  are **skipped with a warning** rather than silently re-including the test files — which matters
-  because `phpcbf` rewrites what it is given.
+  (phpcs/phpcbf too, unless `--include-tests`). The run warns with the number of
+  skipped test files and never re-includes them silently — which matters because `phpcbf` rewrites what
+  it is given.
+- **The XML validators are optional console commands.** If the project does not register
+  `propel:schema:validate` or `transfer:validate` in its `ConsoleDependencyProvider`, the changed files
+  are listed as not analysed. This is not a violation and not an exit `2`.
 
 ## Layout
 
