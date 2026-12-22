@@ -57,6 +57,7 @@ flowchart TD
 | **Body** | `// Arrange` `// Act` `// Assert` (`// Expect` optional for exception setup); max 3 lines per section — extract the rest to helper methods. |
 | **Setup** | Per-test `setUp()` only. **Never** `setUpBeforeClass()` or global class-wide setup. |
 | **Coverage** | As **few** tests as possible to cover core functionality. |
+| **Static analysis** | Do not assert what PHPStan, Code Sniffer or Architecture Sniffer enforces. `references/static-analysis-ownership.md` lists each property with the tool and rule that owns it, and the properties that always need a test. |
 | **Data** | DataBuilders for transfers (`(new QuoteBuilder())->withItem(…)->build()`), tester `have*()` helpers for entities, unique IDs (`uniqid()`) to avoid collisions. |
 | **Mocking** | Mock **only** Config and 3rd-party external APIs. **Never** mock Facade, Plugins, Factory, Repository, EntityManager — use the real ones via `$this->tester->getFacade()` / `getFactory()`. |
 | **Cleanup** | Where `TransactionHelper` can't apply (`@disableTransaction`), register `DataCleanupHelper::_addCleanup()` callbacks inside `have*()` helpers so the DB isn't polluted. |
@@ -111,6 +112,9 @@ docker/sdk testing console transfer:databuilder:generate
   `QueueHelper`, `StorageHelper`, `SearchHelper`).
 - **P&S testing flow** — save/update/delete an entity, then assert it published, synchronized, and
   landed in (or was removed from) storage.
+- **Redundant assertions**: ask "which assertions in `<test file>` does static analysis already enforce?". The skill
+  checks each assertion against the lookup table and the project's own configuration, then lists what to
+  remove and what to keep.
 - **Console command tests** via `$this->tester->getConsoleTester($command)`, asserting the status
   code and display output.
 

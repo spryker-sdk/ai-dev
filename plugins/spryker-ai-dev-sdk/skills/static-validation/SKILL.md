@@ -31,6 +31,10 @@ It replaces fixed, single-base validation scripts with a single flexible engine:
   other `.json/.html` → prettier. Each file is linted with the config **its surface's npm script
   uses** (see [Frontend surfaces](#frontend-surfaces)). `.twig` has no linter: changed templates are
   listed as *not analysed*. `--scope` does not apply to frontend files (always individual).
+- **XML definitions** — a changed `*.schema.xml` runs `propel:schema:validate`, a changed `*.transfer.xml`
+  runs `transfer:validate`. Both commands validate the **whole project**, so a finding can be in a file the
+  change did not touch: report it as such. If the project does not register the command, the changed
+  files are listed as *not analysed*.
 
 **Delegated run.** A caller can run this skill in a sub-agent with a brief: changed files, acceptance criteria with decisions, run id and result format. The sub-agent runs every step and check of this skill. It returns only the result in the brief's format: verdict, files written, findings. The caller records the result. In a delegated run, each "report" or "tell the user" below goes into that result, and the brief can name the base.
 
@@ -62,16 +66,16 @@ bash "$SCD" --repo /path/to/project [options]
 | `-b, --base <ref>` | Base branch/ref to diff against. Omit to auto-detect. Also reads `$STATIC_CHECK_BASE`. |
 | `-w, --working-tree` | Validate ONLY uncommitted + untracked changes against `HEAD` — no base ref. **This is the right mode for a fresh branch whose work is not yet committed** (the normal shape mid-build, e.g. `spryker-customization` Step 7b before the commit gate). Mutually exclusive with `--base`; errors on a clean tree instead of passing vacuously; the run output states the mode so the narrower coverage is explicit. |
 | `-s, --scope <mode>` | `files` (default) or `module`. PHP grouping only — frontend files are always individual. |
-| `--tools <list>` | Comma subset of `phpcbf,phpcs,phpmd,phpstan,eslint,stylelint,prettier`. Default is every tool **except `phpcbf`**, which mutates source and is therefore opt-in via `--fix` or by naming it here. |
+| `--tools <list>` | Comma subset of `phpcbf,phpcs,phpmd,phpstan,schema-validate,transfer-validate,eslint,stylelint,prettier`. Default is every tool **except `phpcbf`**, which mutates source and is therefore opt-in via `--fix` or by naming it here. |
 | `--fix` | Autofix where supported: adds `phpcbf` to the tool set, and switches `eslint`/`stylelint` to `--fix` and `prettier` to `--write`. **Rewrites files.** Also via `STATIC_CHECK_FIX=1`. |
-| `--include-tests` | Also analyse test files. Applies to phpcs/phpcbf **and** the frontend linters (phpmd/phpstan always skip tests + config). |
+| `--include-tests` | Also analyse test files. Applies to phpcs/phpcbf **and** the frontend linters (phpmd/phpstan always skip tests + config). Off by default: the run then prints how many changed test files phpcs skipped. Report that number. |
 | `--dry-run` | Print the resolved base, scope and per-tool paths; run no tools. |
 | `-h, --help` | Usage. |
 
 Exit code: `0` = clean (or dry-run / nothing changed), `1` = **code violations** found, `2` = usage
 error, environment error, **or a tool that failed to run**.
 
-Exit `0` is not full coverage: changed files no tool analysed (Twig, eslint *"no matching configuration"*,
+Exit `0` is not full coverage: changed files no tool analysed (Twig, an XML file whose console command is not registered, eslint *"no matching configuration"*,
 a surface with no config) are listed under *"Changed files NOT analysed"*, and the verdict then reads
 *"passed for the files it analysed ONLY"*. Report those files as unlinted, never as clean.
 

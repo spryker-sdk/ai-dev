@@ -168,6 +168,9 @@ jobs:
             - name: Codeception test skeleton generator
               run: php tests/plugins/spryker-ai-dev-sdk/skills/codecept-functional/scripts/test-skeleton.test.php
 
+            - name: Static validation script
+              run: bash tests/plugins/spryker-ai-dev-sdk/skills/static-validation/scripts/test-static-check-diff.sh
+
             - name: Yves new component generator
               run: php tests/plugins/spryker-ai-dev-sdk/skills/yves-atomic-frontend/scripts/new-component.test.php
 
